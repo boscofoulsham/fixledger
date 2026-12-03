@@ -1,0 +1,21 @@
+Hi Claude, here's my feedback from build 1:
+
+## Home screen
+- The page title should say "Recipe Box"
+- The search box needs the placeholder "Search recipes"
+- Make the "Add recipe" button bigger on phones
+    - at least 44px tall
+- Remove the debug banner at the top
+
+Recipe page:
+1. Ingredient quantities should show units (g, ml)
+2) Add a "Print recipe" button
+3. The favourite star must save after reload
+4. Show cooking time as "25 min", not "1500 s"
+
+**Settings**
+[ ] Dark mode toggle is missing
+[ ] Footer year is 2024, should be current
+• The /health page should return ok
+
+Thanks!

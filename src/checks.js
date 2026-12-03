@@ -1,0 +1,481 @@
+// Check runners: cmd, grep, http, screensweep.
+// Each runner resolves to { outcome: 'pass'|'fail'|'skip', detail: string } and never throws
+// for an ordinary failing check. A check that cannot run (bad config) is a 'fail' with the reason.
+
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const CHECK_TYPES = ['cmd', 'grep', 'http', 'screensweep'];
+export const DEFAULT_CMD_TIMEOUT_S = 120;
+export const DEFAULT_HTTP_TIMEOUT_S = 10;
+export const DEFAULT_SCREENSWEEP_REPORT = '.screensweep/report.json';
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_WALK_FILES = 50000;
+
+/**
+ * @typedef {{outcome: 'pass'|'fail'|'skip', detail: string}} CheckResult
+ * @typedef {{root: string, timeoutS?: number, env?: NodeJS.ProcessEnv, log?: (line: string) => void}} CheckContext
+ */
+
+/** Child processes still running (killed if fixledger is interrupted). */
+const activeChildren = new Set();
+export function killActiveChildren() {
+  for (const child of activeChildren) killTree(child);
+}
+/** @param {import('node:child_process').ChildProcess} child */
+function killTree(child) {
+  if (!child.pid) return;
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+/** One-line human description of a check. */
+export function describeCheck(check) {
+  if (!check) return 'none';
+  switch (check.type) {
+    case 'cmd':
+      return `cmd: ${check.cmd}`;
+    case 'grep': {
+      const parts = [];
+      if (check.contains !== undefined) parts.push(`contains /${check.contains}/${check.ignoreCase ? 'i' : ''}${check.all ? ' in every file' : ''}`);
+      if (check.notContains !== undefined) parts.push(`not-contains /${check.notContains}/${check.ignoreCase ? 'i' : ''}`);
+      return `grep: ${check.glob} ${parts.join(' and ')}`;
+    }
+    case 'http': {
+      const parts = [`status ${check.expectStatus ?? 200}`];
+      for (const b of check.bodyContains ?? []) parts.push(`body contains ${JSON.stringify(b)}`);
+      for (const b of check.bodyNotContains ?? []) parts.push(`body lacks ${JSON.stringify(b)}`);
+      return `http: GET ${check.url} -> ${parts.join(', ')}`;
+    }
+    case 'screensweep': {
+      const where = check.state ? `${check.route}:${check.state}` : check.route;
+      const what = check.noIssue ? `no "${check.noIssue}" issue` : `text visible ${JSON.stringify(check.textVisible)}`;
+      return `screensweep: ${where} -> ${what}`;
+    }
+    default:
+      return `unknown check type ${JSON.stringify(check.type)}`;
+  }
+}
+
+/**
+ * Validate a check object (from the CLI or a loaded ledger). Returns an error string or null.
+ * @param {any} c
+ */
+export function checkProblem(c) {
+  if (!c || typeof c !== 'object') return 'check must be an object';
+  switch (c.type) {
+    case 'cmd':
+      if (typeof c.cmd !== 'string' || !c.cmd.trim()) return 'cmd check needs a non-empty command';
+      return timeoutProblem(c);
+    case 'grep': {
+      if (typeof c.glob !== 'string' || !c.glob.trim()) return 'grep check needs a file glob';
+      const g = c.glob.replace(/\\/g, '/');
+      if (path.isAbsolute(g) || /^[a-zA-Z]:/.test(g)) return `glob must be relative to the repo root: ${c.glob}`;
+      if (g.split('/').includes('..')) return `glob must not contain "..": ${c.glob}`;
+      if (c.contains === undefined && c.notContains === undefined) return 'grep check needs --contains and/or --not-contains';
+      for (const k of ['contains', 'notContains']) {
+        if (c[k] !== undefined) {
+          if (typeof c[k] !== 'string' || c[k] === '') return `${k} must be a non-empty regular expression`;
+          try {
+            new RegExp(c[k]);
+          } catch (e) {
+            return `invalid regular expression for ${k}: ${/** @type {Error} */ (e).message}`;
+          }
+        }
+      }
+      return null;
+    }
+    case 'http': {
+      let u;
+      try {
+        u = new URL(c.url);
+      } catch {
+        return `not a valid URL: ${c.url}`;
+      }
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return `URL must be http or https: ${c.url}`;
+      if (c.expectStatus !== undefined && !/^([1-5]\d\d|[1-5]xx)$/i.test(String(c.expectStatus))) {
+        return `expect-status must be like 200 or 2xx, got ${c.expectStatus}`;
+      }
+      return timeoutProblem(c);
+    }
+    case 'screensweep':
+      if (typeof c.route !== 'string' || !c.route.startsWith('/')) return 'screensweep route must start with "/"';
+      if ((c.noIssue === undefined) === (c.textVisible === undefined)) return 'screensweep check needs exactly one of --no-issue or --text-visible';
+      return null;
+    default:
+      return `unknown check type ${JSON.stringify(c.type)}`;
+  }
+}
+
+function timeoutProblem(c) {
+  if (c.timeout !== undefined && !(typeof c.timeout === 'number' && c.timeout > 0 && Number.isFinite(c.timeout))) {
+    return 'timeout must be a positive number of seconds';
+  }
+  return null;
+}
+
+/**
+ * @param {any} check
+ * @param {CheckContext} ctx
+ * @returns {Promise<CheckResult>}
+ */
+export async function runCheck(check, ctx) {
+  const problem = checkProblem(check);
+  if (problem) return { outcome: 'fail', detail: `invalid check: ${problem}` };
+  try {
+    switch (check.type) {
+      case 'cmd':
+        return await runCmd(check, ctx);
+      case 'grep':
+        return runGrep(check, ctx);
+      case 'http':
+        return await runHttp(check, ctx);
+      default:
+        return runScreensweep(check, ctx);
+    }
+  } catch (e) {
+    return { outcome: 'fail', detail: `check could not run: ${/** @type {Error} */ (e).message}` };
+  }
+}
+
+// ---------------------------------------------------------------- cmd
+
+/** @returns {Promise<CheckResult>} */
+function runCmd(check, ctx) {
+  const timeoutS = check.timeout ?? ctx.timeoutS ?? DEFAULT_CMD_TIMEOUT_S;
+  ctx.log?.(`$ ${check.cmd}`);
+  return new Promise((resolve) => {
+    let tail = '';
+    let timedOut = false;
+    let settled = false;
+    const finish = (r) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(r);
+    };
+    const child = spawn(check.cmd, {
+      shell: true,
+      cwd: ctx.root,
+      env: { ...process.env, ...ctx.env, FIXLEDGER_ROOT: ctx.root },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+    });
+    activeChildren.add(child);
+    const onData = (buf) => {
+      tail = (tail + buf.toString('utf8')).slice(-4000);
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child);
+    }, timeoutS * 1000);
+    child.on('error', (e) => {
+      activeChildren.delete(child);
+      finish({ outcome: 'fail', detail: `could not start: ${e.message}` });
+    });
+    child.on('close', (code, signal) => {
+      activeChildren.delete(child);
+      if (timedOut) return finish({ outcome: 'fail', detail: `timed out after ${timeoutS}s` });
+      if (code === 0) return finish({ outcome: 'pass', detail: 'exit 0' });
+      const lastLine = tail.trim().split('\n').filter(Boolean).pop() ?? '';
+      const why = signal ? `killed by ${signal}` : `exit ${code}`;
+      return finish({ outcome: 'fail', detail: lastLine ? `${why}: ${lastLine.slice(0, 200)}` : why });
+    });
+  });
+}
+
+// ---------------------------------------------------------------- grep
+
+/**
+ * Convert a glob to a RegExp over posix-style relative paths.
+ * Supports **, *, ?, [abc], {a,b}. Anything else is literal.
+ * @param {string} glob
+ */
+export function globToRegExp(glob) {
+  const g = glob.replace(/\\/g, '/').replace(/^\.\//, '');
+  let re = '';
+  let braceDepth = 0;
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c === '*') {
+      if (g[i + 1] === '*') {
+        if (g[i + 2] === '/') {
+          re += '(?:.*/)?';
+          i += 2;
+        } else {
+          re += '.*';
+          i += 1;
+        }
+      } else re += '[^/]*';
+    } else if (c === '?') re += '[^/]';
+    else if (c === '[') {
+      const end = g.indexOf(']', i + 2);
+      if (end === -1) re += '\\[';
+      else {
+        let body = g.slice(i + 1, end);
+        if (body[0] === '!') body = `^${body.slice(1)}`;
+        re += `[${body.replace(/\\/g, '\\\\')}]`;
+        i = end;
+      }
+    } else if (c === '{') {
+      braceDepth += 1;
+      re += '(?:';
+    } else if (c === '}' && braceDepth > 0) {
+      braceDepth -= 1;
+      re += ')';
+    } else if (c === ',' && braceDepth > 0) re += '|';
+    else re += c.replace(/[.+^$()|\\/]/g, '\\$&');
+  }
+  if (braceDepth > 0) throw new Error(`unbalanced { in glob: ${glob}`);
+  return new RegExp(`^${re}$`);
+}
+
+/**
+ * Files under root matching the glob. Does not follow symlinks; skips .git and node_modules
+ * and dot-directories unless the glob names them.
+ * @param {string} root
+ * @param {string} glob
+ * @returns {string[]} posix relative paths, sorted
+ */
+export function expandGlob(root, glob) {
+  const g = glob.replace(/\\/g, '/').replace(/^\.\//, '');
+  const re = globToRegExp(g);
+  const allowDot = /(^|\/)\./.test(g);
+  const allowNm = g.includes('node_modules');
+  const segs = g.split('/');
+  const firstMagic = segs.findIndex((s) => /[*?[{]/.test(s));
+  const prefix = (firstMagic === -1 ? segs.slice(0, -1) : segs.slice(0, firstMagic)).join('/');
+  /** @type {string[]} */
+  const out = [];
+  let visited = 0;
+  /** @param {string} rel */
+  const walk = (rel) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (++visited > MAX_WALK_FILES) throw new Error(`glob walked more than ${MAX_WALK_FILES} entries; narrow it`);
+      if (e.isSymbolicLink()) continue;
+      if (e.name === '.git' || (e.name.startsWith('.') && !allowDot) || (e.name === 'node_modules' && !allowNm)) continue;
+      const childRel = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(childRel);
+      else if (e.isFile() && re.test(childRel)) out.push(childRel);
+    }
+  };
+  walk(prefix);
+  return out.sort();
+}
+
+function isBinary(buf) {
+  return buf.subarray(0, 8000).includes(0);
+}
+
+/** @returns {CheckResult} */
+function runGrep(check, ctx) {
+  const files = expandGlob(ctx.root, check.glob);
+  if (files.length === 0) {
+    if (check.allowNoFiles && check.contains === undefined) return { outcome: 'pass', detail: `no files match ${check.glob} (allowed)` };
+    return { outcome: 'fail', detail: `no files match ${check.glob}` };
+  }
+  const flags = `m${check.ignoreCase ? 'i' : ''}`;
+  const containsRe = check.contains !== undefined ? new RegExp(check.contains, flags) : null;
+  const notRe = check.notContains !== undefined ? new RegExp(check.notContains, flags) : null;
+  let readable = 0;
+  let skipped = 0;
+  const withMatch = [];
+  const withoutMatch = [];
+  for (const rel of files) {
+    const abs = path.join(ctx.root, rel);
+    let buf;
+    try {
+      if (fs.statSync(abs).size > MAX_FILE_BYTES) {
+        skipped += 1;
+        continue;
+      }
+      buf = fs.readFileSync(abs);
+    } catch {
+      skipped += 1;
+      continue;
+    }
+    if (isBinary(buf)) {
+      skipped += 1;
+      continue;
+    }
+    readable += 1;
+    const text = buf.toString('utf8');
+    if (notRe) {
+      const m = notRe.exec(text);
+      if (m) {
+        const line = text.slice(0, m.index).split('\n').length;
+        return { outcome: 'fail', detail: `forbidden pattern found at ${rel}:${line}` };
+      }
+    }
+    if (containsRe) (containsRe.test(text) ? withMatch : withoutMatch).push(rel);
+  }
+  if (readable === 0) return { outcome: 'fail', detail: `${files.length} file(s) matched ${check.glob} but none could be searched (binary, too large or unreadable)` };
+  const note = skipped ? ` (${skipped} skipped: binary/large)` : '';
+  if (containsRe) {
+    if (check.all && withoutMatch.length > 0) return { outcome: 'fail', detail: `pattern missing from ${withoutMatch[0]}${withoutMatch.length > 1 ? ` and ${withoutMatch.length - 1} more` : ''}` };
+    if (!check.all && withMatch.length === 0) return { outcome: 'fail', detail: `pattern not found in ${readable} file(s)${note}` };
+  }
+  const bits = [];
+  if (containsRe) bits.push(`found in ${withMatch.length}/${readable} file(s)`);
+  if (notRe) bits.push(`absent from ${readable} file(s)`);
+  return { outcome: 'pass', detail: bits.join(', ') + note };
+}
+
+// ---------------------------------------------------------------- http
+
+/** @param {string|number|undefined} expect @param {number} status */
+function statusMatches(expect, status) {
+  const e = String(expect ?? 200).toLowerCase();
+  if (e.endsWith('xx')) return Math.floor(status / 100) === Number(e[0]);
+  return status === Number(e);
+}
+
+// Uses the global fetch of Node >= 18: https://nodejs.org/api/globals.html#fetch
+/** @returns {Promise<CheckResult>} */
+async function runHttp(check, ctx) {
+  const timeoutS = check.timeout ?? DEFAULT_HTTP_TIMEOUT_S;
+  ctx.log?.(`GET ${check.url}`);
+  let res;
+  try {
+    res = await fetch(check.url, { method: 'GET', redirect: 'follow', signal: AbortSignal.timeout(timeoutS * 1000), headers: { 'user-agent': 'fixledger' } });
+  } catch (e) {
+    const err = /** @type {any} */ (e);
+    if (err.name === 'TimeoutError' || err.name === 'AbortError') return { outcome: 'fail', detail: `no response within ${timeoutS}s` };
+    return { outcome: 'fail', detail: `request failed: ${err.cause?.code ?? err.cause?.message ?? err.message}` };
+  }
+  if (!statusMatches(check.expectStatus, res.status)) {
+    await res.body?.cancel().catch(() => {});
+    return { outcome: 'fail', detail: `status ${res.status}, expected ${check.expectStatus ?? 200}` };
+  }
+  const wantsBody = (check.bodyContains?.length ?? 0) + (check.bodyNotContains?.length ?? 0) > 0;
+  if (!wantsBody) {
+    await res.body?.cancel().catch(() => {});
+    return { outcome: 'pass', detail: `status ${res.status}` };
+  }
+  let body = '';
+  try {
+    const reader = res.body?.getReader();
+    const decoder = new TextDecoder();
+    let size = 0;
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      body += decoder.decode(value, { stream: true });
+      if (size > MAX_BODY_BYTES) {
+        await reader.cancel();
+        break;
+      }
+    }
+  } catch (e) {
+    return { outcome: 'fail', detail: `could not read body: ${/** @type {Error} */ (e).message}` };
+  }
+  for (const s of check.bodyContains ?? []) {
+    if (!body.includes(s)) return { outcome: 'fail', detail: `status ${res.status}, but body does not contain ${JSON.stringify(s)}` };
+  }
+  for (const s of check.bodyNotContains ?? []) {
+    if (body.includes(s)) return { outcome: 'fail', detail: `status ${res.status}, but body contains ${JSON.stringify(s)}` };
+  }
+  return { outcome: 'pass', detail: `status ${res.status}, body matches` };
+}
+
+// ---------------------------------------------------------------- screensweep
+
+// Minimal report.json schema this check reads (documented in the README). Anything else in
+// the file is ignored. Field aliases are accepted so a richer screensweep report still works.
+//   {
+//     "generatedAt": "2026-12-03T10:00:00Z",                   // optional
+//     "screens": [ { "route": "/settings", "state": "dark-small-default",
+//                    "texts": ["Settings", "Save"] } ],        // optional; lists what was swept
+//     "issues":  [ { "check": "overflow", "route": "/settings", "state": "dark-small-default",
+//                    "severity": "high", "message": "..." } ]
+//   }
+
+/** @param {any} v */
+const arr = (v) => (Array.isArray(v) ? v : []);
+/** @param {any} o @param {string[]} keys */
+const pick = (o, keys) => {
+  for (const k of keys) if (o && o[k] !== undefined && o[k] !== null) return o[k];
+  return undefined;
+};
+
+/** @param {string} want @param {string|undefined} have state tokens: all wanted tokens must be present */
+export function stateMatches(want, have) {
+  if (!want) return true;
+  if (have === undefined) return false;
+  const h = new Set(String(have).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+  return String(want).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).every((t) => h.has(t));
+}
+
+/** @param {string} a @param {string|undefined} b */
+function sameRoute(a, b) {
+  if (b === undefined) return false;
+  const norm = (r) => (r.length > 1 ? r.replace(/\/+$/, '') : r);
+  return norm(String(a)) === norm(String(b));
+}
+
+/** @returns {CheckResult} */
+function runScreensweep(check, ctx) {
+  const rel = check.report ?? DEFAULT_SCREENSWEEP_REPORT;
+  const abs = path.resolve(ctx.root, rel);
+  const relToRoot = path.relative(ctx.root, abs);
+  if (relToRoot.startsWith('..') || path.isAbsolute(relToRoot)) {
+    return { outcome: 'fail', detail: `report path must be inside the repo: ${rel}` };
+  }
+  let raw;
+  try {
+    raw = fs.readFileSync(abs, 'utf8');
+  } catch {
+    return { outcome: 'skip', detail: `no screensweep report at ${rel} (run screensweep first)` };
+  }
+  let report;
+  try {
+    report = JSON.parse(raw);
+  } catch (e) {
+    return { outcome: 'skip', detail: `${rel} is not valid JSON: ${/** @type {Error} */ (e).message}` };
+  }
+  if (!report || typeof report !== 'object') return { outcome: 'skip', detail: `${rel} has an unexpected shape` };
+  const screens = arr(report.screens).filter((s) => sameRoute(check.route, pick(s, ['route', 'path', 'screen'])) && stateMatches(check.state ?? '', pick(s, ['state', 'stateId'])));
+  const hasScreenList = arr(report.screens).length > 0;
+  if (hasScreenList && screens.length === 0) {
+    return { outcome: 'skip', detail: `report does not cover ${check.route}${check.state ? `:${check.state}` : ''}` };
+  }
+  if (check.noIssue !== undefined) {
+    const hits = arr(report.issues).filter((i) => {
+      const id = pick(i, ['check', 'checkId', 'id', 'type']);
+      return String(id) === check.noIssue && sameRoute(check.route, pick(i, ['route', 'path', 'screen'])) && stateMatches(check.state ?? '', pick(i, ['state', 'stateId']));
+    });
+    if (hits.length > 0) {
+      const first = hits[0];
+      const msg = pick(first, ['message', 'summary']) ?? '';
+      return { outcome: 'fail', detail: `${hits.length} "${check.noIssue}" issue(s) on ${check.route}${msg ? `: ${String(msg).slice(0, 120)}` : ''}` };
+    }
+    const cov = hasScreenList ? '' : ' (report lists no screens, so coverage is unconfirmed)';
+    return { outcome: 'pass', detail: `no "${check.noIssue}" issue on ${check.route}${cov}` };
+  }
+  // text visible
+  if (!hasScreenList) return { outcome: 'skip', detail: 'report has no screens[] with texts, cannot confirm visible text' };
+  const want = String(check.textVisible);
+  for (const s of screens) {
+    const texts = [].concat(pick(s, ['texts', 'visibleText', 'text']) ?? []);
+    if (texts.some((t) => String(t).includes(want))) return { outcome: 'pass', detail: `text ${JSON.stringify(want)} visible on ${check.route}` };
+  }
+  return { outcome: 'fail', detail: `text ${JSON.stringify(want)} not visible on ${check.route}` };
+}

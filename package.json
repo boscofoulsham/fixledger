@@ -1,0 +1,25 @@
+{
+  "name": "fixledger",
+  "version": "0.1.0",
+  "description": "Track every fix you asked an AI agent for until it is verified, and recheck every old one on every build.",
+  "type": "module",
+  "bin": { "fixledger": "bin/fixledger.js" },
+  "files": ["bin", "src", "examples", "README.md", "LICENSE", "CHANGELOG.md"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\"",
+    "coverage": "node --test --experimental-test-coverage \"test/**/*.test.js\"",
+    "lint": "eslint ."
+  },
+  "keywords": ["ai", "agent", "claude-code", "codex", "feedback", "regression", "verification", "checklist", "cli"],
+  "repository": { "type": "git", "url": "git+https://github.com/boscofoulsham/fixledger.git" },
+  "homepage": "https://github.com/boscofoulsham/fixledger#readme",
+  "bugs": { "url": "https://github.com/boscofoulsham/fixledger/issues" },
+  "author": "Bosco Foulsham",
+  "license": "MIT",
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "eslint": "^9.0.0",
+    "globals": "^15.0.0"
+  }
+}

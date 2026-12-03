@@ -1,0 +1,6 @@
+node_modules
+coverage/
+*.tgz
+.fixledger/ledger.lock
+*.tmp
+.DS_Store

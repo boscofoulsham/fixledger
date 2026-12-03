@@ -1,0 +1,4 @@
+body { font-family: system-ui, sans-serif; margin: 0; }
+#debug-banner { background: #fc0; padding: 4px 8px; font-size: 12px; }
+button.primary { min-height: 44px; padding: 0 16px; }
+footer { padding: 16px; font-size: 12px; }

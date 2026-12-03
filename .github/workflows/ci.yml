@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Test
+        run: npm test
+      - name: Smoke test the packed package
+        run: |
+          npm pack --silent
+          tarball=$(ls fixledger-*.tgz)
+          prefix=$(mktemp -d)
+          npm install --global --prefix "$prefix" "./$tarball"
+          export PATH="$prefix/bin:$PATH"
+          fixledger --version
+          fixledger --help > /dev/null
+          fixledger demo --port 0 | tail -n 8

@@ -1,0 +1,10 @@
+Build 2 notes
+
+## Home screen
+- Please remove the debug banner, it's still there
+- Make the "Add recipe" button smaller on desktop
+- Search should also match ingredient names
+
+## Recipe page
+- Favourite star still doesn't save after reload
+- Add a "Share recipe" button
