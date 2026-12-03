@@ -26,15 +26,20 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    \`.fixledger/inbox/<date>-<n>.txt\` (a different name for each paste; the inbox is git-ignored), then run
    \`fixledger add .fixledger/inbox/<date>-<n>.txt\`. Add \`--dry-run\` first if unsure. If you have no file tool
    and must use a shell, use a quoted heredoc, with the delimiter on a line of its own:
-   \`cat <<'FIXLEDGER_EOF' | fixledger add -\` ... \`FIXLEDGER_EOF\`. The same list is never imported twice.
+   \`cat <<'FIXLEDGER_EOF' | fixledger add -\` ... \`FIXLEDGER_EOF\`. A paste that is byte-identical to one imported earlier the same day is skipped (
+   \`add\` says "byte-identical"); anything else is processed, so a list sent again later, with "Still broken:" above
+   it, or with ticks changed, records its items as raised again. Use \`--reimport\` only when the user really sent the same text again.
 2. The parser never drops a line it is unsure about. Such a line is added with a "?" and the question
    "is this a request?" and its original text (a quoted email line, a "works now" note, a short ALL-CAPS
-   line, a chat header). Greetings, titles, sign-offs and "X works now" lines that slip through are junk:
+   line, a chat header, "detail or separate request?" for lines under a request, "a short line above a list"). Greetings, titles, sign-offs and "X works now" lines that slip through are junk:
    \`fixledger remove FB-031 --reason "not a request"\`. A line that is a request stays:
    \`fixledger new FB-031\`. Never link or claim junk. \`add\` also lists every skipped line with its reason:
-   read that list once; a request in it should be added by hand. \`remove\` refuses an item that has detail
+   read that list once; a request in it should be added by hand. Lines under a confirmation heading ("Fixed:",
+   "Done", "Working now:", "Sorted") and ~~struck-through~~ lines are never items, re-raises or regressions: \`add\`
+   lists them as "confirmed working" with the matching item id, and no status changes. \`remove\` refuses an item that has detail
    lines (sub-items) unless you pass \`--force\`: read them first, because they can be requests. A numbered
-   section ("1. Orders page" with "a. ..." under it) is a tag, and each lettered line is its own item.
+   section is a tag only when each line under it is a full request; a line that reads as a request is never turned
+   into a tag.
 3. Triage BEFORE you work on anything. Run \`fixledger triage --format compact\`: one line per pending
    item with its candidates, their status and what is doubtful about them. Write one decision per line
    to a file and apply them together with \`fixledger triage --decide <file>\`:
@@ -45,10 +50,11 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
      FB-035 withdraws FB-010    FB-035 is the user taking FB-010 back
    Read candidates marked "possible opposite", "possible over-correction/opposite" or "possible narrower
    or broader request": "stop X" is the opposite of "X", "the font is too big now" complains about
-   "make the font bigger" (it is not a repeat of it), and "list item" is not "list". "shares only: word" means weak evidence. If the right
+   "make the font bigger" (it is not a repeat of it; the label is on the new line only), and "list item" is not "list". "shares only: word" means weak evidence. If the right
    item is not listed, run \`fixledger triage --more\` and \`fixledger list\` before choosing "new". Do not
    start work while \`fixledger triage\` lists items. A duplicate you spot later can still be merged with
-   \`fixledger link\`. \`add\` also prints "likely a repeat" for strong matches: still decide it.
+   \`fixledger link\`. Only a line carried over word for word is merged automatically; every other plausible repeat is
+   added with a "?" and candidates for you to decide.
 4. Reversals and withdrawals. If the user asks for the opposite of something already tracked ("remove
    the round-end sound" after "add a round-end sound"), the old item would fail on every build once you
    implement it. Record it: \`fixledger supersede FB-050 FB-026\` (FB-050 is the new request). If the user

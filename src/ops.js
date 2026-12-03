@@ -35,7 +35,7 @@ function setStatus(item, to, at, event, extra = {}) {
 
 /**
  * @typedef {{
- *   action: 'added'|'re-raised'|'needs-triage'|'already-imported'|'merged',
+ *   action: 'added'|'re-raised'|'needs-triage'|'already-imported'|'merged'|'confirmed',
  *   id: string, text: string, raised?: number, matchedText?: string, score?: number,
  *   status?: string, message: string, wasStatus?: string,
  *   candidates?: {id: string, score: number, text: string, blockers: string[]}[]
@@ -95,34 +95,42 @@ export function applyReraise(item, m) {
   return wasStatus;
 }
 
-/** Stable hash of a parsed list, whitespace- and case-insensitive. */
+/** Hash of a paste exactly as it arrived: any difference at all (a heading, a tick, a timestamp) is a different paste. @param {string} raw */
+export function rawHash(raw) {
+  return createHash('sha256').update(raw).digest('hex').slice(0, 20);
+}
+
+/** Hash of a parsed list, exact (case and punctuation count). Only used when the caller has no raw text. */
 export function listHash(parsed) {
-  const body = parsed.map((p) => `${p.text.toLowerCase().replace(/\s+/g, ' ')}\u0001${p.detail.join('\u0002').toLowerCase()}`).join('\n');
+  const body = parsed.map((p) => `${p.text}\u0001${p.detail.join('\u0002')}`).join('\n');
   return createHash('sha256').update(body).digest('hex').slice(0, 20);
 }
 
 /**
- * Add parsed items to the ledger. Items that match an existing item with high confidence are
- * recorded as re-raised; items with plausible candidates are added and flagged for triage
- * (`item.triage`); the rest are added as new. The same list (by content) is never imported twice.
+ * Add parsed items to the ledger. Items identical to an existing item (same words in the same order, after
+ * case, punctuation and emoji are folded) are recorded as re-raised; everything with a plausible candidate is
+ * added and flagged for triage (`item.triage`); the rest are added as new. A paste that is byte-identical to one
+ * imported earlier the same day is not imported again (a double paste); anything else is processed, so "Still
+ * broken:" above the same items, or the same message on a later day, records the repeat.
  * Mutates `doc` unless `dryRun`.
  * @param {any} doc
  * @param {import('./parser.js').ParsedItem[]} parsed
- * @param {{source: string, at: string, dryRun?: boolean, extraTags?: string[], reimport?: boolean, autoThreshold?: number, triageThreshold?: number}} opts
- * @returns {{outcomes: AddOutcome[], hash: string, duplicateOf: any|null}}
+ * @param {{source: string, at: string, dryRun?: boolean, extraTags?: string[], reimport?: boolean, rawText?: string, confirmed?: {line: number, text: string}[], autoThreshold?: number, triageThreshold?: number}} opts
+ * @returns {{outcomes: AddOutcome[], hash: string, duplicateOf: any|null, confirmed?: {line: number, text: string, match: {id: string, status: string, score: number}|null}[]}}
  */
 export function addItems(doc, parsed, opts) {
   const work = opts.dryRun ? structuredClone(doc) : doc;
   work.imports ??= [];
-  const hash = listHash(parsed);
-  const prior = work.imports.find((i) => i.hash === hash);
+  const hash = opts.rawText !== undefined ? rawHash(opts.rawText) : listHash(parsed);
+  const prior = work.imports.find((i) => i.hash === hash && String(i.at).slice(0, 10) === String(opts.at).slice(0, 10));
   if (prior && !opts.reimport) {
     return {
       hash,
       duplicateOf: prior,
-      outcomes: parsed.map((p) => ({ action: /** @type {const} */ ('already-imported'), id: '', text: p.text, message: `already imported (this exact list was added as "${prior.source}" at ${prior.at})` })),
+      outcomes: parsed.map((p) => ({ action: /** @type {const} */ ('already-imported'), id: '', text: p.text, message: `already imported (this paste is byte-identical to "${prior.source}", imported at ${prior.at})` })),
     };
   }
+  const confirmed = matchConfirmations(work, opts.confirmed ?? []);
   const weights = buildWeights([...work.items.map((i) => i.text), ...parsed.map((p) => p.text)]);
   const index = new CandidateIndex(work.items);
   // How many texts (ledger and this paste together) use each word; an earlier item of the same list counts as a
@@ -136,6 +144,15 @@ export function addItems(doc, parsed, opts) {
   for (const p of parsed) {
     const tags = [...new Set([...p.tags, ...(opts.extraTags ?? [])])];
     const near = index.query(p.text, NEAR_LIMIT);
+    // A line under a bare "Done" or "Sorted" heading confirms an item that is already tracked; it never changes a status.
+    // If it matches nothing it stays an ordinary, flagged item: it may be a request.
+    if (p.confirmUnder) {
+      const hit = rankCandidates(confirmSubject(p.text), near.filter((i) => !batchIds.has(i.id)), { weights, minScore: 0.5, limit: 1 })[0];
+      if (hit) {
+        out.push({ action: 'confirmed', id: hit.item.id, text: p.text, score: hit.score, status: hit.item.status, message: `${hit.item.id} confirmed working by the user (under "${p.confirmUnder}"); no status change` });
+        continue;
+      }
+    }
     const batch = near.filter((i) => batchIds.has(i.id));
     const inBatch = rankCandidates(p.text, batch, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD, limit: 1 })[0];
     if (inBatch?.auto && !p.unsure) {
@@ -208,16 +225,43 @@ export function addItems(doc, parsed, opts) {
     } else out.push({ action: 'added', id, text: p.text, status: 'open', message: `${id} added` });
   }
   if (!opts.dryRun) work.imports.push({ hash, at: opts.at, source: opts.source, items: parsed.length });
-  return { outcomes: out, hash, duplicateOf: null };
+  return { outcomes: out, hash, duplicateOf: null, confirmed };
+}
+
+/** The thing a confirmation line is about: "login works now" -> "login". */
+export function confirmSubject(text) {
+  const t = text
+    .replace(/(?:\p{Extended_Pictographic}|\uFE0F|\u200D|[✓✔☑✅])/gu, ' ')
+    .replace(/~~/g, ' ')
+    .replace(/\b(?:thanks|thank you|thx|cheers|ta|ty|now|works?|working|fixed|resolved|sorted|done|is|are|has been|have been)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return t || text;
+}
+
+/**
+ * Lines the user confirmed as working (a "Fixed:" section, a struck-through or ticked line): each is matched
+ * against the ledger for display only. Nothing is re-raised and no status changes.
+ * @param {any} doc @param {{line: number, text: string}[]} lines
+ */
+export function matchConfirmations(doc, lines) {
+  if (lines.length === 0) return [];
+  const index = new CandidateIndex(doc.items);
+  const weights = buildWeights(doc.items.map((i) => i.text));
+  return lines.map((l) => {
+    const subject = confirmSubject(l.text);
+    const top = rankCandidates(subject, index.query(subject, NEAR_LIMIT), { weights, minScore: 0.5, limit: 1 })[0];
+    return { line: l.line, text: l.text, match: top ? { id: top.item.id, status: top.item.status, score: top.score } : null };
+  });
 }
 
 /** One-line reason shown next to a candidate. */
 export function why(c) {
   const flags = c.blockers.filter((b) => /^possible/.test(b));
   const floor = c.shared?.length > 0 && c.score < TRIAGE_THRESHOLD + 0.12;
-  // A candidate that is only listed because of one shared rare word is weak evidence: the label is not shown.
-  if (flags.length && !floor) return flags.join('; ');
-  if (floor) return `shares only: ${c.shared.slice(0, 3).join(', ')}`;
+  // A candidate that is only listed because of one shared rare word is weak evidence, but a reversal or over-correction label still shows.
+  if (floor) return [...flags, `shares only: ${c.shared.slice(0, 3).join(', ')}`].join('; ');
+  if (flags.length) return flags.join('; ');
   return c.blockers.join('; ');
 }
 
@@ -506,6 +550,11 @@ export async function verify(doc, opts) {
       log: opts.verbose ? opts.log : undefined,
     });
     res.detail = redact(res.detail);
+    // a sweep written before the last claim cannot prove that fix
+    if (res.reportAt) {
+      const claimedAt = [...item.history].reverse().find((h) => h.event === 'claimed')?.at;
+      if (claimedAt && Date.parse(res.reportAt) < Date.parse(claimedAt)) res.detail = `WARNING: the screensweep report is older than the last claim (${claimedAt.slice(0, 16).replace('T', ' ')} UTC), run screensweep again. ${res.detail}`;
+    }
     const from = item.status;
     let to = afterCheck(from, res.outcome);
     // A human raised this item again after it passed: a passing check alone does not undo that. It

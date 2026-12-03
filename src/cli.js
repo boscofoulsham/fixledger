@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { applyAgentPlan, planAgentFiles } from './agent.js';
-import { checkProblem, describeCheck, runCheck, unknownScreensweepId, CHECK_TYPES } from './checks.js';
+import { checkProblem, describeCheck, runCheck, unknownScreensweepId, reportCheckIds, CHECK_TYPES } from './checks.js';
 import { runDemo } from './demo.js';
 import { gitDirty, gitHead, gitTopLevel } from './git.js';
 import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, normaliseId, saveLedger, withLock, atomicWrite } from './ledger.js';
@@ -75,20 +75,26 @@ Safe to re-run: an existing ledger is never touched.
 
 Parses a pasted feedback list (file, "-" or piped stdin) into items. Handles bullets (- * \u2022),
 numbering (1. 1) a.), checkboxes, plain lines, nested sub-bullets (kept as detail), headings
-(become tags), and skips greetings, sign-offs and "works now" confirmations.
+(become tags), chat and tracker pastes, and skips greetings, sign-offs and metadata lines. Lines under a
+"Fixed:" or "Done" heading, struck-through lines and "works now" lines are never items: they are listed
+as confirmed working, with the item they match (nothing changes). Every skipped line is listed with its
+reason, so a request mistaken for chatter can be added by hand.
 
 Each new item is compared with the existing items in two tiers:
-  - a clear repeat (very high similarity, nothing contradicting it) is recorded as "re-raised";
+  - the same sentence (same words in the same order, ignoring case, punctuation and emoji) is
+    recorded as "re-raised"; nothing else is merged automatically;
   - a plausible repeat is added as a new item marked "?" with its top 3 candidates. Run
     "fixledger triage", then "fixledger link" or "fixledger new" for each. verify --ci fails
     while any item needs triage.
-The same list (by content, not by label) is never imported twice; use --reimport to override.
+A paste that is byte-identical to one already imported the same day is not imported again (a double
+paste); anything else, including the same items under "Still broken:" or on a later day, is processed.
+Use --reimport to import an identical paste anyway.
 
   --source <label>    where the list came from (default: the file name, or "paste <date>")
   --tag <tag>         add a tag to every new item (repeatable)
-  --threshold <0.75-1>  raise the bar for automatic re-raise merges (default ${AUTO_THRESHOLD}, or matchThreshold
-                      in .fixledger/config.json). Lower values have no effect: the rules are stricter.
-  --reimport          import a list even though the same content was imported before
+  --threshold <0.75-1>  kept for old scripts: automatic merging is exact identity only, so it changes nothing
+                      (default ${AUTO_THRESHOLD}, or matchThreshold in .fixledger/config.json)
+  --reimport          import a paste even though a byte-identical one was imported today
   --dry-run           show the parse and the matches, write nothing
   --json              machine-readable output
 `,
@@ -182,7 +188,8 @@ Attach (or replace) the check that proves an item is fixed. Exactly one type:
       --body-contains <text>      (repeatable)
       --body-not-contains <text>  (repeatable)
   --screensweep <route[:state]>   read screensweep's report.json
-      --no-issue <checkId>        no issue with this check id on that route/state
+      --no-issue <checkId>        no issue with this check id on that route/state (a misspelt id is refused;
+                                  --allow-unknown-id accepts an id from a newer screensweep)
       --text-visible <text>       the text appears on that route in EVERY swept state (or the one you name)
       --any-state                 with --text-visible: one state showing it is enough
       --report <path>             default ${'.screensweep/report.json'}
@@ -475,11 +482,12 @@ async function cmdAdd(args, ctx) {
   }
   const threshold = values.threshold !== undefined ? parseNumber('threshold', values.threshold, { min: AUTO_THRESHOLD, max: 1 }) : Math.max(config.matchThreshold ?? AUTO_THRESHOLD, AUTO_THRESHOLD);
   const parsed = parseFeedback(text);
-  if (parsed.items.length === 0) throw new UserError(`no feedback items found in ${file && file !== '-' ? file : 'the input'}${parsed.skipped.length ? ` (${parsed.skipped.length} line(s) looked like greetings, headings or separators)` : ''}`);
+  if (parsed.items.length === 0 && !parsed.skipped.some((x) => x.confirmed)) throw new UserError(`no feedback items found in ${file && file !== '-' ? file : 'the input'}${parsed.skipped.length ? ` (${parsed.skipped.length} line(s) looked like greetings, headings or separators)` : ''}`);
   const dry = Boolean(values['dry-run']);
   const explicit = values.source?.trim();
   let source = explicit || defaultSource;
-  const opts = { source, at, autoThreshold: threshold, triageThreshold: TRIAGE_THRESHOLD, dryRun: dry, extraTags: values.tag, reimport: Boolean(values.reimport) };
+  const confirmedLines = parsed.skipped.filter((x) => x.confirmed).map((x) => ({ line: x.line, text: x.subject ?? x.text }));
+  const opts = { source, at, autoThreshold: threshold, triageThreshold: TRIAGE_THRESHOLD, dryRun: dry, extraTags: values.tag, reimport: Boolean(values.reimport), rawText: text, confirmed: confirmedLines };
 
   const run = (doc) => {
     if (!explicit) opts.source = source = uniqueSource(doc, defaultSource);
@@ -488,14 +496,14 @@ async function cmdAdd(args, ctx) {
   const result = dry ? run(loadLedger(root)) : await mutate(root, ctx, run);
   const { outcomes, duplicateOf } = result;
 
-  const counts = { added: 0, 're-raised': 0, 'needs-triage': 0, merged: 0, 'already-imported': 0 };
+  const counts = { added: 0, 're-raised': 0, 'needs-triage': 0, merged: 0, 'already-imported': 0, confirmed: 0 };
   for (const o of outcomes) counts[o.action] += 1;
   if (values.json) {
-    ctx.out(JSON.stringify({ dryRun: dry, source, autoThreshold: threshold, outcomes, skipped: parsed.skipped, counts, duplicateOf }, null, 2));
+    ctx.out(JSON.stringify({ dryRun: dry, source, autoThreshold: threshold, outcomes, skipped: parsed.skipped, confirmed: [...(result.confirmed ?? []), ...outcomes.filter((o) => o.action === 'confirmed').map((o) => ({ text: o.text, match: { id: o.id, status: o.status, score: o.score } }))], counts, duplicateOf }, null, 2));
     return 0;
   }
   if (duplicateOf) {
-    ctx.out(ctx.paint('yellow', `Nothing added: this exact list was already imported as "${duplicateOf.source}" on ${duplicateOf.at.slice(0, 10)} (${plural(duplicateOf.items, 'item')}). Use --reimport to add it again.`));
+    ctx.out(ctx.paint('yellow', `Nothing added: this paste is byte-identical to "${duplicateOf.source}", already imported today (${plural(duplicateOf.items, 'item')}). If it was sent again, run it with --reimport to record each item as raised again.`));
     return 0;
   }
   if (dry) ctx.out(ctx.paint('bold', `Dry run: nothing written. Source "${source}".`));
@@ -516,6 +524,8 @@ async function cmdAdd(args, ctx) {
     } else if (o.action === 're-raised') {
       ctx.out(`  ${ctx.paint('yellow', '!')} ${ctx.paint('yellow', dry ? `${o.message} (dry run)` : o.message)}`);
       ctx.out(ctx.paint('grey', `      "${truncate(p.text, 70)}" matches "${truncate(o.matchedText ?? '', 70)}" (score ${o.score})`));
+    } else if (o.action === 'confirmed') {
+      // listed with the other confirmations below
     } else ctx.out(`  = ${o.message}: ${truncate(p.text, 70)}`);
   });
   const parts = [`${counts.added + counts['needs-triage']} ${dry ? 'to add' : 'added'}`, `${counts['re-raised']} re-raised`];
@@ -524,12 +534,19 @@ async function cmdAdd(args, ctx) {
   if (counts['needs-triage'] - unsureN > 0) parts.push(`${counts['needs-triage'] - unsureN} of the new ones need triage${likelyN ? ` (${likelyN} ${likelyN === 1 ? 'looks like a repeat' : 'look like repeats'} of earlier items)` : ''}`);
   if (unsureN) parts.push(`${unsureN} may not be requests at all`);
   if (counts.merged) parts.push(`${counts.merged} merged within the list`);
-  ctx.out(`${parts.join(', ')}.${parsed.skipped.length ? ` Skipped ${plural(parsed.skipped.length, 'non-item line')}.` : ''}`);
-  for (const k of parsed.skipped.filter((x) => x.reason.startsWith('confirmation')).slice(0, 10)) ctx.out(ctx.paint('grey', `  noted as confirmed working (not an item): "${truncate(k.text, 70)}"`));
-  if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage --format compact" and decide each "?" item before working on any of them.'));
-  if (dry && parsed.skipped.length) {
-    for (const s of parsed.skipped) ctx.out(ctx.paint('grey', `  skipped line ${s.line} (${s.reason}): ${truncate(s.text, 70)}`));
+  const confirmedAll = [
+    ...(result.confirmed ?? []).map((c) => ({ text: c.text, line: c.line, match: c.match })),
+    ...outcomes.filter((o) => o.action === 'confirmed').map((o) => ({ text: o.text, line: undefined, match: { id: o.id, status: o.status } })),
+  ];
+  const skippedN = parsed.skipped.length + counts.confirmed;
+  ctx.out(`${parts.join(', ')}.${skippedN ? ` Skipped ${plural(skippedN, 'non-item line')}.` : ''}`);
+  // What was left out is listed, so a request that was mistaken for chatter can be seen and added by hand.
+  for (const c of confirmedAll) {
+    const where = c.match ? `${c.match.id}, ${c.match.status}, status unchanged` : 'matches no item';
+    ctx.out(ctx.paint('grey', `  confirmed working (not an item; ${where}): "${truncate(c.text, 70)}"`));
   }
+  for (const k of parsed.skipped.filter((x) => !x.confirmed)) ctx.out(ctx.paint('grey', `  skipped line ${k.line} (${k.reason}): ${truncate(k.text, 70)}`));
+  if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage --format compact" and decide each "?" item before working on any of them.'));
   return 0;
 }
 
@@ -830,6 +847,7 @@ export function checkFromFlags(v) {
       if (v['no-issue'] !== undefined) c.noIssue = v['no-issue'];
       if (v['text-visible'] !== undefined) c.textVisible = v['text-visible'];
       if (v['any-state']) c.anyState = true;
+      if (v['allow-unknown-id']) c.allowUnknownId = true;
       if (v.report !== undefined) c.report = v.report;
     }
   }
@@ -858,6 +876,7 @@ async function cmdCheck(args, ctx) {
     'no-issue': { type: 'string' },
     'text-visible': { type: 'string' },
     'any-state': { type: 'boolean' },
+    'allow-unknown-id': { type: 'boolean' },
     report: { type: 'string' },
     timeout: { type: 'string' },
     try: { type: 'boolean' },
@@ -889,8 +908,11 @@ async function cmdCheck(args, ctx) {
     return 0;
   }
   const check = checkFromFlags(values);
-  const idWarning = check.type === 'screensweep' && check.noIssue !== undefined ? unknownScreensweepId(check.noIssue) : null;
-  if (idWarning) ctx.err(`warning: ${idWarning}`);
+  // a misspelt id would pass for ever, so it is refused here (and fails in verify) unless the report lists it or --allow-unknown-id is given
+  const shapeProblem = checkProblem(check);
+  if (shapeProblem) throw new UserError(shapeProblem);
+  const idProblem = check.type === 'screensweep' && check.noIssue !== undefined && !check.allowUnknownId ? unknownScreensweepId(check.noIssue, reportCheckIds(root, check.report)) : null;
+  if (idProblem) throw new UserError(idProblem);
   if (values.try) {
     const tryId = getItem(loadLedger(root), idArg).id;
     const problem = checkProblem(check);

@@ -1,0 +1,308 @@
+{
+  "tool": "screensweep",
+  "reportVersion": 1,
+  "version": "0.1.0",
+  "generatedAt": "2026-12-03T19:54:48.189Z",
+  "driver": "web",
+  "url": "http://127.0.0.1:47621",
+  "routes": [
+    "/",
+    "/chart",
+    "/settings"
+  ],
+  "skippedRoutes": [],
+  "states": [
+    "light/small/default-text",
+    "light/small/large-text",
+    "light/large/default-text",
+    "light/large/large-text",
+    "dark/small/default-text",
+    "dark/small/large-text",
+    "dark/large/default-text",
+    "dark/large/large-text"
+  ],
+  "flows": [],
+  "flowStates": [
+    "light/small/default-text"
+  ],
+  "failOn": "none",
+  "durationMs": 9433,
+  "summary": {
+    "screensChecked": 24,
+    "total": 0,
+    "new": 0,
+    "known": 0,
+    "bySeverity": {
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    },
+    "newBySeverity": {
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    },
+    "failing": 0,
+    "exitCode": 0
+  },
+  "screens": [
+    {
+      "screen": "/",
+      "path": "/",
+      "state": "light/small/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/index__light-small-large-text.png",
+      "visibleText": [
+        "Saltmarsh",
+        "Tide warning: high water 14:20",
+        "Today: 12 sightings",
+        "Chart"
+      ]
+    },
+    {
+      "screen": "/chart",
+      "path": "/chart",
+      "state": "light/small/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/chart__light-small-large-text.png",
+      "visibleText": [
+        "Counts",
+        "Knot 340"
+      ]
+    },
+    {
+      "screen": "/",
+      "path": "/",
+      "state": "light/small/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/index__light-small-default-text.png",
+      "visibleText": [
+        "Saltmarsh",
+        "Tide warning: high water 14:20",
+        "Today: 12 sightings",
+        "Chart"
+      ]
+    },
+    {
+      "screen": "/settings",
+      "path": "/settings",
+      "state": "light/small/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/settings__light-small-large-text.png",
+      "visibleText": [
+        "Settings",
+        "Export Wingbook CSV"
+      ]
+    },
+    {
+      "screen": "/",
+      "path": "/",
+      "state": "light/large/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/index__light-large-default-text.png",
+      "visibleText": [
+        "Saltmarsh",
+        "Tide warning: high water 14:20",
+        "Today: 12 sightings",
+        "Chart"
+      ]
+    },
+    {
+      "screen": "/chart",
+      "path": "/chart",
+      "state": "light/large/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/chart__light-large-default-text.png",
+      "visibleText": [
+        "Counts",
+        "Knot 340"
+      ]
+    },
+    {
+      "screen": "/chart",
+      "path": "/chart",
+      "state": "light/small/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/chart__light-small-default-text.png",
+      "visibleText": [
+        "Counts",
+        "Knot 340"
+      ]
+    },
+    {
+      "screen": "/settings",
+      "path": "/settings",
+      "state": "light/large/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/settings__light-large-default-text.png",
+      "visibleText": [
+        "Settings",
+        "Export Wingbook CSV"
+      ]
+    },
+    {
+      "screen": "/",
+      "path": "/",
+      "state": "light/large/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/index__light-large-large-text.png",
+      "visibleText": [
+        "Saltmarsh",
+        "Tide warning: high water 14:20",
+        "Today: 12 sightings",
+        "Chart"
+      ]
+    },
+    {
+      "screen": "/settings",
+      "path": "/settings",
+      "state": "light/small/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/settings__light-small-default-text.png",
+      "visibleText": [
+        "Settings",
+        "Export Wingbook CSV"
+      ]
+    },
+    {
+      "screen": "/chart",
+      "path": "/chart",
+      "state": "light/large/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/chart__light-large-large-text.png",
+      "visibleText": [
+        "Counts",
+        "Knot 340"
+      ]
+    },
+    {
+      "screen": "/settings",
+      "path": "/settings",
+      "state": "light/large/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/settings__light-large-large-text.png",
+      "visibleText": [
+        "Settings",
+        "Export Wingbook CSV"
+      ]
+    },
+    {
+      "screen": "/",
+      "path": "/",
+      "state": "dark/small/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/index__dark-small-default-text.png",
+      "visibleText": [
+        "Saltmarsh",
+        "Tide warning: high water 14:20",
+        "Today: 12 sightings",
+        "Chart"
+      ]
+    },
+    {
+      "screen": "/chart",
+      "path": "/chart",
+      "state": "dark/small/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/chart__dark-small-default-text.png",
+      "visibleText": [
+        "Counts",
+        "Knot 340"
+      ]
+    },
+    {
+      "screen": "/",
+      "path": "/",
+      "state": "dark/small/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/index__dark-small-large-text.png",
+      "visibleText": [
+        "Saltmarsh",
+        "Tide warning: high water 14:20",
+        "Today: 12 sightings",
+        "Chart"
+      ]
+    },
+    {
+      "screen": "/settings",
+      "path": "/settings",
+      "state": "dark/small/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/settings__dark-small-default-text.png",
+      "visibleText": [
+        "Settings",
+        "Export Wingbook CSV"
+      ]
+    },
+    {
+      "screen": "/chart",
+      "path": "/chart",
+      "state": "dark/small/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/chart__dark-small-large-text.png",
+      "visibleText": [
+        "Counts",
+        "Knot 340"
+      ]
+    },
+    {
+      "screen": "/",
+      "path": "/",
+      "state": "dark/large/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/index__dark-large-default-text.png",
+      "visibleText": [
+        "Saltmarsh",
+        "Tide warning: high water 14:20",
+        "Today: 12 sightings",
+        "Chart"
+      ]
+    },
+    {
+      "screen": "/settings",
+      "path": "/settings",
+      "state": "dark/small/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/settings__dark-small-large-text.png",
+      "visibleText": [
+        "Settings",
+        "Export Wingbook CSV"
+      ]
+    },
+    {
+      "screen": "/chart",
+      "path": "/chart",
+      "state": "dark/large/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/chart__dark-large-default-text.png",
+      "visibleText": [
+        "Counts",
+        "Knot 340"
+      ]
+    },
+    {
+      "screen": "/",
+      "path": "/",
+      "state": "dark/large/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/index__dark-large-large-text.png",
+      "visibleText": [
+        "Saltmarsh",
+        "Tide warning: high water 14:20",
+        "Today: 12 sightings",
+        "Chart"
+      ]
+    },
+    {
+      "screen": "/settings",
+      "path": "/settings",
+      "state": "dark/large/default-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/settings__dark-large-default-text.png",
+      "visibleText": [
+        "Settings",
+        "Export Wingbook CSV"
+      ]
+    },
+    {
+      "screen": "/chart",
+      "path": "/chart",
+      "state": "dark/large/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/chart__dark-large-large-text.png",
+      "visibleText": [
+        "Counts",
+        "Knot 340"
+      ]
+    },
+    {
+      "screen": "/settings",
+      "path": "/settings",
+      "state": "dark/large/large-text",
+      "screenshot": "/tmp/rev5-fl/ss/site/.screensweep/current/settings__dark-large-large-text.png",
+      "visibleText": [
+        "Settings",
+        "Export Wingbook CSV"
+      ]
+    }
+  ],
+  "issues": [],
+  "notes": []
+}

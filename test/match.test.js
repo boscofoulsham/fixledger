@@ -5,19 +5,44 @@ import { AUTO_THRESHOLD, TRIAGE_THRESHOLD, buildWeights, compare, normalise, quo
 const auto = (a, b) => compare(a, b).auto;
 const plausible = (a, b) => compare(a, b).score >= TRIAGE_THRESHOLD;
 
-describe('match: clear repeats are merged automatically', () => {
-  const pairs = [
+describe('match: only the same sentence is merged automatically', () => {
+  // Same words, same order, after case, accents, punctuation, whitespace and emoji are folded away.
+  const identical = [
+    ['Fix the typo on the pricing page', 'Fix the typo on the pricing page.'],
+    ['CAFÉ menu is cut off', 'cafe menu is cut off'],
+    ['Make the Save button bigger', 'make the   save button BIGGER!!'],
+    ['Save button does nothing', 'Save button does nothing 👍'],
+    ["The favourite star doesn't save", 'the favourite star doesnt save'],
+    ['Do it', 'do it!'],
+  ];
+  for (const [a, b] of identical) test(`identical: ${a} ~ ${b}`, () => assert.ok(auto(a, b), JSON.stringify(compare(a, b))));
+  // Everything else, however close, is a candidate for a person or an agent to judge. Automatic recall of looser
+  // rules was 5 to 10 percent, and every false automatic merge found in the review rounds came from them.
+  const near = [
     ['Remove the debug banner at the top', "Please remove the debug banner, it's still there"],
     ['Login button colour is wrong', 'The login button color is wrong'],
     ['Add a delete button to the recipe card', 'Add a delete button to the recipe card on mobile'],
     ['Search box too small', 'The search box is too small'],
     ['Save button does nothing', 'Save button does nothing on iPhone'],
-    ['Fix the typo on the pricing page', 'Fix the typo on the pricing page.'],
-    ['CAFÉ menu is cut off', 'cafe menu is cut off'],
     ['Settings screen crashes', 'Settings screen crashes again'],
     ['Images load slowly', 'Image loads slowly still'],
+    ['Make the header sticky', 'Make the header sticky.. the sticky header'],
+    ['Search results are slow', 'Search results are slow to load'],
   ];
-  for (const [a, b] of pairs) test(`${a} ~ ${b}`, () => assert.ok(auto(a, b), JSON.stringify(compare(a, b))));
+  for (const [a, b] of near) {
+    test(`near, not automatic but a candidate: ${a} ~ ${b}`, () => {
+      assert.equal(auto(a, b), false);
+      assert.equal(auto(b, a), false);
+      assert.ok(plausible(a, b), `score ${compare(a, b).score}`);
+    });
+  }
+  test('the same words in a different order are not the same sentence', () => {
+    assert.equal(auto('French users see English text', 'English users see French text'), false);
+  });
+  test('emoji-only or punctuation-only texts are never identical', () => {
+    assert.equal(auto('👍', '👍'), false);
+    assert.equal(auto('!!!', '!!!'), false);
+  });
 });
 
 describe('match: plausible repeats with a contradiction go to triage, never auto-merge', () => {
@@ -69,11 +94,15 @@ describe('match: opposite words block an automatic merge even on long near-ident
       assert.match(r.veto ?? '', /opposite words/);
     });
   }
-  test('without the opposite words the same long texts do merge', () => {
-    assert.ok(auto(`show the title ${long}`, `display the title ${long}`));
+  test('without the opposite words the same long texts are still not merged unless identical, but rank high', () => {
+    assert.equal(auto(`show the title ${long}`, `display the title ${long}`), false);
+    assert.ok(compare(`show the title ${long}`, `display the title ${long}`).score > 0.75);
+    assert.ok(auto(`show the title ${long}`, `Show the title ${long}.`));
   });
-  test('an opposite word on only one side is fine when the other side has neither', () => {
-    assert.ok(auto(`show the title ${long}`, `the title ${long}`));
+  test('an opposite word on only one side is not a veto when the other side has neither, but nothing merges', () => {
+    const c = compare(`show the title ${long}`, `the title ${long}`);
+    assert.equal(c.auto, false);
+    assert.ok(c.score > 0.75);
   });
 });
 
@@ -116,29 +145,35 @@ describe('match: internals', () => {
     assert.equal(r.auto, false);
     assert.equal(r.veto, 'different numbers');
   });
-  test('same numbers do not block', () => {
-    assert.ok(compare('Footer year is 2024', 'Footer year is 2024, should be current').auto);
+  test('same numbers do not block the candidate', () => {
+    const c = compare('Footer year is 2024', 'Footer year is 2024, should be current');
+    assert.ok(!c.blockers.includes('different numbers'));
+    assert.ok(c.score >= 0.75);
   });
   test('one-sided numbers do not block', () => {
     assert.deepEqual(compare('Add 3 recipes to the list', 'Add recipes to the list').blockers, []);
   });
   test('quoted text blocks auto when different, and matches when the same', () => {
     assert.equal(compare('Rename to "A"', 'Rename to "B"').veto, 'different quoted text');
-    assert.ok(auto('Say "Hello there" on login', 'Login should say "Hello there"'));
+    const same = compare('Say "Hello there" on login', 'Login should say "Hello there"');
+    assert.ok(!same.blockers.includes('different quoted text'));
+    assert.equal(same.auto, false);
   });
   test('apostrophes are not quotes', () => {
     assert.deepEqual(quotedPhrases("don't and can't"), []);
     assert.deepEqual(quotedPhrases("the 'Save' button and \"Cancel\" and “Done” and `ok`"), ['cancel', 'done', 'ok', 'save']);
   });
   test('all-stopword texts compare by exact normalised string', () => {
-    assert.equal(compare('Do it', 'do it!').auto, false); // nothing meaningful to compare, so never automatic
+    assert.equal(compare('Do it', 'do it!').auto, true); // the same sentence
     assert.equal(compare('Do it', 'Do this').score, 0);
+    assert.equal(compare('Do it', 'Do it now').auto, false);
   });
   test('stem handles plurals, -ing, -ed and spelling variants', () => {
     assert.equal(stem('buttons'), 'button');
     assert.equal(stem('showing'), 'show');
     assert.equal(stem('class'), stem('classes'));
-    assert.ok(compare('colour is wrong', 'color is wrong').auto);
+    assert.ok(compare('colour is wrong', 'color is wrong').score >= 0.75); // a spelling variant ranks high but is not the same sentence
+    assert.equal(compare('colour is wrong', 'color is wrong').auto, false);
     assert.equal(stem('cities'), 'city');
   });
   test('normalise drops stop words but keeps negations in the raw words', () => {

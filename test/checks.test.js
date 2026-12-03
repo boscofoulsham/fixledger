@@ -343,10 +343,13 @@ describe('screensweep check', () => {
       assert.equal(r.outcome, 'skip', report);
     }
   });
-  test('M2: an unknown or misspelt check id is evaluated against the report with a warning, never skipped for good', async () => {
+  test('L7: a misspelt check id fails and lists the valid ids; --allow-unknown-id passes with a warning', async () => {
     const r = await s({ route: '/settings', state: 'light', noIssue: 'overflw' });
-    assert.equal(r.outcome, 'pass');
-    assert.match(r.detail, /WARNING: "overflw" is not a check id fixledger knows/);
+    assert.equal(r.outcome, 'fail');
+    assert.match(r.detail, /unknown screensweep check id "overflw"\. Valid ids: .*overflow/);
+    const ok = await s({ route: '/settings', state: 'light', noIssue: 'overflw', allowUnknownId: true });
+    assert.equal(ok.outcome, 'pass');
+    assert.match(ok.detail, /WARNING: unknown screensweep check id "overflw"/);
     assert.equal((await s({ route: '/settings', state: 'light', noIssue: 'overflow' })).outcome, 'pass');
   });
   test('M4: a state the report did not sweep is a skip', async () => {

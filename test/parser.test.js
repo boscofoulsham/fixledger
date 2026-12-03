@@ -171,15 +171,20 @@ describe('parser: title lines that name a round or build are not items', () => {
 
 describe('parser: M2 headings and chat lines (reviewer repros)', () => {
   const tagged = (t) => parseFeedback(t).items.map((i) => [i.text, i.tags]);
-  test('ALL CAPS and short unmarked lines before a list are headings, not items', () => {
-    assert.deepEqual(tagged('ONBOARDING\n- skip button does nothing\nstats page\n- chart is blank\nGeneral\n- fonts are small'), [
+  test('ALL CAPS and "Label:" lines before a list are headings; a short plain line is kept as an item and flagged (round 5)', () => {
+    assert.deepEqual(tagged('ONBOARDING\n- skip button does nothing\nstats page:\n- chart is blank\nGeneral\n- fonts are small'), [
       ['skip button does nothing', ['onboarding']],
       ['chart is blank', ['stats-page']],
-      ['fonts are small', ['general']],
+      ['General', ['stats-page']],
+      ['fonts are small', ['stats-page']],
     ]);
+    const plain = parseFeedback('stats page\n- chart is blank\n- legend overlaps').items;
+    assert.equal(plain[0].text, 'stats page');
+    assert.match(plain[0].unsure, /a short line above a list: a heading, or a request of its own/);
+    assert.deepEqual(plain.slice(1).map((i) => i.tags), [[], []]);
   });
   test('a heading resets the previous heading (items are not tagged with the section before)', () => {
-    const items = parseFeedback('## Settings\n- a toggle is broken\nGeneral\n- fonts are small').items;
+    const items = parseFeedback('## Settings\n- a toggle is broken\nGeneral:\n- fonts are small').items;
     assert.deepEqual(items.map((i) => i.tags), [['settings'], ['general']]);
   });
   test('"Feedback - build 3 (tested on Zpix 7 + iPhone)" and "ok round 4. mostly the same annoying stuff tbh" are not items', () => {
@@ -201,6 +206,7 @@ describe('parser: M2 headings and chat lines (reviewer repros)', () => {
   test('"works now" notes are confirmations, with or without a tick glyph', () => {
     for (const line of ['✔️ Login fixed', '- The login works now', 'Fixed!', 'FIXED, THANKS', 'search sorted 👍']) {
       const r = parseFeedback(`${line}\n- a real request`);
+      // a bare "Fixed!" opens a confirmation block, but a line under it that matches nothing in the ledger stays an item
       assert.deepEqual(r.items.map((i) => i.text), ['a real request'], line);
     }
     // anything beyond an exact confirmation is kept and flagged ("again", "nice", ...)

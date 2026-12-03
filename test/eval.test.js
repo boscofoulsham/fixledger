@@ -24,10 +24,10 @@ describe('matching quality: reviewer lists (tuned on)', () => {
     assert.equal(m.falseMerges, 0);
     assert.equal(m.autoPrecision, 1);
   });
-  test('automatic merges still catch some clear repeats (floor 3 of 29; measured 4)', () => {
-    assert.ok(m.autoCorrect >= 3, `auto-correct ${m.autoCorrect}`);
+  test('automatic merging is exact identity only: none of the 29 reworded repeats merges on its own (measured 0), all are candidates', () => {
+    assert.equal(m.autoCorrect, 0, `auto-correct ${m.autoCorrect}`);
   });
-  test('the number of items sent to triage stays bounded (measured 46 of 81 items)', () => {
+  test('the number of items sent to triage stays bounded (measured 50 of 81 items)', () => {
     assert.ok(m.triaged <= 55, `triaged ${m.triaged}`);
     assert.ok(m.triagedNew <= 25, `triaged but genuinely new ${m.triagedNew}`);
   });
@@ -96,6 +96,8 @@ describe('parsing: the reviewer lists produce no junk items (M2)', () => {
     for (const n of [1, 2, 3, 4]) {
       const r = parseFeedback(readList(n));
       for (const i of r.items) {
+        // a short plain line above a list is kept and flagged: it may be a request ("a heading, or a request?")
+        if (i.unsure && /^a short line above a list/.test(i.unsure)) continue;
         assert.ok(!/^(hi|hey|hello|ok|okay|thanks|cheers)\b/i.test(i.text), `b${n}: ${i.text}`);
         assert.ok(!/\bworks? now\b|\bfixed now\b/i.test(i.text), `b${n}: ${i.text}`);
         assert.ok(i.text.length > 8 && !/^[A-Z0-9 &/]+$/.test(i.text), `b${n}: short or ALL CAPS item ${i.text}`);

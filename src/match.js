@@ -23,8 +23,10 @@
 //      bigger" went too far, so a "too X" on one side only, "should <verb>" against a bare report of the
 //      same verb ("scrolls back" / "should scroll back"), and "back to"/"revert"/"restore" on one side
 //      only are labelled "possible over-correction/opposite" or "possible opposite" and never merge.
-//   6. AUTO needs: no blockers, score >= AUTO_THRESHOLD, >= 3 shared words (or identical text),
-//      one side fully contained in the other, and the extra words under 40% of the larger side.
+//   6. AUTO is only exact identity: the same words in the same order after case, accent, punctuation,
+//      whitespace and emoji are folded away (`identityKey`). Everything else, however similar, is a
+//      triage candidate. Measured automatic recall was 5 to 10 percent, and every false automatic merge
+//      found in five review rounds came from the looser rules, so there are none.
 // A candidate needs score >= TRIAGE_THRESHOLD to be shown at all.
 
 export const AUTO_THRESHOLD = 0.75;
@@ -33,7 +35,6 @@ export const MAX_CANDIDATES = 3;
 const BLOCKER_PENALTY = 0.8;
 const FUZZY_WEIGHT = 0.85;
 const TAG_BONUS = 0.04;
-const MAX_EXTRA_FRACTION = 0.4;
 
 const STOP = new Set(
   (
@@ -131,6 +132,10 @@ const REVERSAL = new RegExp(
 const RESTORE = /\b(?:back to|change(?:d|s)? back|revert(?:s|ed|ing)?|bring(?:s|ing)? back|brought back|put(?:s|ting)? back|roll(?:s|ed|ing)? back|rollback|restor(?:e|es|ed|ing)|undo(?:es|ing)?|undone)\b/;
 // "too big", "too much", "overly bright": the complaint that something went too far.
 const TOO = /\b(?:too|overly|excessively)\s+([a-z]+)/;
+// "bigger than it needs to be", "louder than it should be now", "got bigger than I wanted": the same complaint in a comparative.
+const THAN = /\b((?:[a-z]+er|more [a-z]+|less [a-z]+))\s+than\s+(?:(?:it|they|this|that|these|those|i|we|you|[a-z]+)\s+){0,2}?(?:should(?:ve)?|shouldnt|needs? to|need to|ought to|has to|have to|supposed to|wanted|needed|asked|meant|expected|intended|necessary|required|desired|ideal)\b/;
+// "is now huge", "bigger than the screen": an extreme that can only be a complaint about an earlier change.
+const EXTREME = /\b(?:now|got|gotten|become|became)\s+(?:way\s+|so\s+|really\s+)?(huge|enormous|giant|gigantic|massive|tiny|microscopic|deafening)\b|\b([a-z]+er)\s+than\s+the\s+(?:screen|page|window|viewport|card|row|button|box)\b/;
 const SHOULD = /\b(?:should(?:nt)?|ought to|needs? to|must|has to|have to|supposed to)\s+(?:also\s+|really\s+|just\s+|not\s+|always\s+|only\s+)*([a-z]+)/;
 // Words that make a text a request (not a report of behaviour).
 const REQUEST_CUE = /^(?:please\s+)?(?:add|make|let|allow|show|bring|put|change|use|stop|fix|remove|enable|disable|give|move|keep|set|send|turn|display|include|support|update|increase|decrease|reduce|slow|speed|start|try|offer|provide|restore|revert|undo|open|close|hide|rename|replace)\b|\b(?:please|pls|can you|could you|can we|would be|would like|need|needs|want|wants|let me|let us)\b/;
@@ -168,6 +173,22 @@ export function stem(raw) {
   if (w.length > 4 && w.endsWith('e')) w = w.slice(0, -1);
   if (w.length > 3 && /([^aeiou])\1$/.test(w)) w = w.slice(0, -1);
   return SYNONYMS[w] ?? w;
+}
+
+/**
+ * The text reduced to its words in order: lower case, no accents, no punctuation, no emoji. Two texts with the
+ * same key are the same sentence; this is the only thing that merges automatically.
+ * @param {string} text
+ */
+export function identityKey(text) {
+  return text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[’'`]/g, '')
+    .replace(/(?:\p{Extended_Pictographic}|\uFE0F|\u200D|[\u{1F3FB}-\u{1F3FF}])+/gu, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
 }
 
 const ANTONYMS = ANTONYM_PAIRS.map(([a, b]) => [stem(a), stem(b)]);
@@ -210,7 +231,7 @@ export function quotedPhrases(text) {
  * @typedef {{
  *   raw: string[], tokens: string[], set: Set<string>, numbers: Set<string>, quotes: string[],
  *   neg: Map<string, string[]>, platforms: Set<string>, norm: string, reversals: Set<string>,
- *   too: string|null, should: string|null, bare: boolean, restore: boolean, hasModal: boolean, words: string[]
+ *   too: string|null, tooLabel: string|null, should: string|null, bare: boolean, restore: boolean, hasModal: boolean, words: string[]
  * }} Profile
  */
 
@@ -298,12 +319,16 @@ function normaliseUncached(text) {
     if (p) platforms.add(p);
   }
   const reversals = new Set(folded.match(REVERSAL) ?? []);
-  const too = folded.match(TOO)?.[1] ?? null;
+  const tooM = folded.match(TOO);
+  const thanM = tooM ? null : folded.match(THAN);
+  const extM = tooM || thanM ? null : folded.match(EXTREME);
+  const too = tooM ? tooM[1] : thanM ? thanM[1] : extM ? (extM[1] ?? extM[2]) : null;
+  const tooLabel = tooM ? `too ${tooM[1]}` : thanM ? `${thanM[1]} than it should be` : extM ? (extM[1] ? `now ${extM[1]}` : `${extM[2]} than the ${extM[0].split(' the ')[1]}`) : null;
   let should = folded.match(SHOULD)?.[1] ?? null;
   if (should === 'be' || should === 'have') should = null;
   const hasModal = SHOULD.test(folded);
   const bare = !hasModal && !REQUEST_CUE.test(folded.trim());
-  return { raw, tokens, set: new Set(tokens), numbers, quotes: quotedPhrases(text), neg, platforms, norm: tokens.join(' '), reversals, too, should, bare, restore: RESTORE.test(folded), hasModal, words };
+  return { raw, tokens, set: new Set(tokens), numbers, quotes: quotedPhrases(text), neg, platforms, norm: tokens.join(' '), reversals, too, tooLabel, should, bare, restore: RESTORE.test(folded), hasModal, words };
 }
 
 /** Optimal-string-alignment edit distance (insert, delete, substitute, transpose), capped. */
@@ -451,7 +476,8 @@ export function compare(textA, textB, opts = {}) {
   const B = normalise(textB);
   const blockers = [];
   if (A.tokens.length === 0 || B.tokens.length === 0) {
-    const eq = A.norm !== '' && A.norm === B.norm;
+    const key = identityKey(textA);
+    const eq = key !== '' && key === identityKey(textB);
     return { score: eq ? 1 : 0, raw: eq ? 1 : 0, blockers, auto: eq, shared: 0, veto: null };
   }
   // greedy weighted token matching, heaviest first
@@ -460,7 +486,6 @@ export function compare(textA, textB, opts = {}) {
   let shared = 0;
   let sharedWeight = 0;
   let aMatched = 0;
-  let aUnmatchedWeight = 0;
   /** @type {string[]} */
   const fuzzy = [];
   for (const t of aTokens) {
@@ -481,11 +506,10 @@ export function compare(textA, textB, opts = {}) {
       shared += 1;
       aMatched += 1;
       sharedWeight += Math.max(w(t), w(best)) * bestScore;
-    } else aUnmatchedWeight += w(t);
+    }
   }
   const wa = [...A.set].reduce((s, t) => s + w(t), 0);
   const wb = [...B.set].reduce((s, t) => s + w(t), 0);
-  const bUnmatchedWeight = [...B.set].filter((u) => !usedB.has(u)).reduce((s, u) => s + w(u), 0);
   const dice = (2 * sharedWeight) / (wa + wb);
   const contain = sharedWeight / Math.min(wa, wb);
   let raw = 0.5 * dice + 0.5 * contain;
@@ -510,10 +534,8 @@ export function compare(textA, textB, opts = {}) {
     blockers.push(`possible opposite ("${w}")`);
   }
   // Direction and degree. "too big now" complains that a fix went too far; "bigger" asks for more.
-  if ((A.too === null) !== (B.too === null)) {
-    const side = A.too === null ? B : A;
-    blockers.push(`possible over-correction/opposite ("too ${side.too}")`);
-  }
+  // Only when the new text (A) says it: an old wording that contains "too short" as its reason is not a warning about the new one.
+  if (A.too !== null && B.too === null) blockers.push(`possible over-correction/opposite ("${A.tooLabel}")`);
   if (A.restore !== B.restore) blockers.push('possible opposite ("back to" / "revert" on one side only)');
   // "X should scroll" against the report "X scrolls": the same words, but one is a complaint and one a request.
   for (const [R, Q] of [[A, B], [B, A]]) {
@@ -539,18 +561,10 @@ export function compare(textA, textB, opts = {}) {
   // numbers/quotes/scope words stop AUTO but leave the candidate where it ranks.
   const hard = blockers.some((b) => /^(opposite|different platforms|different word order)/.test(b));
   const score = Math.round((hard ? raw * BLOCKER_PENALTY : raw) * 1000) / 1000;
-  const onlyA = A.set.size - aMatched;
-  const onlyB = B.set.size - usedB.size;
-  const larger = wa >= wb ? { total: wa, extra: aUnmatchedWeight } : { total: wb, extra: bUnmatchedWeight };
-  const identical = A.norm === B.norm;
-  // every meaningful word of the shorter text must be found in the longer one
-  const [small, big] = onlyA === 0 ? [A, B] : [B, A];
-  const bigWords = new Set(big.raw);
-  const unexplained = small.raw.filter((r) => !FILLER.has(r) && !bigWords.has(r) && ![...bigWords].some((u) => tokenMatch(r, u) > 0));
-  const auto =
-    blockers.length === 0 &&
-    raw >= AUTO_THRESHOLD &&
-    (identical || (shared >= 3 && (onlyA === 0 || onlyB === 0) && unexplained.length === 0 && larger.extra / larger.total <= MAX_EXTRA_FRACTION));
+  // Automatic only for the same sentence (identityKey); every other pair is for a person or agent to judge.
+  const key = identityKey(textA);
+  const auto = key !== '' && key === identityKey(textB);
+  if (auto) return { score: 1, raw: 1, blockers: [], auto: true, shared, veto: null };
   return { score, raw: Math.round(raw * 1000) / 1000, blockers, auto, shared, veto: blockers[0] ?? null };
 }
 

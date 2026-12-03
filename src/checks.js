@@ -17,17 +17,22 @@ export const SCREENSWEEP_CHECK_IDS = ['overflow', 'overlap', 'cutoff', 'tap-targ
 // Checks screensweep reports once per route, on one state ("content" compares dark with light across all sizes
 // and is written on a single dark state), so a state in the check cannot be matched against them.
 const SCREENSWEEP_ROUTE_LEVEL = new Set(['content']);
-/** Warning for a --no-issue id that screensweep is not known to report, or null. @param {string} id @param {string[]} [seen] */
+/**
+ * Why a --no-issue id is refused, or null. An id is valid if fixledger knows it from screensweep or the report itself
+ * has an issue with it (`seen`). Anything else is almost always a typo, and a typo would pass for ever.
+ * @param {string} id @param {string[]} [seen]
+ */
 export function unknownScreensweepId(id, seen = []) {
   if (SCREENSWEEP_CHECK_IDS.includes(id) || seen.includes(id)) return null;
-  return `"${id}" is not a check id fixledger knows from screensweep (${SCREENSWEEP_CHECK_IDS.join(', ')}). If it is misspelt this check passes whatever the report says`;
+  const valid = [...new Set([...SCREENSWEEP_CHECK_IDS, ...seen])];
+  return `unknown screensweep check id "${id}". Valid ids: ${valid.join(', ')}. (--allow-unknown-id accepts an id from a screensweep version fixledger does not know)`;
 }
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_WALK_FILES = 50000;
 
 /**
- * @typedef {{outcome: 'pass'|'fail'|'skip', detail: string, output?: string}} CheckResult
+ * @typedef {{outcome: 'pass'|'fail'|'skip', detail: string, output?: string, reportAt?: string}} CheckResult
  * @typedef {{root: string, timeoutS?: number, env?: NodeJS.ProcessEnv, log?: (line: string) => void}} CheckContext
  */
 
@@ -128,6 +133,7 @@ export function checkProblem(c) {
       if (typeof c.route !== 'string' || !c.route.startsWith('/')) return 'screensweep route must start with "/"';
       if ((c.noIssue === undefined) === (c.textVisible === undefined)) return 'screensweep check needs exactly one of --no-issue or --text-visible';
       if (c.anyState && c.textVisible === undefined) return '--any-state only applies to --text-visible';
+      if (c.allowUnknownId && c.noIssue === undefined) return '--allow-unknown-id only applies to --no-issue';
       return null;
     case 'all': {
       if (!Array.isArray(c.checks) || c.checks.length < 2) return 'an "all" check needs at least two checks';
@@ -169,7 +175,7 @@ export async function runCheck(check, ctx) {
       case 'all':
         return await runAll(check, ctx);
       default:
-        return runScreensweep(check, ctx);
+        return withReportTime(runScreensweep(check, ctx), check, ctx);
     }
   } catch (e) {
     return { outcome: 'fail', detail: `check could not run: ${/** @type {Error} */ (e).message}` };
@@ -508,6 +514,18 @@ async function runHttp(check, ctx) {
 
 // ---------------------------------------------------------------- screensweep
 
+/**
+ * "(report from 3 days ago)" when the report says when it was written, so a result is never silently based on an old
+ * sweep. `ctx.now` pins the clock for tests. @param {any} report @param {string} _what @param {{now?: Date}} ctx
+ */
+function reportAge(report, _what, ctx) {
+  const at = typeof report.generatedAt === 'string' ? Date.parse(report.generatedAt) : NaN;
+  if (Number.isNaN(at)) return '';
+  const secs = Math.max(0, ((ctx.now ?? new Date()).getTime() - at) / 1000);
+  const text = secs < 90 ? 'just now' : secs < 5400 ? `${Math.round(secs / 60)} min ago` : secs < 172800 ? `${Math.round(secs / 3600)} h ago` : `${Math.round(secs / 86400)} days ago`;
+  return ` (screensweep report written ${text}, ${String(report.generatedAt).slice(0, 16).replace('T', ' ')} UTC)`;
+}
+
 // Subset of report.json this check reads (documented in the README). Everything else is ignored.
 // Shape as written by screensweep 0.1.0 (read from its src/report.js and src/sweep.js, 3 Dec 2026):
 //   {
@@ -550,6 +568,33 @@ function sameRoute(a, b) {
   return norm(String(a)) === norm(String(b));
 }
 
+/** The report's own timestamp, so verify can warn when the sweep is older than the last claim. */
+function withReportTime(res, check, ctx) {
+  const t = reportTimeOf(check, ctx);
+  return t ? { ...res, reportAt: t } : res;
+}
+
+/** @returns {string|null} ISO time the report says it was generated, or null */
+function reportTimeOf(check, ctx) {
+  try {
+    const r = JSON.parse(fs.readFileSync(path.resolve(ctx.root, check.report ?? DEFAULT_SCREENSWEEP_REPORT), 'utf8'));
+    const t = typeof r.generatedAt === 'string' ? Date.parse(r.generatedAt) : NaN;
+    return Number.isNaN(t) ? null : new Date(t).toISOString();
+  } catch {
+    return null;
+  }
+}
+
+/** Check ids the screensweep report at `rel` actually contains (empty when there is no readable report). */
+export function reportCheckIds(root, rel = DEFAULT_SCREENSWEEP_REPORT) {
+  try {
+    const r = JSON.parse(fs.readFileSync(path.resolve(root, rel), 'utf8'));
+    return arr(r.issues).map((i) => String(pick(i, ['check', 'checkId', 'id', 'type'])));
+  } catch {
+    return [];
+  }
+}
+
 /** @returns {CheckResult} */
 function runScreensweep(check, ctx) {
   const rel = check.report ?? DEFAULT_SCREENSWEEP_REPORT;
@@ -573,6 +618,11 @@ function runScreensweep(check, ctx) {
   if (!report || typeof report !== 'object') return { outcome: 'skip', detail: `${rel} has an unexpected shape` };
   const noScreens = arr(report.screens).length === 0;
   const screens = arr(report.screens).filter((s) => sameRoute(check.route, pick(s, ['route', 'path', 'screen'])) && stateMatches(check.state ?? '', pick(s, ['state', 'stateId'])));
+  const seenIds = arr(report.issues).map((i) => String(pick(i, ['check', 'checkId', 'id', 'type'])));
+  const unknown = check.noIssue !== undefined ? unknownScreensweepId(check.noIssue, seenIds) : null;
+  // a misspelt id (--no-issue overflw) would pass for ever, so it fails and lists the valid ids, unless the user said it is intended
+  if (unknown && !check.allowUnknownId) return { outcome: 'fail', detail: unknown };
+  const age = reportAge(report, check.noIssue === undefined ? 'text' : 'issues', ctx);
   if (check.noIssue !== undefined) {
     const routeLevel = SCREENSWEEP_ROUTE_LEVEL.has(check.noIssue);
     const hits = arr(report.issues).filter((i) => {
@@ -589,8 +639,7 @@ function runScreensweep(check, ctx) {
     // and the check id is one the report could have produced.
     if (noScreens) return { outcome: 'skip', detail: `${rel} lists no screens, so it cannot confirm that ${check.route} was swept (empty or not a screensweep report)` };
     if (screens.length === 0) return { outcome: 'skip', detail: `report does not cover ${check.route}${check.state ? `:${check.state}` : ''}` };
-    const warning = unknownScreensweepId(check.noIssue, arr(report.issues).map((i) => String(pick(i, ['check', 'checkId', 'id', 'type']))));
-    return { outcome: 'pass', detail: `no "${check.noIssue}" issue on ${check.route}${note}${warning ? ` (WARNING: ${warning})` : ''}` };
+    return { outcome: 'pass', detail: `no "${check.noIssue}" issue on ${check.route}${note}${unknown ? ` (WARNING: ${unknown})` : ''}${age}` };
   }
   // text visible
   if (noScreens) return { outcome: 'skip', detail: `${rel} lists no screens, so it cannot confirm visible text` };
@@ -600,13 +649,23 @@ function runScreensweep(check, ctx) {
   if (withText.length === 0) return { outcome: 'skip', detail: `${rel} records no page text (visibleText) for ${check.route}${check.state ? `:${check.state}` : ''}; use --no-issue instead` };
   const has = (sc) => [].concat(pick(sc, ['visibleText', 'texts', 'text'])).some((t) => String(t).includes(want));
   const label = (sc) => String(pick(sc, ['state', 'stateId']) ?? '(no state)');
-  const seen = withText.filter(has);
+  // "visible" also means readable: a screen whose report lists a contrast issue that quotes the text does not count
+  const contrastIssues = arr(report.issues).filter((i) => String(pick(i, ['check', 'checkId', 'id', 'type'])) === 'contrast' && sameRoute(check.route, pick(i, ['route', 'path', 'screen'])));
+  const hasContrastData = arr(report.issues).some((i) => String(pick(i, ['check', 'checkId', 'id', 'type'])) === 'contrast') || report.checks?.includes?.('contrast');
+  const lowContrast = (sc) => contrastIssues.some((i) => stateMatches(String(pick(sc, ['state', 'stateId']) ?? ''), pick(i, ['state', 'stateId'])) && [pick(i, ['text']), pick(i, ['message', 'summary'])].some((t) => t !== undefined && String(t).includes(want)));
+  const readable = (sc) => has(sc) && !lowContrast(sc);
+  const seen = withText.filter(readable);
+  const contrastNote = hasContrastData ? '' : ' (contrast not checked: the report has no contrast data; pair with --no-issue contrast)';
   if (check.anyState) {
-    return seen.length > 0
-      ? { outcome: 'pass', detail: `text ${JSON.stringify(want)} visible on ${check.route} in ${seen.length} of ${withText.length} state(s) (--any-state)` }
-      : { outcome: 'fail', detail: `text ${JSON.stringify(want)} not visible on ${check.route} in any of ${withText.length} state(s)` };
+    if (seen.length > 0) return { outcome: 'pass', detail: `text ${JSON.stringify(want)} visible on ${check.route} in ${seen.length} of ${withText.length} state(s) (--any-state)${contrastNote}${age}` };
+    const present = withText.filter(has).length;
+    return { outcome: 'fail', detail: present > 0 ? `text ${JSON.stringify(want)} is on ${check.route} but fails the contrast check in all ${present} state(s) where it appears` : `text ${JSON.stringify(want)} not visible on ${check.route} in any of ${withText.length} state(s)` };
   }
-  if (seen.length === withText.length) return { outcome: 'pass', detail: `text ${JSON.stringify(want)} visible on ${check.route} in all ${withText.length} state(s)` };
-  const missing = withText.filter((sc) => !has(sc)).map(label);
+  if (seen.length === withText.length) return { outcome: 'pass', detail: `text ${JSON.stringify(want)} visible on ${check.route} in all ${withText.length} state(s)${contrastNote}${age}` };
+  const lowc = withText.filter((sc) => has(sc) && lowContrast(sc)).map(label);
+  if (lowc.length > 0 && withText.filter((sc) => !has(sc)).length === 0) {
+    return { outcome: 'fail', detail: `text ${JSON.stringify(want)} is on ${check.route} but fails the contrast check in ${lowc.length} of ${withText.length} state(s), e.g. ${lowc.slice(0, 3).join(', ')}` };
+  }
+  const missing = withText.filter((sc) => !readable(sc)).map(label);
   return { outcome: 'fail', detail: `text ${JSON.stringify(want)} missing on ${check.route} in ${missing.length} of ${withText.length} state(s), e.g. ${missing.slice(0, 3).join(', ')}` };
 }

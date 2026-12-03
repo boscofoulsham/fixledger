@@ -1,7 +1,7 @@
 Build 2 notes
 
 ## Home screen
-- Please remove the debug banner, it's still there
+- Remove the debug banner at the top
 - Make the "Add recipe" button smaller on desktop
 - Search should also match ingredient names
 

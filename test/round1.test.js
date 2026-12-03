@@ -16,20 +16,28 @@ describe('H1: "already imported" is decided by content, never by the source labe
   test('a different list under the same --source label is imported and its repeats are counted', async () => {
     const dir = await project();
     await cli(['add', '-', '--source', 'chat'], { cwd: dir, input: '- Remove the debug banner at the top\n- Make the header sticky\n' });
-    const r = await cli(['add', '-', '--source', 'chat'], { cwd: dir, input: "- Please remove the debug banner, it's still there\n- Add a footer\n" });
+    const r = await cli(['add', '-', '--source', 'chat'], { cwd: dir, input: '- remove the debug banner at the top.\n- Add a footer\n' });
     assert.match(r.out, /FB-001 re-raised \(2nd time\)/);
     assert.match(r.out, /FB-003  added/);
     const list = await items(dir);
     assert.equal(list.length, 3);
     assert.equal(list[0].raised, 2);
   });
-  test('the same content under a different label is not imported twice', async () => {
+  test('a byte-identical paste under a different label is not imported twice the same day', async () => {
+    const dir = await project();
+    await cli(['add', '-', '--source', 'one'], { cwd: dir, input: '- alpha request\n- beta request\n' });
+    const r = await cli(['add', '-', '--source', 'two'], { cwd: dir, input: '- alpha request\n- beta request\n' });
+    assert.match(r.out, /Nothing added: this paste is byte-identical to "one"/);
+    assert.equal((await items(dir)).length, 2);
+    assert.equal((await items(dir))[0].raised, 1);
+  });
+  test('a paste that differs at all (case, spacing, a heading) is processed, and its repeats are counted', async () => {
     const dir = await project();
     await cli(['add', '-', '--source', 'one'], { cwd: dir, input: '- alpha request\n- beta request\n' });
     const r = await cli(['add', '-', '--source', 'two'], { cwd: dir, input: '- Alpha request\n- beta   request\n' });
-    assert.match(r.out, /Nothing added: this exact list was already imported as "one"/);
+    assert.match(r.out, /FB-001 re-raised \(2nd time\)/);
     assert.equal((await items(dir)).length, 2);
-    assert.equal((await items(dir))[0].raised, 1);
+    assert.equal((await items(dir))[0].raised, 2);
   });
   test('--reimport adds the same list again on purpose', async () => {
     const dir = await project();
@@ -198,7 +206,7 @@ describe('M5: only a human clears the re-raise marker', () => {
     await cli(['add', '-', '--source', 'b1'], { cwd: dir, input: '- Make the header sticky\n' });
     await cli(['check', 'FB-001', '--grep', 'a.txt', '--contains', 'ok'], { cwd: dir });
     await cli(['verify'], { cwd: dir });
-    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- Please make the header sticky again\n' });
+    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- make the header sticky!\n' });
     await cli(['verify'], { cwd: dir }); // its check still passes, so the user and the check disagree: open*
     return dir;
   };

@@ -195,21 +195,22 @@ describe('cli: add / list / show', () => {
     assert.match((await cli(['add', 'fb.txt', '--threshold', '0.5'], { cwd: dir })).err, /--threshold must be/);
     assert.match((await cli(['add', 'a', 'b'], { cwd: dir })).err, /one file/);
   });
-  test('config matchThreshold is honoured', async () => {
-    const dir = await project({ '.fixledger/config.json': '{"matchThreshold":0.99}', 'a.txt': '- Fix the login button colour\n', 'b.txt': '- Fix the login button colour on mobile\n' });
+  test('config matchThreshold is accepted; automatic merging is exact identity whatever it says', async () => {
+    const dir = await project({ '.fixledger/config.json': '{"matchThreshold":0.99}', 'a.txt': '- Fix the login button colour\n', 'b.txt': '- Fix the login button colour on mobile\n', 'c.txt': '- fix the login button colour.\n' });
     await cli(['add', 'a.txt'], { cwd: dir });
     const r = await cli(['add', 'b.txt'], { cwd: dir });
     assert.match(r.out, /1 added, 0 re-raised/);
+    assert.match((await cli(['add', 'c.txt'], { cwd: dir })).out, /re-raised \(2nd time\)/);
   });
   test('second list: re-raised items are not duplicated and the message names the status', async () => {
-    const dir = await project({ 'one.txt': LIST1, 'two.txt': '- Please remove the debug banner, it is still there\n- Add a footer\n' });
+    const dir = await project({ 'one.txt': LIST1, 'two.txt': '- remove the debug banner at the top.\n- Add a footer\n' });
     await cli(['add', 'one.txt'], { cwd: dir });
     await cli(['check', 'FB-002', '--grep', 'x.html', '--not-contains', 'debug'], { cwd: dir });
     write(dir, { 'x.html': 'debug banner' });
     await cli(['verify'], { cwd: dir });
     const r = await cli(['add', 'two.txt'], { cwd: dir });
     assert.match(r.out, /FB-002 re-raised \(2nd time\) — still failing/);
-    assert.match(r.out, /score 0\.\d+/);
+    assert.match(r.out, /score 1\)/);
     assert.match(r.out, /FB-004  added/);
     assert.equal(json(await cli(['list', '--json'], { cwd: dir })).length, 4);
   });
@@ -217,7 +218,7 @@ describe('cli: add / list / show', () => {
     const dir = await project({ 'fb.txt': LIST1 });
     await cli(['add', 'fb.txt'], { cwd: dir });
     const r = await cli(['add', 'fb.txt'], { cwd: dir });
-    assert.match(r.out, /Nothing added: this exact list was already imported as "fb\.txt"/);
+    assert.match(r.out, /Nothing added: this paste is byte-identical to "fb\.txt", already imported today/);
     assert.equal(json(await cli(['list', '--json'], { cwd: dir })).length, 3);
   });
   test('list filters and errors', async () => {
@@ -350,7 +351,7 @@ describe('cli: check / claim / wontfix / reopen', () => {
     assert.match((await cli(['reopen', 'FB-001'], { cwd: dir })).err, /already open/);
   });
   test('--confirm clears the suspect marker', async () => {
-    const dir = await project({ 'fb.txt': '- Make the header sticky\n', 'two.txt': '- Please make the header sticky again\n' });
+    const dir = await project({ 'fb.txt': '- Make the header sticky\n', 'two.txt': '- make the header sticky.\n' });
     await cli(['add', 'fb.txt'], { cwd: dir });
     await cli(['check', 'FB-001', '--cmd', 'true'], { cwd: dir });
     await cli(['claim', 'FB-001'], { cwd: dir });

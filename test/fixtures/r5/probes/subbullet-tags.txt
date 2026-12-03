@@ -1,0 +1,14 @@
+- Pins still end up in the sea when offline
+  - only when the map tiles haven't been cached
+- Photo upload size
+  - still full size on mobile data
+  - should be ~1 MB
+- Sound recordings
+  - from the phone mic
+  - with a waveform preview if possible
+- Weather per sighting
+  - wind direction + Beaufort
+  - cloud cover in oktas
+1. Tide times
+   - for the nearest port
+   - high and low only is fine

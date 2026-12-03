@@ -56,6 +56,11 @@ export function evaluateR2(o = {}) {
         seen.add(p.line);
         const lab = labels[p.line - 1] ?? 'J?';
         const [kind, key] = lab.split(':');
+        // a line under a bare "Done" heading that matched a ledger item is a confirmation: not an item. For a request that is a lost request.
+        if (out.action === 'confirmed') {
+          if (!['J', 'H', 'D', 'J?'].includes(kind)) t.hidden.push(`${name}:${p.line} [${lab}] "${p.text}" (confirmed)`);
+          return;
+        }
         if (out.unsure && !['J', 'H', 'D', 'J?'].includes(kind)) t.unsureRequests += 1;
         t.items += 1;
         t.byBuild[b][0] += 1;

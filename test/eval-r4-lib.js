@@ -13,13 +13,15 @@ import { addItems, confirmNew, linkItems, removeItems, supersede, withdraw } fro
 import { parseFeedback } from '../src/parser.js';
 
 const DIR = fileURLToPath(new URL('./fixtures/r4/specs/', import.meta.url));
+export const DIR_R5 = fileURLToPath(new URL('./fixtures/r5/specs/', import.meta.url));
 export const APPS_R4 = ['pb', 'lk', 'td', 'gm'];
 export const MESSY_R4 = ['m7', 'm8'];
+export const APPS_R5 = ['qb', 'fl', 'hs', 'sm'];
 const REQUEST = /^(N|NS|R|RS|S|W)$/;
 
 /** @param {string} name e.g. "pb1" */
-export function readR4(name) {
-  const raw = fs.readFileSync(`${DIR}${name}.spec`, 'utf8').replace(/\n$/, '').split('\n');
+export function readR4(name, dir = DIR) {
+  const raw = fs.readFileSync(`${dir}${name}.spec`, 'utf8').replace(/\n$/, '').split('\n');
   const lines = raw.map((l) => {
     const i = l.lastIndexOf('  ## ');
     const label = i >= 0 ? l.slice(i + 5).trim() : '?';
@@ -36,8 +38,9 @@ export function readR4(name) {
   return { text: `${lines.map((l) => l.content).join('\n')}\n`, lines };
 }
 
-/** @param {{apps?: string[], opts?: object}} [o] */
+/** @param {{apps?: string[], dir?: string, opts?: object}} [o] */
 export function evaluateR4(o = {}) {
+  const dir = o.dir ?? DIR;
   const t = {
     items: 0, requestLines: 0, lost: [], folded: [], junkPlain: [], junkFlagged: 0, junkTriageUnflagged: [], junkAutoMerged: [], requestsFlagged: [],
     repeats: 0, autoCorrect: 0, autoWrong: [], triageHit: 0, rank1: 0, noCandidate: [], wrongCandidates: [], triage: 0, triageRequests: 0, triageLater: 0, itemsLater: 0, chatLines: 0, docs: {},
@@ -48,10 +51,10 @@ export function evaluateR4(o = {}) {
     const keyIds = new Map();
     for (const b of [1, 2, 3]) {
       const name = `${app}${b}`;
-      const { text, lines } = readR4(name);
+      const { text, lines } = readR4(name, dir);
       const parsed = parseFeedback(text);
       const at = `2026-12-0${b}T10:00:00Z`;
-      const { outcomes } = addItems(doc, parsed.items, { source: `${name}.txt`, at, ...o.opts });
+      const { outcomes } = addItems(doc, parsed.items, { source: `${name}.txt`, at, rawText: text, ...o.opts });
       const byLine = new Map(parsed.items.map((p, i) => [p.line, { p, out: outcomes[i] }]));
       const detailTexts = new Set(parsed.items.flatMap((p) => p.detail.map((d) => d.trim())));
       const decisions = [];
@@ -70,6 +73,11 @@ export function evaluateR4(o = {}) {
           return;
         }
         const { out } = hit;
+        // a line under a bare "Done" heading that matched a ledger item is a confirmation, not an item (a request there is lost)
+        if (out.action === 'confirmed') {
+          if (isRequest) t.lost.push(`${name}:${n} ${L.content.trim()} (confirmed)`);
+          return;
+        }
         t.items += 1;
         if (out.action === 'needs-triage') {
           t.triage += 1;
@@ -160,4 +168,9 @@ export function listCheck(name) {
     }
   });
   return r;
+}
+
+/** The round 5 reviewer lists (qb, fl, hs, sm). */
+export function evaluateR5(o = {}) {
+  return evaluateR4({ apps: APPS_R5, dir: DIR_R5, ...o });
 }

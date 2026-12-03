@@ -31,13 +31,17 @@ describe('add / re-raise', () => {
     const d = ledger();
     add(d, '- Remove the debug banner at the top');
     d.items[0].status = 'failing';
-    const [o] = add(d, "- Please remove the debug banner, it's still there", 'list-2');
+    const [o] = add(d, '- remove the debug banner at the top!', 'list-2');
     assert.equal(o.action, 're-raised');
     assert.equal(o.message, 'FB-001 re-raised (2nd time) — still failing');
     assert.equal(d.items.length, 1);
     assert.equal(d.items[0].raised, 2);
-    const [o3] = add(d, 'Debug banner: remove it', 'list-3');
+    const [o3] = add(d, 'Remove the debug banner at the top.', 'list-3');
     assert.match(o3.message, /\(3rd time\)/);
+    // a looser wording is a triage candidate, not a re-raise
+    const [o4] = add(d, "Please remove the debug banner, it's still there", 'list-4');
+    assert.equal(o4.action, 'needs-triage');
+    assert.equal(d.items[0].raised, 3);
   });
   test('re-raise withdraws a claim or verification the human disagrees with and flags suspect', () => {
     const cases = [
@@ -54,7 +58,7 @@ describe('add / re-raise', () => {
       add(d, '- Login button colour is wrong');
       d.items[0].status = status;
       if (hasCheck) d.items[0].check = { type: 'cmd', cmd: 'true' };
-      add(d, '- The login button color is wrong', 'list-2');
+      add(d, '- login button colour is wrong.', 'list-2');
       assert.equal(d.items[0].status, expectStatus, status);
       assert.equal(Boolean(d.items[0].suspect), suspect, `${status} suspect`);
     }
@@ -63,7 +67,7 @@ describe('add / re-raise', () => {
     const d = ledger();
     add(d, '- Support Internet Explorer');
     wontfix(d, 'FB-001', 'out of scope', T);
-    const [o] = add(d, '- Please support Internet Explorer', 'list-2');
+    const [o] = add(d, '- support internet explorer', 'list-2');
     assert.equal(o.action, 're-raised');
     assert.equal(d.items[0].status, 'wontfix');
     assert.match(o.message, /wontfix \(out of scope\).*reopen FB-001/);
@@ -97,7 +101,7 @@ describe('add / re-raise', () => {
   });
   test('duplicates inside one pasted list are merged and are not re-raises', () => {
     const d = ledger();
-    const out = add(d, '- Fix the footer overlap\n- The footer overlap needs fixing');
+    const out = add(d, '- Fix the footer overlap\n- fix the footer overlap.');
     assert.deepEqual(out.map((o) => o.action), ['added', 'merged']);
     assert.equal(d.items.length, 1);
     assert.equal(d.items[0].raised, 1);
@@ -111,12 +115,14 @@ describe('add / re-raise', () => {
     assert.equal(out[1].id, 'FB-002');
     assert.equal(JSON.stringify(d), snapshot);
   });
-  test('threshold can be raised to stop merges', () => {
-    const d = ledger();
-    add(d, '- Fix the login button colour');
-    const out = add(d, '- Fix the login button colour on mobile', 'list-2', { autoThreshold: 0.99 });
-    assert.equal(out[0].action, 'needs-triage');
-    assert.equal(d.items.length, 2);
+  test('only the same sentence merges: a longer wording of the same request goes to triage whatever the threshold', () => {
+    for (const autoThreshold of [undefined, 0.75, 0.99]) {
+      const d = ledger();
+      add(d, '- Fix the login button colour');
+      const out = add(d, '- Fix the login button colour on mobile', 'list-2', { autoThreshold });
+      assert.equal(out[0].action, 'needs-triage');
+      assert.equal(d.items.length, 2);
+    }
   });
 });
 

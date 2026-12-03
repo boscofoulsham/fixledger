@@ -1,0 +1,46 @@
+oc	Make the dial bigger on the iPad	The dial on the iPad is too big now
+oc	Speed up the streak animation	The streak animation is too fast now
+oc	Haptic feedback when turning the dial	Too much haptic feedback when turning the dial
+oc	Make the Save button bigger	The Save button is too big now
+oc	Increase the session timeout during payment	The session timeout during payment is too long now
+oc	Reminders should be louder	Reminders are too loud now
+oc	Make the map zoom in further on the reserve	The map zooms in too far on the reserve now
+oc	Notes field should be bigger	The notes field is far bigger than it needs to be now
+oc	Make text in the entry list larger	Text in the entry list is now larger than it should be
+oc	Compress photos before upload	Photos are compressed too much before upload
+oc	Show more prompts on the empty entry screen	Too many prompts on the empty entry screen now
+oc	Make the weather banner go away after the sailing	The weather banner goes away too early, before the sailing
+oc	Shorten the onboarding	The onboarding is too short now, it skips the location step
+oc	Lower the brightness of the map tiles in dark mode	The map tiles in dark mode are too dark now
+oc	The list should scroll to the newest entry	The list scrolls to the newest entry
+op	Dark mode should be the default	Dark mode shouldn't be the default
+op	Show seconds on the timer	Hide seconds on the timer
+op	The export includes deleted entries	The export excludes deleted entries
+op	Show the port fee before the last step	Show the port fee after the last step
+op	Lock the schedule editor for shared users	Unlock the schedule editor for shared users
+op	Mute the reminder sound at night	Unmute the reminder sound at night
+op	Show temperatures in °C	Show temperatures in °F
+op	Chart units should be kW	Chart units should be kWh
+op	Confirmation email times in UTC	Confirmation email times in GMT
+op	Seat map does not load on Safari	Seat map does not load on Firefox
+op	Pet cabin option missing on the Larnmouth route	Pet cabin option missing on the Vantry route
+op	Weeks should start on Monday in the calendar	Weeks should start on Sunday in the calendar
+op	Sort search results by price	Sort search results by departure time
+op	Sightings list sorted newest first	Sightings list sorted oldest first
+op	Card payment fails for Zentra	Card payment fails for Orbo
+op	Allow promo codes on return trips	Block promo codes on return trips
+op	Open the reminder on the new entry screen	Close the reminder on the new entry screen
+op	Count the heard-only birds in the day total	Don't count the heard-only birds in the day total
+op	Default the vehicle step to skip for foot passengers	Default the vehicle step to skip for drivers
+op	Use 24-hour time on the timetable	Use 12-hour time on the timetable
+op	Upper case species codes in the export	Lower case species codes in the export
+op	Show distances in miles	Show distances in kilometres
+op	The streak counter should reset at local midnight	The streak counter should reset at UTC midnight
+op	Room names cut off at 10 characters	Room names cut off at 20 characters
+op	Add the vessel name to the booking summary	Add the vessel name to the confirmation email
+op	Haptics on the dial on iPhone	Haptics on the dial on iPad
+op	Export energy data as CSV	Export energy data as JSON
+same	Seat map does not load on Safari 17	Seat map still does not load on Safari 17
+same	The keyboard covers the notes field	The keyboard still covers the notes field
+same	Sync fails with error 0 and no explanation	Sync still fails with error 0 and no explanation
+same	Weather warning banner never goes away after the sailing	Weather warning banner still never goes away after the sailing

@@ -123,7 +123,7 @@ export async function runDemo(o) {
     o.out('(edited index.html: placeholder is now "Search"; added <button id="print-btn">)');
     o.out('');
 
-    say('The founder pastes the build 2 list. A clear repeat is merged; plausible repeats are added with a "?" for triage.');
+    say('The founder pastes the build 2 list. A line carried over word for word is merged; plausible repeats are added with a "?" for triage.');
     await step(['add', 'feedback-build-2.txt']);
     say('Triage in one go: one compact line per item, then one decisions file. FB-014 is the favourite star again; the others are new requests.');
     await step(['triage', '--format', 'compact']);

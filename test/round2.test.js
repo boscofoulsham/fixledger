@@ -67,8 +67,12 @@ describe('H1: reversals and narrowings never merge automatically', () => {
       assert.ok(c.blockers.some((x) => /^possible (opposite|narrower)/.test(x)), `${a} <> ${b}: ${c.blockers.join(';')}`);
     }
   });
-  test('genuine repeats with extra decoration are still merged', () => {
-    assert.equal(compare("Please remove the debug banner, it's still there", 'Remove the debug banner at the top').auto, true);
+  test('a repeat with extra decoration is a high-scoring candidate, not a merge (since round 5 only the same sentence merges)', () => {
+    const c = compare("Please remove the debug banner, it's still there", 'Remove the debug banner at the top');
+    assert.equal(c.auto, false);
+    assert.ok(c.score >= 0.75);
+    assert.equal(compare('please remove the debug banner at the top!', 'Remove the debug banner at the top').auto, false);
+    assert.equal(compare('remove the debug banner at the top!', 'Remove the debug banner at the top').auto, true);
   });
   test('CLI repro: a verified "autoplay" item is not re-raised by "Stop autoplaying", which becomes a labelled candidate', async () => {
     const dir = await project();
@@ -288,11 +292,11 @@ describe('M3 and M4: screensweep checks against real screensweep output', () => 
     const light = await run(dir, { route: '/profile', state: 'light', textVisible: 'Member since 2024' });
     assert.equal(light.outcome, 'pass');
   });
-  test('an unknown check id passes with a clear warning, an uncovered route is skipped (M2)', async () => {
+  test('an unknown check id fails with the valid ids, an uncovered route is skipped (L7)', async () => {
     const dir = setup('buggy');
     const odd = await run(dir, { route: '/profile', noIssue: 'overflw' });
-    assert.equal(odd.outcome, 'pass');
-    assert.match(odd.detail, /WARNING: "overflw" is not a check id/);
+    assert.equal(odd.outcome, 'fail');
+    assert.match(odd.detail, /unknown screensweep check id "overflw"/);
     assert.equal((await run(dir, { route: '/nowhere', noIssue: 'overflow' })).outcome, 'skip');
     assert.equal((await run(dir, { route: '/nowhere', textVisible: 'x' })).outcome, 'skip');
   });
@@ -332,7 +336,7 @@ describe('L3, L4, L8: output, re-raised open items, redaction', () => {
     await cli(['check', 'FB-001', '--cmd', 'true'], { cwd: dir });
     await cli(['claim', 'FB-001'], { cwd: dir });
     await cli(['verify'], { cwd: dir });
-    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: "- Please remove the debug banner, it's still there\n" });
+    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- remove the debug banner at the top\n' });
     let it = (await items(dir))[0];
     assert.equal(it.status, 'regressed');
     assert.equal(it.reported, true);

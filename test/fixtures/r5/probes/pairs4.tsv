@@ -1,0 +1,7 @@
+rawquote	the keyboard covers the notes field	> the keyboard covers the notes field
+rawquote	The keyboard covers the notes field	On Tue, 2 Dec 2026 at 09:14, Ana Brook wrote:\n> - The keyboard covers the notes field\n> - pinch zoom on the map is jerky\n\nStill seeing the first one, the second is fixed.
+rawquote	Seat map does not load on Safari 17	> Seat map does not load on Safari 17\n\nThis one is fine now, thanks!
+rawquote	Seat map does not load on Safari 17	>> Seat map does not load on Safari 17\n> fixed in build 2?\nyes all good
+rawdone	Promo code field is case sensitive	- ~~Promo code field is case sensitive~~
+rawdone	Promo code field is case sensitive	- [ ] Promo code field is case sensitive
+rawdone	Promo code field is case sensitive	Done:\n- Promo code field is case sensitive\n- Cookie banner moved

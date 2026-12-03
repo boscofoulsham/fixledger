@@ -24,7 +24,8 @@ export function evaluate(opts = {}) {
     const parsed = parseFeedback(readList(n, set));
     // The round 1 labels pre-date the round 4 hard rule: a ticked line that is not a plain confirmation is now
     // kept (flagged) instead of dropped. The labels call it chat, so it is left out of the labelled replay.
-    parsed.items = parsed.items.filter((i) => !(i.unsure && /^ticked in the paste/.test(i.unsure)));
+    // Likewise a short plain line above a list ("Home screen"), which was a tag then, is now an item flagged "a heading, or a request?".
+    parsed.items = parsed.items.filter((i) => !(i.unsure && /^(?:ticked in the paste|a short line above a list)/.test(i.unsure)));
     const at = `2026-12-0${n}T10:00:00Z`;
     const { outcomes } = addItems(doc, parsed.items, { source: `${set}${n}.txt`, at, ...opts });
     // resolve with the labels, the way a careful agent would

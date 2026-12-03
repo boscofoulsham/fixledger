@@ -124,7 +124,12 @@ describe('H1: a non-empty line is dropped only if it is blank, punctuation, emoj
   test('add lists every skipped line with its reason (a request in the list can still be added by hand)', async () => {
     const dir = await project();
     const r = await cli(['add', '-'], { cwd: dir, input: '- login works now\n- real request one\n- real request two\n' });
-    assert.match(r.out, /noted as confirmed working \(not an item\): "- login works now"/);
+    assert.match(r.out, /confirmed working \(not an item; matches no item\): "login works now"/);
+    assert.match(r.out, /Skipped 1 non-item line/);
+    // every other skipped line is listed too, with its reason (round 5 M2: a plain `add` printed only a count)
+    const g = await cli(['add', '-', '--source', 'g'], { cwd: dir, input: 'Hi Claude,\n- another request here\n- one more request here\nThanks!\n' });
+    assert.match(g.out, /skipped line 1 \(greeting\): Hi Claude,/);
+    assert.match(g.out, /skipped line 4 \(sign-off\): Thanks!/);
   });
 });
 
@@ -176,11 +181,16 @@ describe('H2: numbered, lettered and roman sections', () => {
     const b = parseFeedback('- Login screen\n  - happens on ios\n  - after reset\n- other request\n').items;
     assert.equal(b[0].text, 'Login screen');
     assert.equal(b[0].detail.length, 2);
-    assert.match(b[0].unsure, /section title or a request/);
+    // round 5: sub-items that read as detail keep the parent an ordinary item with detail; nothing becomes a tag
+    assert.equal(b[0].unsure, undefined);
+    assert.deepEqual(b[0].tags, []);
   });
-  test('bullet sections work too, and the tag ends with the section', () => {
+  test('a bullet whose sub-items all read as requests stays an item (flagged) and so do its sub-items; the tag ends with it', () => {
     const p = parseFeedback('- Settings\n  - the toggle is missing here\n  - font is far too small\n- Search is slow on large lists\n').items;
-    assert.deepEqual(p.map((i) => [i.text.slice(0, 18), i.tags.join()]), [['the toggle is miss', 'settings'], ['font is far too sm', 'settings'], ['Search is slow on ', '']]);
+    assert.deepEqual(p.map((i) => [i.text.slice(0, 18), i.tags.join()]), [['Settings', ''], ['the toggle is miss', 'settings'], ['font is far too sm', 'settings'], ['Search is slow on ', '']]);
+    assert.match(p[0].unsure, /section title/);
+    assert.match(p[1].unsure, /sub-item of "Settings": detail of it, or a separate request/);
+    assert.equal(p[3].unsure, undefined);
   });
   test('remove refuses an item with detail lines, shows them, and --force keeps them in "removed"', async () => {
     const dir = await project({ 'gm.txt': gm.replace('2. The total on the order card ignores the discount', '2. Totals').replace('3. Product list', '3. Pricing').replace('   a. Sourdough shows twice\n   b. Allergen icons are missing on rye\n', '') });
@@ -234,13 +244,14 @@ describe('H3: texts that differ in direction or degree never merge automatically
   const over = tsv('overcorrection-pairs');
   test('16 over-correction pairs from the reviewer: none automatic, each labelled possible over-correction/opposite', () => {
     assert.equal(over.length, 16);
+    // the real call is compare(new text, earlier wording): the "too X" marker counts on the new side only (round 5 L2)
     for (const [a, b] of over) {
-      const c = compare(a, b);
+      const c = compare(b, a);
       assert.equal(c.auto, false, `${a} | ${b}`);
       assert.ok(c.blockers.some((x) => /^possible (?:over-correction\/)?opposite/.test(x)), `${a} | ${b}: ${c.blockers}`);
-      assert.equal(compare(b, a).auto, false);
+      assert.equal(compare(a, b).auto, false);
     }
-    assert.ok(over.slice(0, 14).every(([a, b]) => compare(a, b).blockers.some((x) => /over-correction/.test(x))));
+    assert.ok(over.slice(0, 14).every(([a, b]) => compare(b, a).blockers.some((x) => /over-correction/.test(x))));
   });
   test('41 opposite pairs from the reviewer: none automatic', () => {
     const rows = tsv('opposite-pairs');
@@ -262,18 +273,24 @@ describe('H3: texts that differ in direction or degree never merge automatically
       ['The banner should disappear quickly', 'The banner disappears quickly'],
       ['Tabs should keep their order', 'Tabs keep their order'],
     ]) {
-      const c = compare(a, b);
+      const c = compare(b, a);
       assert.equal(c.auto, false, `${a} | ${b}`);
       assert.ok(c.blockers.length > 0, `${a} | ${b}`);
     }
   });
-  test('true repeats still merge: same words, same direction', () => {
+  test('true repeats: the same sentence merges; the same words and direction are unblocked candidates', () => {
+    assert.equal(compare('make the font bigger on the projector!', 'Make the font bigger on the projector').auto, true);
     for (const [a, b] of [
       ['Make the font bigger on the projector', 'Make the font larger on the projector'],
       ['Make the font bigger on the projector', 'Make the font bigger on the projector please'],
       ['Bring back the old menu', 'Bring back the old menu please'],
       ['Ticking a name scrolls back to the top', 'Ticking a name scrolls back to the top again'],
-    ]) assert.equal(compare(a, b).auto, true, `${a} | ${b}`);
+    ]) {
+      const c = compare(b, a);
+      assert.equal(c.auto, false, `${a} | ${b}`);
+      assert.deepEqual(c.blockers, [], `${a} | ${b}`);
+      assert.ok(c.score >= 0.75, `${a} | ${b}: ${c.score}`);
+    }
   });
   test('the reviewer repro: a verified "bigger" item is not re-raised by "too big now"', async () => {
     const dir = await project();
@@ -300,9 +317,9 @@ describe('H3: texts that differ in direction or degree never merge automatically
   test('the agent instructions name the label', () => {
     assert.match(RULES, /possible over-correction\/opposite/);
   });
-  test(`on the reviewer's 12 lists: false automatic merges ${R4.autoWrong.length}, automatic and correct ${R4.autoCorrect}`, () => {
+  test(`on the reviewer's 12 lists: false automatic merges ${R4.autoWrong.length}, automatic ${R4.autoCorrect}`, () => {
     assert.deepEqual(R4.autoWrong, []);
-    assert.ok(R4.autoCorrect >= 7);
+    assert.equal(R4.autoCorrect, 0); // automatic merging is exact identity only since round 5
   });
 });
 
@@ -396,12 +413,15 @@ describe('M2: screensweep check ids', () => {
     assert.equal(r.outcome, 'pass');
     assert.doesNotMatch(r.detail, /WARNING/);
   });
-  test('an id fixledger does not know is evaluated, with a warning, never skipped for ever', async () => {
+  test('an id fixledger does not know fails with the valid ids unless the report has it or --allow-unknown-id is given (L7)', async () => {
     const dir = tmpDir();
     write(dir, { '.screensweep/report.json': report([], screens) });
     const r = await run(dir, { noIssue: 'brand-new-check' });
-    assert.equal(r.outcome, 'pass');
-    assert.match(r.detail, /WARNING: "brand-new-check" is not a check id fixledger knows/);
+    assert.equal(r.outcome, 'fail');
+    assert.match(r.detail, /Valid ids: .*overflow/);
+    const allowed = await run(dir, { noIssue: 'brand-new-check', allowUnknownId: true });
+    assert.equal(allowed.outcome, 'pass');
+    assert.match(allowed.detail, /WARNING/);
     write(dir, { '.screensweep/report.json': report([{ check: 'brand-new-check', path: '/', state: 'light/small/default-text', message: 'x' }], screens) });
     assert.equal((await run(dir, { noIssue: 'brand-new-check' })).outcome, 'fail');
     // an id seen in the report is known: no warning
@@ -409,15 +429,6 @@ describe('M2: screensweep check ids', () => {
     const seen = await run(dir, { noIssue: 'brand-new-check' });
     assert.equal(seen.outcome, 'pass');
     assert.doesNotMatch(seen.detail, /WARNING/);
-  });
-  test('check warns at creation about an unknown id (stderr), and not about a known one', async () => {
-    const dir = await project();
-    await cli(['add', '-'], { cwd: dir, input: '- a request here\n- another request\n' });
-    const bad = await cli(['check', 'FB-001', '--screensweep', '/', '--no-issue', 'overflw'], { cwd: dir });
-    assert.equal(bad.code, 0);
-    assert.match(bad.err, /warning: "overflw" is not a check id fixledger knows/);
-    const good = await cli(['check', 'FB-002', '--screensweep', '/', '--no-issue', 'content'], { cwd: dir });
-    assert.equal(good.err, '');
   });
   test('the list covers every id of the screensweep repo next to this one (skipped when it is not there)', (t) => {
     const cfg = '/home/claude/repos/screensweep/src/config.js';
