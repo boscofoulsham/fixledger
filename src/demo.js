@@ -125,12 +125,11 @@ export async function runDemo(o) {
 
     say('The founder pastes the build 2 list. A clear repeat is merged; plausible repeats are added with a "?" for triage.');
     await step(['add', 'feedback-build-2.txt']);
-    say('Triage: FB-014 is the favourite star again (same request); the others are new requests.');
-    await step(['triage']);
-    await step(['link', 'FB-014', 'FB-007']);
-    await step(['new', 'FB-012']);
-    await step(['new', 'FB-013']);
-    await step(['new', 'FB-015']);
+    say('Triage in one go: one compact line per item, then one decisions file. FB-014 is the favourite star again; the others are new requests.');
+    await step(['triage', '--format', 'compact']);
+    fs.writeFileSync(path.join(work, 'decisions.txt'), 'FB-012 new\nFB-013 new\nFB-014 link FB-007\nFB-015 new\n');
+    o.out('(wrote decisions.txt: FB-012 new, FB-013 new, FB-014 link FB-007, FB-015 new)');
+    await step(['triage', '--decide', 'decisions.txt']);
     await step(['verify', '--build', 'build-2', '--ci'], 1);
     await step(['report']);
   } finally {

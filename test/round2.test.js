@@ -94,9 +94,9 @@ describe('H2: pasted text never goes through a shell', () => {
       assert.doesNotMatch(text, /echo ['"]?<?(?:pasted|the list)/i);
       assert.match(text, /FIXLEDGER_EOF|inbox/);
     }
-    assert.match(RULES, /\.fixledger\/inbox\/<date>\.txt/);
+    assert.match(RULES, /\.fixledger\/inbox\/<date>-<n>\.txt/);
     assert.match(RULES, /cat <<'FIXLEDGER_EOF' \| fixledger add -/);
-    assert.match(RULES, /NEVER pass the pasted text through a shell/);
+    assert.match(RULES, /NEVER pass the pasted\s+text through a shell/);
   });
   const nasty = ['- Button says "Save" but should say "Save draft"', "- Don't show $HOME or $(touch PWNED) in the footer", '- Use `touch PWNED2` for the path label', '- Price shows "$5" not \\$5, and a lone \' quote'].join('\n') + '\n';
   const check = async (dir, run) => {
@@ -324,7 +324,7 @@ describe('L3, L4, L8: output, re-raised open items, redaction', () => {
     assert.match(v.out + v.err, /line 6/);
     assert.match(fs.readFileSync(path.join(dir, '.fixledger/LEDGER.md'), 'utf8'), /Error: expected 4 but got 5/);
   });
-  test('L4: a passing check does not re-verify an open item that was re-raised, until a new claim', async () => {
+  test('L4 (round 3 M2): a verified item the user reports broken is regressed (reported); a passing check keeps it open until a new claim', async () => {
     const dir = await project();
     await cli(['add', '-'], { cwd: dir, input: '- Remove the debug banner at the top\n' });
     await cli(['check', 'FB-001', '--cmd', 'true'], { cwd: dir });
@@ -332,12 +332,14 @@ describe('L3, L4, L8: output, re-raised open items, redaction', () => {
     await cli(['verify'], { cwd: dir });
     await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: "- Please remove the debug banner, it's still there\n" });
     let it = (await items(dir))[0];
-    assert.equal(it.status, 'open');
-    assert.equal(it.suspect, true);
+    assert.equal(it.status, 'regressed');
+    assert.equal(it.reported, true);
     await cli(['verify'], { cwd: dir });
     it = (await items(dir))[0];
     assert.equal(it.status, 'open');
+    assert.equal(it.suspect, true);
     const show = await cli(['show', 'FB-001'], { cwd: dir });
+    assert.match(show.out, /check passes but you reported it broken/);
     assert.match(show.out, /needs a new claim/);
     await cli(['claim', 'FB-001'], { cwd: dir });
     await cli(['verify'], { cwd: dir });

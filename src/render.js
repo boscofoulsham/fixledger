@@ -31,7 +31,7 @@ export function buildLine(b) {
 
 /** Status text for one item: `*` = re-raised after it passed, `?` = needs triage. */
 export function statusText(item) {
-  return `${item.status}${item.suspect && item.status !== 'wontfix' ? '*' : ''}${item.triage ? '?' : ''}`;
+  return `${item.status}${item.reported ? ' (reported)' : ''}${item.suspect && item.status !== 'wontfix' ? '*' : ''}${item.triage ? '?' : ''}`;
 }
 
 function oneLine(s) {
@@ -55,7 +55,9 @@ export function renderLedgerMd(doc) {
       const box = status === 'verified' ? '[x]' : '[ ]';
       const raised = (it.raised ?? 1) > 1 ? ` — raised ${it.raised} times` : '';
       lines.push(`- ${box} **${it.id}** ${oneLine(it.text)}${it.suspect ? ' *' : ''}${it.triage ? ' ?' : ''}${raised}`);
-      if (it.triage) lines.push(`  - needs triage: possibly a re-raise of ${it.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}`);
+      if (it.triage?.unsure) lines.push(`  - needs triage: is this a request? (${it.triage.unsure}). Original line: "${oneLine(it.triage.original ?? it.text)}"`);
+      else if (it.triage) lines.push(`  - needs triage: possibly a re-raise of ${it.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}`);
+      if (it.reported) lines.push('  - reported broken by the user after it was verified; run "fixledger verify" to see whether its check fails too');
       if (it.aliases?.length) lines.push(`  - also phrased as: ${it.aliases.map((a) => `"${oneLine(a)}"`).join('; ')}`);
       for (const d of it.detail ?? []) lines.push(`  - ${oneLine(d)}`);
       const meta = [`source: ${it.source}`];
@@ -95,6 +97,8 @@ export function reportJson(doc) {
         raised: i.raised,
         suspect: Boolean(i.suspect),
         triage: i.triage ? i.triage.candidates : null,
+        unsure: i.triage?.unsure ?? null,
+        reported: Boolean(i.reported),
         check: i.check ? describeCheck(i.check) : null,
         lastCheck: i.lastCheck ?? null,
         verifiedBuild: i.verifiedBuild ?? null,

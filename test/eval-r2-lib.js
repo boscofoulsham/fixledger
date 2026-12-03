@@ -8,13 +8,16 @@ import { emptyLedger } from '../src/ledger.js';
 import { addItems, confirmNew, linkItems, removeItems } from '../src/ops.js';
 import { parseFeedback } from '../src/parser.js';
 
-const dir = fileURLToPath(new URL('./fixtures/r2/', import.meta.url));
+const dirs = { r2: fileURLToPath(new URL('./fixtures/r2/', import.meta.url)), r3: fileURLToPath(new URL('./fixtures/r3/', import.meta.url)) };
+let dir = dirs.r2;
 const LBL = /^(.*?)\s+## ([JDHNRW](?::[\w-]+)?)\s*$/;
 export const APPS = ['tw', 'pl', 'kd', 'st'];
-const CRLF = new Set(['kd2']);
+export const APPS_R3 = ['br', 'qs', 'th', 'iw'];
+const CRLF = new Set(['kd2', 'th2']);
 
 /** @param {string} name e.g. "tw1" @returns {{text: string, labels: (string|null)[]}} */
-export function readSpec(name) {
+export function readSpec(name, set = 'r2') {
+  dir = dirs[set];
   const lines = fs.readFileSync(`${dir}${name}.spec`, 'utf8').split('\n');
   if (lines.at(-1) === '') lines.pop();
   const labels = [];
@@ -35,13 +38,14 @@ export function readSpec(name) {
 
 /** @param {{apps?: string[], opts?: object}} [o] */
 export function evaluateR2(o = {}) {
-  const t = { items: 0, newItems: 0, reraises: 0, autoCorrect: 0, autoWrong: [], triageHit: 0, rank1: 0, miss: [], noCandidates: [], junk: [], hidden: [], newToTriage: 0, triageTotal: 0, docs: {}, byBuild: { 1: [0, 0], 2: [0, 0], 3: [0, 0] } };
-  for (const app of o.apps ?? APPS) {
+  const set = o.set ?? 'r2';
+  const t = { set, junkTriaged: [], unsureRequests: 0, items: 0, newItems: 0, reraises: 0, autoCorrect: 0, autoWrong: [], triageHit: 0, rank1: 0, miss: [], noCandidates: [], junk: [], hidden: [], newToTriage: 0, triageTotal: 0, docs: {}, byBuild: { 1: [0, 0], 2: [0, 0], 3: [0, 0] } };
+  for (const app of o.apps ?? (set === 'r3' ? APPS_R3 : APPS)) {
     const doc = emptyLedger();
     const keyIds = new Map();
     for (const b of [1, 2, 3]) {
       const name = `${app}${b}`;
-      const { text, labels, lines } = readSpec(name);
+      const { text, labels, lines } = readSpec(name, set);
       const parsed = parseFeedback(text);
       const at = `2026-12-0${b}T10:00:00Z`;
       const { outcomes } = addItems(doc, parsed.items, { source: 'feedback.txt', at, ...o.opts });
@@ -52,6 +56,7 @@ export function evaluateR2(o = {}) {
         seen.add(p.line);
         const lab = labels[p.line - 1] ?? 'J?';
         const [kind, key] = lab.split(':');
+        if (out.unsure && !['J', 'H', 'D', 'J?'].includes(kind)) t.unsureRequests += 1;
         t.items += 1;
         t.byBuild[b][0] += 1;
         if (out.action === 'needs-triage') {
@@ -59,7 +64,8 @@ export function evaluateR2(o = {}) {
           t.byBuild[b][1] += 1;
         }
         if (['J', 'H', 'D', 'J?'].includes(kind)) {
-          t.junk.push(`${name}:${p.line} [${kind}] "${p.text}" -> ${out.action}`);
+          if (out.action === 'needs-triage' && out.unsure) t.junkTriaged.push(`${name}:${p.line} [${kind}] "${p.text}" (${out.unsure})`);
+          else t.junk.push(`${name}:${p.line} [${kind}] "${p.text}" -> ${out.action}`);
           if (out.action === 're-raised') t.autoWrong.push(`${name}:${p.line} JUNK "${p.text}" merged into ${out.id}`);
           else if (out.action === 'added' || out.action === 'needs-triage') links.push(['remove', out.id]);
           return;
@@ -95,6 +101,7 @@ export function evaluateR2(o = {}) {
             links.push(['link', out.id, out.candidates[idx].id]);
             return;
           }
+          if (!out.candidates.length) t.noCandidates.push(`${name}:${p.line} (${key}) "${p.text}"; wanted ${[...targets].join(',')}`);
           t.miss.push(`${name}:${p.line} (${key}) "${p.text}" -> candidates ${out.candidates.map((c) => `${c.id}(${c.score})`).join(' ')}; wanted ${[...targets].join(',')}`);
           links.push(['new', out.id]);
           targets.add(out.id);
@@ -123,17 +130,18 @@ export function evaluateR2(o = {}) {
 }
 
 /** Parse a labelled spec of one messy list; returns what became items against what should not have. */
-export function junkCheck(name) {
-  const { text, labels, lines } = readSpec(name);
+export function junkCheck(name, set = 'r2') {
+  const { text, labels, lines } = readSpec(name, set);
   const parsed = parseFeedback(text);
-  const got = new Set(parsed.items.map((p) => p.line));
+  const got = new Set(parsed.items.filter((p) => !p.unsure).map((p) => p.line));
+  const gotAny = new Set(parsed.items.map((p) => p.line));
   const junkAsItems = [];
   const hidden = [];
   labels.forEach((lab, i) => {
     if (!lab) return;
     const kind = lab.split(':')[0];
     if (['J', 'H', 'D'].includes(kind) && got.has(i + 1)) junkAsItems.push(lines[i]);
-    if (kind === 'N' && !got.has(i + 1)) hidden.push(lines[i]);
+    if (kind === 'N' && !gotAny.has(i + 1)) hidden.push(lines[i]);
   });
   return { junkAsItems, hidden, items: parsed.items.length };
 }

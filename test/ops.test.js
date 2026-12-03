@@ -44,7 +44,7 @@ describe('add / re-raise', () => {
       ['claimed', true, 'open', true],
       ['claimed', false, 'open', false],
       ['unchecked', false, 'open', false],
-      ['verified', true, 'open', true],
+      ['verified', true, 'regressed', false],
       ['open', false, 'open', false],
       ['regressed', true, 'regressed', false],
       ['failing', true, 'failing', false],
@@ -143,7 +143,7 @@ describe('check / claim / wontfix / reopen', () => {
     assert.equal(r.item.status, 'claimed');
     assert.equal(r.item.suspect, true, 'attaching a check must not clear the re-raise marker (M5)');
     assert.equal(r.replaced, false);
-    assert.throws(() => setCheck(d, 'FB-001', { type: 'cmd', cmd: 'false' }, T), /needs --force/);
+    assert.throws(() => setCheck(d, 'FB-001', { type: 'cmd', cmd: 'false' }, T), /--force/);
     const again = setCheck(d, 'FB-001', { type: 'cmd', cmd: 'false' }, T, { force: true });
     assert.equal(again.replaced, true);
     assert.equal(again.item.suspect, true, 'replacing a check with --force still keeps the marker');
@@ -308,10 +308,15 @@ describe('verify', () => {
     claim(d, 'FB-001', { at: T });
     await go(d, root, 'b1');
     add(d, '- has alpha', 'list-2');
-    assert.equal(d.items[0].suspect, true);
-    // L4: a passing check alone does not undo the human's re-raise; it needs a new claim
+    // round 3 M2: the user's report makes it "regressed (reported)", not a suspect check yet
+    assert.equal(d.items[0].status, 'regressed');
+    assert.equal(d.items[0].reported, true);
+    assert.equal(d.items[0].suspect, undefined);
+    // the check still passes: the user and the check disagree. Open, marked *, and a new claim is needed (L4)
     const early = await go(d, root, 'b1b');
     assert.equal(d.items[0].status, 'open');
+    assert.equal(d.items[0].suspect, true);
+    assert.match(d.items[0].lastCheck.detail, /check passes but you reported it broken/);
     assert.match(d.items[0].lastCheck.detail, /needs a new claim/);
     assert.equal(early.summary.verified, 0);
     claim(d, 'FB-001', { at: T });

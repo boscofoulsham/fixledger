@@ -68,6 +68,8 @@ export function reraiseNote(item, wasStatus) {
 const MAX_ALIASES = 6;
 /** Once a ledger holds more than twice this many items, one new item is compared with the best-sharing 80 only. */
 const NEAR_LIMIT = 80;
+/** A triage candidate this close, with nothing but a negation against it, is reported as a likely repeat at add time. */
+const LIKELY_SCORE = 0.8;
 
 /**
  * Record that the human raised an existing item again.
@@ -80,9 +82,13 @@ export function applyReraise(item, m) {
   if (m.text !== item.text && !item.aliases.includes(m.text)) item.aliases.push(m.text);
   if (item.aliases.length > MAX_ALIASES) item.aliases = item.aliases.slice(-MAX_ALIASES);
   for (const d of m.detail ?? []) if (!item.detail.includes(d)) item.detail.push(d);
-  const next = afterReraise(wasStatus);
-  if (wasStatus === 'verified' || (wasStatus === 'claimed' && item.check)) item.suspect = true;
-  log(item, { at: m.at, event: 're-raised', source: m.source, note: `raised ${ordinal(item.raised)} time: ${m.text}`.slice(0, 300), ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
+  // A verified item the user says is broken again is "regressed (reported)": the user's word is the
+  // evidence until `verify` runs its check (which then confirms it, or shows the check passes).
+  const reported = wasStatus === 'verified' && Boolean(item.check);
+  const next = reported ? 'regressed' : afterReraise(wasStatus);
+  if (reported) item.reported = true;
+  else if (wasStatus === 'verified' || (wasStatus === 'claimed' && item.check)) item.suspect = true;
+  log(item, { at: m.at, event: 're-raised', source: m.source, note: `${reported ? 'reported broken, ' : ''}raised ${ordinal(item.raised)} time: ${m.text}`.slice(0, 300), ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
   item.status = next;
   return wasStatus;
 }
@@ -125,14 +131,14 @@ export function addItems(doc, parsed, opts) {
     const near = index.query(p.text, NEAR_LIMIT);
     const batch = near.filter((i) => batchIds.has(i.id));
     const inBatch = rankCandidates(p.text, batch, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD, limit: 1 })[0];
-    if (inBatch?.auto) {
+    if (inBatch?.auto && !p.unsure) {
       out.push({ action: 'merged', id: inBatch.item.id, text: p.text, matchedText: inBatch.item.text, score: inBatch.score, message: `${inBatch.item.id} duplicate within this list, merged` });
       continue;
     }
     const pool = near.filter((i) => !batchIds.has(i.id));
     const ranked = rankCandidates(p.text, pool, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD, index });
     const top = ranked[0];
-    if (top?.auto && top.score >= (opts.autoThreshold ?? AUTO_THRESHOLD)) {
+    if (!p.unsure && top?.auto && top.score >= (opts.autoThreshold ?? AUTO_THRESHOLD)) {
       const item = top.item;
       const wasStatus = applyReraise(item, { text: p.text, detail: p.detail, source: opts.source, at: opts.at });
       index.add(item);
@@ -163,12 +169,16 @@ export function addItems(doc, parsed, opts) {
       raised: 1,
       history: [{ at: opts.at, event: 'added', source: opts.source }],
     };
-    if (candidates.length) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, why: why(c) })) };
+    if (candidates.length || p.unsure) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, why: why(c) })), ...(p.unsure ? { unsure: p.unsure, original: p.original ?? p.text } : {}) };
     work.items.push(item);
     index.add(item);
-    if (candidates.length) {
+    if (candidates.length || p.unsure) {
+      const lead = candidates[0];
+      const likely = !p.unsure && lead && lead.score >= LIKELY_SCORE && lead.blockers.every((b) => /^negation/.test(b)) ? { id: lead.item.id, score: lead.score, raised: (lead.item.raised ?? 1) + 1, status: lead.item.status } : undefined;
       out.push({
         action: 'needs-triage',
+        ...(p.unsure ? { unsure: p.unsure } : {}),
+        ...(likely ? { likely } : {}),
         id,
         text: p.text,
         status: 'open',
@@ -270,15 +280,21 @@ export function removeItems(doc, ids, opts) {
 
 /**
  * Attach (or replace) a check.
- * @param {any} doc @param {string} idInput @param {any} check @param {string} at
+ * @param {any} doc @param {string} idInput @param {any} check @param {string} at @param {{force?: boolean, add?: boolean}} [opts]
  */
 export function setCheck(doc, idInput, check, at, opts = {}) {
   const problem = checkProblem(check);
   if (problem) throw new UserError(problem);
   const item = getItem(doc, idInput);
-  const replaced = Boolean(item.check);
-  if (replaced && !opts.force) {
-    throw new UserError(`${item.id} already has a check (${describeCheck(item.check)}). Replacing it needs --force. A "*" re-raise marker is only cleared by "fixledger check ${item.id} --confirm".`);
+  let replaced = Boolean(item.check);
+  if (replaced && opts.add) {
+    // keep the old check and require the new one as well
+    check = { type: 'all', checks: [...(item.check.type === 'all' ? item.check.checks : [item.check]), check] };
+    const p = checkProblem(check);
+    if (p) throw new UserError(p);
+    replaced = false;
+  } else if (replaced && !opts.force) {
+    throw new UserError(`${item.id} already has a check (${describeCheck(item.check)}). Add a second one that must also pass with --add, or replace it with --force. A "*" re-raise marker is only cleared by "fixledger check ${item.id} --confirm".`);
   }
   item.check = check;
   delete item.lastCheck;
@@ -324,11 +340,56 @@ export function wontfix(doc, idInput, reason, at) {
   return item;
 }
 
+/**
+ * The user asked for the opposite of an earlier item ("remove the round-end sound"): close the old one
+ * as superseded by the new one, in the user's own words, so it stops failing every build.
+ * @param {any} doc @param {string} newIdInput @param {string} oldIdInput @param {string} at
+ */
+export function supersede(doc, newIdInput, oldIdInput, at) {
+  const fresh = getItem(doc, newIdInput);
+  const old = getItem(doc, oldIdInput);
+  if (fresh.id === old.id) throw new UserError('cannot supersede an item with itself');
+  if (old.triage) throw new UserError(`${old.id} is waiting for triage; decide it first ("fixledger new ${old.id}")`);
+  const reason = `superseded by ${fresh.id}, the user's later request: "${fresh.text.replace(/\s+/g, ' ').slice(0, 160)}"`;
+  old.wontfixReason = reason;
+  old.supersededBy = fresh.id;
+  setStatus(old, 'wontfix', at, 'superseded', { note: reason.slice(0, 250) });
+  if (fresh.triage) {
+    delete fresh.triage;
+    log(fresh, { at, event: 'triaged', note: `confirmed as a request that supersedes ${old.id}` });
+  }
+  return { old, fresh };
+}
+
+/**
+ * The user withdrew an earlier request ("don't bother with X"). Records their own words as the reason.
+ * `fromId` is the item that holds the withdrawal message itself; it is removed, since it is not work.
+ * @param {any} doc @param {string} idInput @param {string} quote @param {string} at @param {string} [fromId]
+ */
+export function withdraw(doc, idInput, quote, at, fromId) {
+  const item = getItem(doc, idInput);
+  const from = fromId ? getItem(doc, fromId) : null;
+  const words = (quote ?? from?.text ?? '').replace(/\s+/g, ' ').trim();
+  if (words.length < 3) throw new UserError('withdraw needs the user\'s own words: --quote "<what they said>"');
+  if (from && from.id === item.id) throw new UserError('an item cannot withdraw itself');
+  if (item.triage) throw new UserError(`${item.id} is waiting for triage; decide it first ("fixledger new ${item.id}")`);
+  const reason = `withdrawn by the user: "${words.slice(0, 200)}"`;
+  item.wontfixReason = reason;
+  setStatus(item, 'wontfix', at, 'withdrawn', { note: reason.slice(0, 250) });
+  if (from) {
+    doc.items = doc.items.filter((i) => i.id !== from.id);
+    doc.removed ??= [];
+    doc.removed.push({ id: from.id, text: from.text, at, reason: `recorded as the withdrawal of ${item.id}` });
+  }
+  return { item, from };
+}
+
 /** @param {any} doc @param {string} idInput @param {string} at @param {string} [note] */
 export function reopen(doc, idInput, at, note) {
   const item = getItem(doc, idInput);
   if (item.status === 'open') throw new UserError(`${item.id} is already open`);
   delete item.wontfixReason;
+  delete item.supersededBy;
   setStatus(item, 'open', at, 'reopened', note ? { note } : {});
   return item;
 }
@@ -424,12 +485,27 @@ export async function verify(doc, opts) {
       to = 'open';
       res.detail = `${res.detail} (still open: raised again, needs a new claim)`;
     }
+    // Reported broken by the user after it was verified: a failing check confirms it (a new regression);
+    // a passing check means the check and the user disagree, which is the one case where the check may be wrong.
+    let reportedFail = false;
+    if (from === 'regressed' && item.reported && res.outcome !== 'skip') {
+      delete item.reported;
+      if (res.outcome === 'fail') {
+        reportedFail = true;
+        res.detail = `${res.detail} (confirmed: reported broken and the check fails)`;
+      }
+      else {
+        to = 'open';
+        item.suspect = true;
+        res.detail = `check passes but you reported it broken: the check may be testing the wrong thing (${res.detail}; still open, needs a new claim)`;
+      }
+    }
     item.lastCheck = { build: opts.build, outcome: res.outcome, detail: res.detail.slice(0, 300) };
     if (res.outcome === 'pass') item.verifiedBuild = opts.build;
     if (to !== from) {
       setStatus(item, to, opts.at, res.outcome === 'pass' ? 'verified' : to === 'regressed' ? 'regressed' : 'failed', { build: opts.build, note: res.detail.slice(0, 200) });
     }
-    if (from === 'verified' && to === 'regressed') newlyRegressed.push(item.id);
+    if ((from === 'verified' && to === 'regressed') || reportedFail) newlyRegressed.push(item.id);
     if (res.outcome === 'skip') skipped.push(item.id);
     const r = { id: item.id, outcome: res.outcome, detail: res.detail, output: res.output, from, to, check: describeCheck(item.check) };
     results.push(r);

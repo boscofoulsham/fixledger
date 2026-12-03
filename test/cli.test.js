@@ -73,7 +73,7 @@ describe('cli: init', () => {
     assert.equal(r.code, 0);
     assert.ok(fs.existsSync(path.join(dir, '.fixledger/ledger.json')));
     assert.ok(fs.existsSync(path.join(dir, '.fixledger/LEDGER.md')));
-    assert.equal(fs.readFileSync(path.join(dir, '.fixledger/.gitignore'), 'utf8'), 'ledger.lock\n*.tmp\n');
+    assert.equal(fs.readFileSync(path.join(dir, '.fixledger/.gitignore'), 'utf8'), 'ledger.lock\n*.tmp\ninbox/\n');
     const before = fs.readFileSync(path.join(dir, '.fixledger/ledger.json'), 'utf8');
     write(dir, { '.fixledger/ledger.json': before.replace('"items": []', '"items": []') });
     const again = await cli(['init'], { cwd: dir });
@@ -257,7 +257,7 @@ describe('cli: check / claim / wontfix / reopen', () => {
     assert.match(r.out, /FB-001: check set: grep: index\.html contains/);
     const refused = await cli(['check', 'FB-001', '--cmd', 'true', '--timeout', '5'], { cwd: dir });
     assert.equal(refused.code, 2);
-    assert.match(refused.err, /already has a check.*needs --force/);
+    assert.match(refused.err, /already has a check.*--force/);
     assert.match((await cli(['check', 'FB-001', '--cmd', 'true', '--timeout', '5', '--force'], { cwd: dir })).out, /check replaced: cmd: true/);
     assert.match((await cli(['show', 'FB-001'], { cwd: dir })).out, /check: cmd: true \(timeout 5s\)/);
     assert.match((await cli(['check', 'FB-001', '--remove'], { cwd: dir })).out, /check removed/);
@@ -356,6 +356,7 @@ describe('cli: check / claim / wontfix / reopen', () => {
     await cli(['claim', 'FB-001'], { cwd: dir });
     await cli(['verify'], { cwd: dir });
     await cli(['add', 'two.txt'], { cwd: dir });
+    await cli(['verify'], { cwd: dir });
     assert.match((await cli(['list'], { cwd: dir })).out, /open\*/);
     assert.match((await cli(['verify', '--ci'], { cwd: dir })).out, /re-raised after verification +1/);
     assert.equal((await cli(['verify', '--ci'], { cwd: dir })).code, 1);

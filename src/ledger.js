@@ -136,8 +136,8 @@ export function loadLedger(root) {
 }
 
 const TOP_ORDER = ['version', 'nextId', 'items', 'builds', 'imports', 'removed'];
-const ITEM_ORDER = ['id', 'text', 'detail', 'tags', 'aliases', 'source', 'created', 'status', 'raised', 'suspect', 'triage', 'check', 'lastCheck', 'verifiedBuild', 'wontfixReason', 'history'];
-const CHECK_ORDER = ['type', 'cmd', 'glob', 'contains', 'notContains', 'regex', 'ignoreCase', 'all', 'allowNoFiles', 'url', 'expectStatus', 'bodyContains', 'bodyNotContains', 'route', 'state', 'noIssue', 'textVisible', 'anyState', 'report', 'timeout'];
+const ITEM_ORDER = ['id', 'text', 'detail', 'tags', 'aliases', 'source', 'created', 'status', 'raised', 'suspect', 'reported', 'supersededBy', 'triage', 'check', 'lastCheck', 'verifiedBuild', 'wontfixReason', 'history'];
+const CHECK_ORDER = ['type', 'checks', 'cmd', 'glob', 'contains', 'notContains', 'regex', 'ignoreCase', 'all', 'allowNoFiles', 'url', 'expectStatus', 'bodyContains', 'bodyNotContains', 'route', 'state', 'noIssue', 'textVisible', 'anyState', 'report', 'timeout'];
 const HISTORY_ORDER = ['at', 'event', 'build', 'source', 'commit', 'note', 'from', 'to'];
 const LAST_ORDER = ['build', 'outcome', 'detail'];
 const BUILD_ORDER = ['label', 'at', 'verified', 'failing', 'regressed', 'unchecked', 'claimed', 'open', 'wontfix', 'suspect', 'triage', 'newlyRegressed', 'skipped'];

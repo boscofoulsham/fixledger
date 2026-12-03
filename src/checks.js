@@ -64,6 +64,8 @@ export function describeCheck(check) {
       const what = check.noIssue ? `no "${check.noIssue}" issue` : `text visible ${JSON.stringify(check.textVisible)}${check.anyState ? ' in any state' : ' in every state'}`;
       return `screensweep: ${where} -> ${what}`;
     }
+    case 'all':
+      return `all of (${(check.checks ?? []).map(describeCheck).join('; ')})`;
     default:
       return `unknown check type ${JSON.stringify(check.type)}`;
   }
@@ -117,6 +119,15 @@ export function checkProblem(c) {
       if ((c.noIssue === undefined) === (c.textVisible === undefined)) return 'screensweep check needs exactly one of --no-issue or --text-visible';
       if (c.anyState && c.textVisible === undefined) return '--any-state only applies to --text-visible';
       return null;
+    case 'all': {
+      if (!Array.isArray(c.checks) || c.checks.length < 2) return 'an "all" check needs at least two checks';
+      for (const sub of c.checks) {
+        if (sub?.type === 'all') return 'checks cannot be nested';
+        const p = checkProblem(sub);
+        if (p) return p;
+      }
+      return null;
+    }
     default:
       return `unknown check type ${JSON.stringify(c.type)}`;
   }
@@ -145,12 +156,35 @@ export async function runCheck(check, ctx) {
         return runGrep(check, ctx);
       case 'http':
         return await runHttp(check, ctx);
+      case 'all':
+        return await runAll(check, ctx);
       default:
         return runScreensweep(check, ctx);
     }
   } catch (e) {
     return { outcome: 'fail', detail: `check could not run: ${/** @type {Error} */ (e).message}` };
   }
+}
+
+/**
+ * Several checks on one item: every one must pass. A failing one decides the result; skipped ones
+ * only matter when nothing failed.
+ * @returns {Promise<CheckResult>}
+ */
+async function runAll(check, ctx) {
+  /** @type {CheckResult[]} */
+  const results = [];
+  for (const sub of check.checks) results.push(await runCheck(sub, ctx));
+  const failed = results.findIndex((r) => r.outcome === 'fail');
+  const total = results.length;
+  const passed = results.filter((r) => r.outcome === 'pass').length;
+  if (failed >= 0) {
+    const r = results[failed];
+    return { outcome: 'fail', detail: `check ${failed + 1} of ${total} failed (${passed} passed): ${r.detail}`, ...(r.output ? { output: r.output } : {}) };
+  }
+  const skipped = results.findIndex((r) => r.outcome === 'skip');
+  if (skipped >= 0) return { outcome: 'skip', detail: `check ${skipped + 1} of ${total} was skipped: ${results[skipped].detail}` };
+  return { outcome: 'pass', detail: `all ${total} checks passed` };
 }
 
 // ---------------------------------------------------------------- cmd
@@ -176,6 +210,10 @@ export function errorLine(lines) {
   return (recent.at(-1) ?? '').trim();
 }
 
+const MAX_MARKS = 60;
+/** Lines that say what failed (case-sensitive, so a summary such as "# fail 0" does not count). */
+const FAIL_MARK = /(?:\bnot ok\b|\bAssertionError\b|\bassert\w*\(|\bError:|\bexpected:|\bactual:|\bExpected\b.*\b(?:but|to)\b|✖|✘|\bFAIL(?:ED)?\b|\bFAILURES?\b|\bException\b|\bTraceback\b|\bpanic:|\bfatal:)/;
+
 /** @returns {Promise<CheckResult>} */
 function runCmd(check, ctx) {
   const timeoutS = check.timeout ?? ctx.timeoutS ?? DEFAULT_CMD_TIMEOUT_S;
@@ -198,8 +236,27 @@ function runCmd(check, ctx) {
       detached: process.platform !== 'win32',
     });
     activeChildren.add(child);
+    // Besides the tail, keep the lines around failure markers: test runners print the failing
+    // assertion early and a summary last, so the tail alone misses the reason.
+    const marks = [];
+    let partial = '';
+    let after = 0;
     const onData = (buf) => {
-      tail = (tail + buf.toString('utf8')).slice(-4000);
+      const chunk = buf.toString('utf8');
+      tail = (tail + chunk).slice(-4000);
+      const parts = (partial + chunk).split('\n');
+      partial = parts.pop().slice(-300);
+      for (const raw of parts) {
+        const l = raw.trimEnd();
+        if (!l.trim() || marks.length >= MAX_MARKS) continue;
+        if (FAIL_MARK.test(l)) {
+          marks.push(l.slice(0, 200));
+          after = 3;
+        } else if (after > 0) {
+          marks.push(l.slice(0, 200));
+          after -= 1;
+        }
+      }
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
@@ -217,8 +274,11 @@ function runCmd(check, ctx) {
       if (code === 0) return finish({ outcome: 'pass', detail: 'exit 0' });
       const lines = redact(tail).split('\n').map((l) => l.trimEnd()).filter((l) => l.trim());
       const why = signal ? `killed by ${signal}` : `exit ${code}`;
-      const hint = errorLine(lines);
-      const output = lines.slice(-12).join('\n').slice(-1500);
+      const markLines = redact(marks.join('\n')).split('\n').filter((l) => l.trim());
+      const hint = errorLine(markLines.length ? markLines : lines);
+      const last = lines.slice(-6);
+      const shown = markLines.filter((l) => !last.includes(l)).slice(0, 18);
+      const output = [...shown, ...(shown.length ? ['...'] : []), ...(shown.length ? last : lines.slice(-12))].join('\n').slice(-2500);
       return finish({ outcome: 'fail', detail: hint ? `${why}: ${hint.slice(0, 200)}` : why, output });
     });
   });
@@ -456,10 +516,19 @@ const pick = (o, keys) => {
   return undefined;
 };
 
-/** @param {string} want @param {string|undefined} have state tokens: all wanted tokens must be present */
+/**
+ * Does a screen state match the requested one? screensweep writes states as "theme/viewport/text", for
+ * example "dark/small/default-text": each requested segment must equal one whole segment, so "large-text"
+ * does not match "large/default-text". States written with other separators fall back to word matching.
+ * @param {string} want @param {string|undefined} have
+ */
 export function stateMatches(want, have) {
   if (!want) return true;
   if (have === undefined) return false;
+  if (String(have).includes('/')) {
+    const segs = new Set(String(have).toLowerCase().split('/').map((x) => x.trim()));
+    return String(want).toLowerCase().split('/').map((x) => x.trim()).filter(Boolean).every((t) => segs.has(t));
+  }
   const h = new Set(String(have).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
   return String(want).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).every((t) => h.has(t));
 }
@@ -501,7 +570,8 @@ function runScreensweep(check, ctx) {
     });
     if (hits.length > 0) {
       const msg = pick(hits[0], ['message', 'summary']) ?? '';
-      return { outcome: 'fail', detail: `${hits.length} "${check.noIssue}" issue(s) on ${check.route}${msg ? `: ${String(msg).slice(0, 120)}` : ''}` };
+      const states = [...new Set(hits.map((h) => String(pick(h, ['state', 'stateId']) ?? '(no state)')))];
+      return { outcome: 'fail', detail: `${hits.length} "${check.noIssue}" issue(s) on ${check.route} in ${states.length} state(s) (${states.slice(0, 4).join(', ')}${states.length > 4 ? ', ...' : ''})${msg ? `: ${String(msg).slice(0, 120)}` : ''}` };
     }
     // From here the answer would be "pass", which is only honest if the report covers the screen
     // and the check id is one the report could have produced.

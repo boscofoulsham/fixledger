@@ -16,8 +16,9 @@
 //      the items share a heading tag. Numbers and quotes only rank; they never delete a candidate.
 //   5. `blockers` stop AUTO (and lower the rank by 20%): opposite words (bigger/smaller, on/off,
 //      loud/quiet...), negation of a shared word ("don't show" vs "show"), different platforms
-//      (iPhone vs Android), disjoint numbers, disjoint quoted text, swapped word order, and scope
-//      words ("only", "either", "another") on one side.
+//      (iPhone vs Android), disjoint numbers, disjoint quoted text, swapped word order, a
+//      reversal word on one side ("stop", "remove", "without"), and a text that adds a real word of
+//      its own ("only", "also", "list item" against "list").
 //   6. AUTO needs: no blockers, score >= AUTO_THRESHOLD, >= 3 shared words (or identical text),
 //      one side fully contained in the other, and the extra words under 40% of the larger side.
 // A candidate needs score >= TRIAGE_THRESHOLD to be shown at all.
@@ -49,8 +50,6 @@ for (const w of KEEP) STOP.delete(w);
 const SCORE_STOP = new Set([...STOP, 'on', 'off', 'up', 'out', 'over', 'under', 'above', 'below', 'after', 'before', 'down', 'in']);
 
 const NEGATION = new Set(['not', 'no', 'never', 'dont', 'doesnt', 'didnt', 'isnt', 'arent', 'wasnt', 'cant', 'cannot', 'wont', 'shouldnt', 'without', 'nothing', 'nor']);
-// Scope-changing words: if one side has one and the other lacks it the requests differ in scope.
-const SCOPE = new Set(['only', 'either', 'also', 'instead', 'another', 'other', 'else', 'different', 'except', 'rest', 'new']);
 
 // Phrase normalisation applied to the folded text, in order.
 const PHRASES = [
@@ -109,6 +108,8 @@ const ANTONYM_PAIRS = [
   ['yes', 'no'], ['always', 'never'], ['everywhere', 'nowhere'], ['public', 'private'], ['in', 'out'],
   ['sort', 'unsort'], ['bold', 'italic'], ['red', 'green'], ['blue', 'green'], ['blue', 'red'],
   ['weekly', 'monthly'], ['weekly', 'yearly'], ['monthly', 'yearly'], ['daily', 'weekly'], ['daily', 'monthly'],
+  ['required', 'optional'], ['keep', 'clear'], ['ascending', 'descending'], ['wider', 'narrower'], ['faster', 'slower'], ['read', 'unread'], ['follow', 'unfollow'],
+  ['subscribe', 'unsubscribe'], ['pin', 'unpin'], ['select', 'deselect'], ['check', 'uncheck'], ['archive', 'unarchive'], ['visible', 'invisible'], ['install', 'uninstall'],
   ['png', 'heic'], ['png', 'jpg'], ['jpg', 'heic'], ['english', 'french'], ['english', 'german'], ['french', 'german'],
 ];
 
@@ -188,7 +189,7 @@ export function quotedPhrases(text) {
 /**
  * @typedef {{
  *   raw: string[], tokens: string[], set: Set<string>, numbers: Set<string>, quotes: string[],
- *   neg: Map<string, string[]>, platforms: Set<string>, norm: string, scopeWords: Set<string>, reversals: Set<string>
+ *   neg: Map<string, string[]>, platforms: Set<string>, norm: string, reversals: Set<string>
  * }} Profile
  */
 
@@ -273,9 +274,8 @@ function normaliseUncached(text) {
     const p = PLATFORM[SYNONYMS[w] ?? w];
     if (p) platforms.add(p);
   }
-  const scopeWords = new Set(words.filter((w) => SCOPE.has(w)));
   const reversals = new Set(folded.match(REVERSAL) ?? []);
-  return { raw, tokens, set: new Set(tokens), numbers, quotes: quotedPhrases(text), neg, platforms, norm: tokens.join(' '), scopeWords, reversals };
+  return { raw, tokens, set: new Set(tokens), numbers, quotes: quotedPhrases(text), neg, platforms, norm: tokens.join(' '), reversals };
 }
 
 /** Optimal-string-alignment edit distance (insert, delete, substitute, transpose), capped. */
@@ -345,7 +345,15 @@ function oppositeWords(A, B) {
     // "too big" + "smaller" on one side still opposes "bigger" on the other (not for prepositions)
     if (!PREPOSITION_PAIRS.has(x) && ((ay && !by && bx) || (ax && !bx && by))) return `${x}/${y}`;
   }
-  return null;
+  // Any un-/de-/in- prefixed word against its base ("pin"/"unpin", "select"/"deselect") is an opposite.
+  const prefixed = (X, Y) => {
+    for (const t of X.raw) {
+      const m = /^(un|de|in)(\p{L}{4,})$/u.exec(t);
+      if (m && !X.raw.includes(m[2]) && Y.raw.includes(m[2])) return `${m[2]}/${t}`;
+    }
+    return null;
+  };
+  return prefixed(A, B) ?? prefixed(B, A);
 }
 
 /** Negation of a word the other side uses un-negated. @returns {string|null} */
@@ -425,6 +433,8 @@ export function compare(textA, textB, opts = {}) {
   let sharedWeight = 0;
   let aMatched = 0;
   let aUnmatchedWeight = 0;
+  /** @type {string[]} */
+  const fuzzy = [];
   for (const t of aTokens) {
     let best = null;
     let bestScore = 0;
@@ -439,6 +449,7 @@ export function compare(textA, textB, opts = {}) {
     }
     if (best) {
       usedB.add(best);
+      if (bestScore < 1) fuzzy.push(`${t}/${best}`);
       shared += 1;
       aMatched += 1;
       sharedWeight += Math.max(w(t), w(best)) * bestScore;
@@ -455,6 +466,8 @@ export function compare(textA, textB, opts = {}) {
 
   const opp = oppositeWords(A, B);
   if (opp) blockers.push(`opposite words (${opp})`);
+  // Words matched only by edit distance may be different words (dairy/diary): never automatic.
+  if (fuzzy.length) blockers.push(`different spelling (${fuzzy[0]})`);
   const neg = negationConflict(A, B);
   if (neg) blockers.push(`negation ("${neg}")`);
   const plat = platformConflict(A, B);
@@ -477,8 +490,6 @@ export function compare(textA, textB, opts = {}) {
     const extras = bigP.tokens.filter((t) => !smallP.set.has(t) && !smallP.raw.some((r) => tokenMatch(t, r) > 0) && !allowedExtra(t));
     if (extras.length) blockers.push(`possible narrower or broader request (extra: "${extras.slice(0, 3).join(' ')}")`);
   }
-  const scopeDiff = [...A.scopeWords].filter((x) => !B.scopeWords.has(x)).concat([...B.scopeWords].filter((x) => !A.scopeWords.has(x)));
-  if (scopeDiff.length) blockers.push(`scope word ("${scopeDiff[0]}")`);
 
   // Only blockers that say "this is probably a different request" lower the rank; differing
   // numbers/quotes/scope words stop AUTO but leave the candidate where it ranks.

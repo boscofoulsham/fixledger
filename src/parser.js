@@ -75,9 +75,39 @@ const HOPE_TRIED = /^(?:hope|hoping|trust)\b|\b(?:tried|tested|tried out|had a g
 // Short "<thing> fixed" notes (no negation): "favicon fixed 👍"
 const SHORT_CONFIRM = /^[\p{L}\p{N}' /-]{1,40}\b(?:(?:fixed|done|resolved|sorted)(?:\s+(?:now|again))?|(?:works?|working|fine|good)\s+(?:now|again))$/iu;
 const NEGATED = /\b(?:not|no|never|isnt|isn't|doesnt|doesn't|dont|don't|cant|can't|wont|won't|still|stopped|stops?|n't|but|except|only|should|needs?)\b/i;
+const HERE_COLON = /^(?:here(?:'s|’s| is| are)|so here|ok(?:ay)? here|below|found|what i)\b.*:$/i;
+const TESTING_CHAT = /\b(?:been using|have been using|tried|tested|testing|played with|used it)\b/i;
+const VERSIONISH = /(?:\bv\.?\s*\d|\d+\.\d+|#\d+|\b(?:build|round|batch|pass|week|day|session)\s*\d)/i;
+// "-- Marta", "~ Sam", "— Priya"
+const SIGNATURE = /^(?:--+|—|–|~)\s*[\p{Lu}][\p{L}'-]{1,15}(?:\s+[\p{Lu}][\p{L}'-]{1,15})?$/u;
+const ALLCAPS_CLOSER = new Set('fixed done resolved sorted ok okay thanks thank you thx ta cheers works working all good great nice'.split(' '));
+// "that's all for now, really promising!", "ok that's it, cheers", "that's everything, see you thursday"
+const THATS_ALL = /^(?:ok(?:ay)?\b[\s,.!-]*|right\b[\s,.!-]*|so\b[\s,.!-]*|anyway\b[\s,.!-]*)?(?:that'?s|thats|this is|and)\s+(?:it|all|everything|the lot|about it|all i (?:have|got)|all for (?:now|today|this (?:round|time)))\b/i;
+const THATS_ALL_TAIL = /^(?:ok(?:ay)?\b[\s,.!-]*)?(?:that'?s|thats)\s+(?:it|all)\b/i;
+// "Thanks — Priya", "cheers - Sam"
+const SIGNOFF_DASH = /^(?:thanks|thank you|thx|cheers|ta|regards|best|many thanks|kind regards|speak soon)(?:\s+(?:so much|all|again))?\s*[–—-]+\s*[A-Za-z]{2,15}\s*[!.]*$/i;
+// "<App> v0.9 - notes from testing", "Bramble – build 2 feedback", "Inkwell 0.5 - second pass"
+const TITLE_BUILD2 = /^(?:[\p{L}\p{N}'&]+(?:\s+[\p{L}\p{N}'&]+){0,3}\s*)?(?:v\.?\s*\d[\w.]*\s*|\d+\.\d+(?:\.\d+)?\s*|(?:build|round|batch|pass|iteration|week|session)\s*#?\d+\s*|#\d+\s*)?\s*[–—-]\s*(?:(?:build|round|batch|pass|iteration)\s*#?\d+\b.*|(?:first|second|third|next|latest|another|one more)\s+(?:pass|round|batch|look|go)\b.*|(?:notes?|feedback|review|testing|bugs?)(?:\s+(?:from|on|for|after|round|build|v\d)\b.*|\s*\d*\s*))$/iu;
+// "first round of notes", "second batch of feedback on ..."
+const ROUND_OF_NOTES = /^(?:(?:first|second|third|next|latest|another|my|here is my|round \d+)\s+)?(?:round|batch|pass|set|list)\s+of\s+(?:notes|feedback|bugs|thoughts|issues|things)\b/i;
 const INTRO_TITLE2 = /^(?:build|round|v)?\s*\S*\s*(?:feedback|notes?|review|bugs?|issues|changes|list|testing)\b\s*[-–—:(]/i;
 const CONFIRM =
-  /\b(?:works?|working|fixed|resolved|sorted|good|fine|great|perfect|better)\s+(?:now|again)\b|\b(?:is|are|looks?|seems?)\s+(?:fine|good|great|perfect|fixed|working)\s+now\b|^(?:fixed|done|works)\b[\s!.:,-]*$/i;
+  /\b(?:works?|working|loads?|fixed|resolved|sorted|good|fine|great|perfect|better)\s+(?:now|again)\b|\b(?:is|are|looks?|seems?)\s+(?:fine|good|great|perfect|fixed|working)\s+now\b|^(?:fixed|done|works)\b[\s!.:,-]*$|\b(?:is|are|has been|have been)\s+(?:now\s+)?(?:fixed|resolved|sorted)\b/i;
+// Softer confirmations ("X is gone", "much better") could also be a request, so they are flagged, not dropped.
+const SOFT_CONFIRM = /\b(?:is|are|has been|have been)\s+(?:now\s+)?(?:gone|removed)\b|\b(?:much|way|so much|lots|a lot) better\b/i;
+// A confirmation that also reports something else is a request: "login works now, but the session still expires".
+const RESIDUAL =
+  /\b(?:but|still|except|however|although|though|only|apart from|aside from|besides|yet|otherwise|whereas|while|not|never|no|missing|errors?|fail\w*|broken|wrong|nothing|crash\w*|bugs?|issues?|problems?|slow|too|also|more|needs?|should|could|can|please|pls|doesn'?t|don'?t|isn'?t|aren'?t|won'?t|can'?t|cannot|n't|forgot|lost|stuck|ugly|off)\b|[?]/i;
+/** A pure confirmation: short, positive, and nothing else in the line. */
+export function isPureConfirmation(t) {
+  const plain = t.replace(/(?:\p{Extended_Pictographic}|\uFE0F|\u200D|✓|✔|☑)/gu, '').trim();
+  if (plain.split(/\s+/).length > 14) return false;
+  if (RESIDUAL.test(plain)) return false;
+  // a second sentence after the confirmation is more to say
+  const sentences = plain.split(/(?<=[.!])\s+(?=\S)/).filter((x) => /\p{L}/u.test(x));
+  const thanks = /^(?:thanks|thank you|thx|ta|cheers|nice|great|good|perfect|brilliant)\b/i;
+  return sentences.filter((x) => !thanks.test(x.trim())).length <= 1;
+}
 
 /**
  * Returns a reason string when the (plain, unmarked) line is conversational filler.
@@ -89,13 +119,20 @@ export function noiseReason(line, afterSignoff = false) {
   const t = line.trim();
   if (t.length > 200) return null; // long lines are never filler (and are not worth regex time)
   const words = t.split(/\s+/).length;
-  if (CONFIRM.test(t)) return 'confirmation';
+  if (CONFIRM.test(t) && isPureConfirmation(t)) return 'confirmation';
   const plain = t.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').replace(/[!.,:;]+\s*$/g, '').trim();
   const plainWords = plain.split(/\s+/).filter(Boolean);
   const bare2 = plain.replace(/[,\s]*(?:thanks|thank you|thx|ta|cheers)$/i, '').trim();
   const bareWords = bare2.split(/\s+/).filter(Boolean);
   if (bareWords.length <= 6 && bareWords.length >= 2 && SHORT_CONFIRM.test(bare2) && !NEGATED.test(bare2) && !CLOSING.test(t)) return 'confirmation';
-  if (/[✅✔👍🎉🙌]\uFE0F?\s*$/u.test(t) && !NEGATED.test(t) && words <= 14) return 'confirmation';
+  if (/[✅✔✓☑👍🎉🙌]\uFE0F?\s*$/u.test(t) && !NEGATED.test(t) && !RESIDUAL.test(plain) && words <= 14) return 'confirmation';
+  if (words <= 4 && /^[A-Z0-9 ,!.]+$/.test(plain) && /\p{L}{2}/u.test(plain) && plainWords.every((w) => ALLCAPS_CLOSER.has(w.toLowerCase().replace(/[^a-z]/g, '')))) return 'confirmation';
+  if (words <= 14 && (THATS_ALL.test(plain) || THATS_ALL_TAIL.test(plain)) && !RESIDUAL.test(plain.replace(THATS_ALL, ''))) return 'sign-off';
+  if (words <= 14 && TITLE_BUILD2.test(plain)) return 'intro';
+  if (words <= 12 && SIGNOFF_DASH.test(plain)) return 'sign-off';
+  if (words <= 4 && SIGNATURE.test(t)) return 'sign-off';
+  if (words <= 20 && ROUND_OF_NOTES.test(plain)) return 'intro';
+  if (words <= 20 && HERE_COLON.test(t)) return 'intro';
   if (words <= 12 && PRAISE.test(plain) && !NEGATED.test(plain)) return 'sign-off';
   if (words <= 16 && APOLOGY.test(plain)) return 'chatter';
   if (words <= 14 && (TITLE_BUILD.test(plain) || NOTES_BELOW.test(plain))) return 'intro';
@@ -116,6 +153,28 @@ export function noiseReason(line, afterSignoff = false) {
   if (t.endsWith(':') && words <= 14 && new RegExp(`\\b(?:following|these|below)\\b|\\b${FEEDBACK_WORDS}:$`, 'i').test(t)) {
     return 'intro';
   }
+  return null;
+}
+
+/**
+ * Lines that might be conversation but that a person could also mean as a request. They are kept as
+ * items and flagged for triage ("is this a request?") rather than guessed at.
+ * @param {string} s cleaned line @param {string} body line without a greeting prefix
+ * @param {{greeting: boolean, last: boolean, listFollows?: boolean}} ctx
+ * @returns {string|null}
+ */
+export function uncertainReason(s, body, ctx) {
+  ctx = { listFollows: false, ...ctx };
+  const words = body.split(/\s+/).length;
+  if (ctx.greeting && words <= 30 && /\b(?:round|batch|notes?|feedback|below|here goes|first|second|been using|tested|tried|testing)\b/i.test(body)) return 'a greeting followed by chat';
+  if (words <= 14 && SOFT_CONFIRM.test(s) && isPureConfirmation(s)) return 'looks like a confirmation ("X is gone", "much better"), not a request';
+  if (words >= 6 && words <= 40 && TESTING_CHAT.test(body)) return 'chat about testing the app';
+  const dash = s.match(/^([\p{L}\p{N}'&#. ]{1,30}?)\s[–—-]\s+(.+)$/u);
+  if (dash && VERSIONISH.test(dash[1]) && words <= 20) return 'a title with a version or build number';
+  if (ctx.last && words <= 4 && /^\p{Lu}[\p{L}'’-]*$/u.test(s.split(/\s+/).at(-1) ?? '') && !RESIDUAL.test(s)) return 'ends like a name (a sign-off?)';
+  if (/^(?:hey+a?|hiya|hello|hi|yo|dear|good (?:morning|afternoon|evening))\b/i.test(s) && words >= 4) return 'starts like a greeting';
+  if (s.endsWith(':') && ((words >= 5 && ctx.listFollows) || words >= 7)) return 'a sentence ending in a colon before a list (an introduction?)';
+  if ((THATS_ALL.test(s) || SIGNOFF_DASH.test(s)) && words <= 20) return 'a closing remark with more in it';
   return null;
 }
 
@@ -176,7 +235,7 @@ function stripMarker(s) {
     marked = true;
     checked = m[1] === 'x' || m[1] === 'X' || m[1] === '✓' || m[1] === '✔';
     rest = rest.slice(m[0].length);
-  } else if (!marked && (m = rest.match(CHECK_GLYPH))) {
+  } else if ((m = rest.match(CHECK_GLYPH))) {
     marked = true;
     checked = m[1] !== '☐';
     rest = rest.slice(m[0].length);
@@ -216,7 +275,7 @@ function looseHeading(s, indent, next) {
 }
 
 /**
- * @typedef {{text: string, detail: string[], tags: string[], checked: boolean|null, line: number}} ParsedItem
+ * @typedef {{text: string, detail: string[], tags: string[], checked: boolean|null, line: number, unsure?: string, original?: string}} ParsedItem
  * @typedef {{line: number, text: string, reason: string}} SkippedLine
  * @param {string} input
  * @returns {{items: ParsedItem[], skipped: SkippedLine[]}}
@@ -238,6 +297,24 @@ export function parseFeedback(input) {
   let indentStack = [];
   let blankBefore = false;
   let prevReason = null;
+  let lastLine = -1;
+  let firstMarked = -1;
+  let lastMarked = -1;
+  let markedCount = 0;
+  let firstLine = -1;
+  let nonBlank = 0;
+  lines.forEach((l, i) => {
+    const c = clean(l);
+    if (!c) return;
+    lastLine = i;
+    nonBlank += 1;
+    if (firstLine < 0) firstLine = i;
+    if (!SEPARATOR.test(c) && !MD_HEADING.test(c) && stripMarker(c).marked) {
+      markedCount += 1;
+      if (firstMarked < 0) firstMarked = i;
+      lastMarked = i;
+    }
+  });
 
   const skip = (n, text, reason) => {
     skipped.push({ line: n, text, reason });
@@ -252,8 +329,8 @@ export function parseFeedback(input) {
     rootIndent = -1;
     indentStack = [];
   };
-  const newItem = (n, text, checked, indent) => {
-    current = { text, detail: [], tags: headings.map((h) => h.slug), checked, line: n };
+  const newItem = (n, text, checked, indent, unsure, original) => {
+    current = { text, detail: [], tags: headings.map((h) => h.slug), checked, line: n, ...(unsure ? { unsure, original } : {}) };
     items.push(current);
     last = { kind: 'item' };
     rootIndent = indent;
@@ -298,8 +375,8 @@ export function parseFeedback(input) {
 
     if (marked) {
       if (!/\p{L}/u.test(text)) return skip(n, s, 'no text');
-      if (checked === true) return skip(n, s, 'confirmation (ticked)');
-      if (noiseReason(text) === 'confirmation') return skip(n, s, 'confirmation');
+      if (checked === true && isPureConfirmation(text)) return skip(n, s, 'confirmation (ticked)');
+      if (checked !== false && noiseReason(text) === 'confirmation') return skip(n, s, 'confirmation');
       if (current && rootIndent >= 0 && indent > rootIndent) {
         while (indentStack.length > 0 && indent <= indentStack[indentStack.length - 1]) indentStack.pop();
         const level = indentStack.length;
@@ -308,7 +385,9 @@ export function parseFeedback(input) {
         last = { kind: 'detail' };
         return undefined;
       }
-      newItem(n, text, checked, indent);
+      const closing = /^(?:cheers|thanks|thank you|thx|ta|sorry|appreciate|many thanks|kind regards|best wishes)\b/i.test(text) && text.split(/\s+/).length <= 16 && !RESIDUAL.test(text);
+      const soft = text.split(/\s+/).length <= 14 && SOFT_CONFIRM.test(text) && isPureConfirmation(text);
+      newItem(n, text, checked, indent, closing ? 'a thank-you or closing remark' : soft ? 'looks like a confirmation ("X is gone", "much better"), not a request' : undefined, s);
       return undefined;
     }
 
@@ -325,7 +404,7 @@ export function parseFeedback(input) {
     if (gm && body.length > gm[0].length) body = clean(body.slice(gm[0].length));
     const reason = noiseReason(s, prev === 'sign-off') ?? (body !== s ? noiseReason(body) : null);
     if (reason) return skip(n, s, reason);
-    if (gm && body !== s && body.split(/\s+/).length <= 30 && HOPE_TRIED.test(body)) return skip(n, s, 'intro');
+    if (gm && body !== s && body.split(/\s+/).length <= 30 && HOPE_TRIED.test(body) && !RESIDUAL.test(body)) return skip(n, s, 'intro');
 
     // Short plain line ending in ":" is a heading that tags what follows.
     if (body.endsWith(':') && body.split(/\s+/).length <= 8 && body.length <= 60) {
@@ -333,7 +412,14 @@ export function parseFeedback(input) {
       return undefined;
     }
     if (!/\p{L}/u.test(body)) return skip(n, s, 'no text');
-    newItem(n, body, null, indent);
+    body = body.replace(/^(?:new|bug|feature|idea|todo|request|improvement|enhancement)\s*:\s+(?=\S)/i, '');
+    // In a list written with bullets or numbers, plain prose before the first and after the last item is
+    // usually the sender talking, not a request.
+    let outside = markedCount >= 3 && (idx < firstMarked || idx > lastMarked) ? 'prose outside the bulleted list (an introduction or a sign-off?)' : null;
+    // A list of plain lines has no markers to lean on; its first and last lines are the likeliest chat.
+    if (!outside && markedCount < 3 && nonBlank >= 4 && (idx === firstLine || idx === lastLine) && body.split(/\s+/).length <= 12) outside = 'first or last line of a list without bullets (a title or a sign-off?)';
+    const unsure = uncertainReason(s, body, { greeting: Boolean(gm && body !== s), last: idx === lastLine, listFollows: Boolean(next?.marked) }) ?? outside;
+    newItem(n, body, null, indent, unsure ?? undefined, s);
     return undefined;
   });
 

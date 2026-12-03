@@ -1,0 +1,12 @@
+- trailers work now but caravans over 7m get an error
+- [ ] trailers work now but caravans over 7m get an error
+- login works now, but the session still expires after an hour
+- search is fixed, but results still don't highlight the match
+- dark mode works now except the settings page is still white
+- the export works now. The PDF is missing the logo though
+- sync fixed 👍 but the spinner never stops
+- [x] Tavisport timetable loads now, but Marlport still 500s
+- ✅ uploads work now but photos over 10MB fail silently
+- favicon fixed, but the tab title still says React App
+- works now on iPhone, still broken on Android
+- the carousel is fixed. Can you also make the dots bigger?

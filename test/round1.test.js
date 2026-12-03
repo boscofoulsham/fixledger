@@ -149,8 +149,8 @@ describe('H2: two-tier matching, triage, link, new', () => {
   test('the generated agent instructions tell agents to triage before working', () => {
     for (const text of [RULES, SKILL_MD, AGENTS_SNIPPET]) {
       assert.match(text, /fixledger triage/);
-      assert.match(text, /fixledger link FB-031 FB-007/);
-      assert.match(text, /fixledger new FB-031/);
+      assert.match(text, /FB-031 link FB-007/);
+      assert.match(text, /FB-032 new/);
       assert.match(text, /Triage BEFORE you work/);
     }
   });
@@ -161,6 +161,8 @@ describe('H2: two-tier matching, triage, link, new', () => {
     await cli(['verify'], { cwd: dir });
     await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: "- Favourite star still doesn't save after reload\n" });
     await cli(['link', 'FB-002', 'FB-001'], { cwd: dir });
+    assert.match((await cli(['list'], { cwd: dir })).out, /FB-001 {2}regressed \(reported\)/);
+    await cli(['verify'], { cwd: dir });
     assert.match((await cli(['list'], { cwd: dir })).out, /FB-001 {2}open\*/);
   });
 });
@@ -197,13 +199,14 @@ describe('M5: only a human clears the re-raise marker', () => {
     await cli(['check', 'FB-001', '--grep', 'a.txt', '--contains', 'ok'], { cwd: dir });
     await cli(['verify'], { cwd: dir });
     await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- Please make the header sticky again\n' });
+    await cli(['verify'], { cwd: dir }); // its check still passes, so the user and the check disagree: open*
     return dir;
   };
   test('re-attaching the identical check is refused, and --force keeps the marker', async () => {
     const dir = await marked();
     const same = await cli(['check', 'FB-001', '--grep', 'a.txt', '--contains', 'ok'], { cwd: dir });
     assert.equal(same.code, 2);
-    assert.match(same.err, /needs --force/);
+    assert.match(same.err, /--force/);
     await cli(['check', 'FB-001', '--grep', 'a.txt', '--contains', 'ok', '--force'], { cwd: dir });
     assert.match((await cli(['list'], { cwd: dir })).out, /open\*/);
     assert.equal((await cli(['verify', '--ci'], { cwd: dir })).code, 1);
@@ -215,7 +218,7 @@ describe('M5: only a human clears the re-raise marker', () => {
     assert.doesNotMatch((await cli(['list'], { cwd: dir })).out, /\*/);
   });
   test('agent instructions say never to run --confirm', () => {
-    assert.match(RULES, /never run `--confirm` yourself/);
+    assert.match(RULES, /never run `--confirm`/);
   });
 });
 
@@ -267,8 +270,8 @@ describe('L2: agent instructions carry what an agent needs', () => {
   test('npx form, piping a pasted list, finding ids, literal vs regex, --source', () => {
     assert.match(RULES, /npx fixledger/);
     assert.doesNotMatch(RULES, /printf/);
-    assert.match(RULES, /NEVER pass the pasted text through a shell/);
-    assert.match(RULES, /\.fixledger\/inbox\/<date>\.txt/);
+    assert.match(RULES, /NEVER pass the pasted\s+text through a shell/);
+    assert.match(RULES, /\.fixledger\/inbox\/<date>-<n>\.txt/);
     assert.match(RULES, /cat <<'FIXLEDGER_EOF' \| fixledger add -/);
     assert.match(RULES, /fixledger remove FB-031/);
     assert.match(RULES, /triage --more/);

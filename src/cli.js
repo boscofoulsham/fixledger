@@ -11,9 +11,9 @@ import { applyAgentPlan, planAgentFiles } from './agent.js';
 import { checkProblem, describeCheck, runCheck, CHECK_TYPES } from './checks.js';
 import { runDemo } from './demo.js';
 import { gitDirty, gitHead, gitTopLevel } from './git.js';
-import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, saveLedger, withLock, atomicWrite } from './ledger.js';
+import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, normaliseId, saveLedger, withLock, atomicWrite } from './ledger.js';
 import { AUTO_THRESHOLD, TRIAGE_THRESHOLD } from './match.js';
-import { addItems, ciFailures, claim, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, reraiseNote, removeCheck, removeItems, reopen, setCheck, verify, wontfix } from './ops.js';
+import { addItems, ciFailures, claim, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, reraiseNote, removeCheck, removeItems, reopen, setCheck, supersede, verify, withdraw, wontfix } from './ops.js';
 import { parseFeedback } from './parser.js';
 import { renderLedgerMd, reportJson, reportText, statusText } from './render.js';
 import { STATUSES } from './status.js';
@@ -34,6 +34,8 @@ Commands:
   triage                    list items that may be an earlier item raised again
   link FB-031 FB-007        FB-031 is the same request as FB-007: record it as raised again
   new FB-031                FB-031 is a different request: clear its triage flag
+  supersede FB-050 FB-026   FB-050 asks for the opposite of FB-026: close FB-026 as superseded
+  withdraw FB-007 --quote   the user withdrew FB-007: close it with their own words as the reason
   remove FB-031...          delete items that should not exist (parse junk); --dry-run first
   list [--status a,b]       list items
   show FB-007               one item with its check and history
@@ -90,7 +92,20 @@ The same list (by content, not by label) is never imported twice; use --reimport
   --dry-run           show the parse and the matches, write nothing
   --json              machine-readable output
 `,
-  triage: `Usage: fixledger triage [--more] [--json]
+  supersede: `Usage: fixledger supersede FB-new FB-old
+
+FB-new is a request that cancels FB-old (for example "remove the round-end sound" after "add a round-end
+sound"). FB-old is closed as wontfix with the reason "superseded by FB-new" and the user's wording, so
+it stops failing every build. FB-new stays as a normal item. Use it only when the user asked for the
+change, and say so in the item text; if in doubt, ask them.
+`,
+  withdraw: `Usage: fixledger withdraw FB-old (--quote "<the user's words>" | --from FB-msg)
+
+The user took back a request ("don't bother with negative marking"). FB-old is closed as wontfix with
+their own words as the reason. --from FB-msg uses the text of the item that holds the withdrawal
+message as the quote and removes that item (it is not work). Never invent a quote.
+`,
+  triage: `Usage: fixledger triage [--more] [--format compact] [--decide <file>] [--json]
 
 Lists items added with a "?" because they may be an earlier item raised again, with the top 3
 candidates and their scores. Decide each one:
@@ -103,6 +118,17 @@ Candidates marked "possible opposite" or "possible narrower or broader request" 
 words but may mean the opposite ("stop autoplaying X" vs "autoplay X") or a different scope ("list"
 vs "list item"): read them before linking. If the right item is not among the 3 shown, --more shows
 up to 10, and "fixledger list" shows everything.
+
+  --format compact    one line per pending item, with its candidates and labels
+  --decide <file>     apply decisions from a file, one per line, all or nothing:
+                        FB-031 link FB-007
+                        FB-032 new
+                        FB-033 remove
+                        FB-034 supersedes FB-010      (FB-034 cancels FB-010)
+                        FB-035 withdraws FB-010       (FB-035 is the user's withdrawal of FB-010)
+
+Items marked "is this a request?" are lines the parser could not classify (a greeting with chat, a
+title, a lone name): "new" keeps one, "remove" deletes it.
 
 Exit code is 0; the list is empty when nothing is pending.
 `,
@@ -161,6 +187,7 @@ Other options:
   --try                 run the check once and print the result, do not save it (exit 1 if it does not pass)
   --remove              remove the item's check
   --force               replace an existing check (without it, a second check is refused)
+  --add                 keep the existing check and require this one too (all must pass)
   --confirm             for a HUMAN: you reviewed the check after a re-raise and it is right; clears the *
                         marker. Attaching or replacing a check never clears it. Agents must not run this.
   --json
@@ -384,10 +411,13 @@ async function cmdInit(args, ctx) {
     fs.mkdirSync(p.dir, { recursive: true });
     saveLedger(root, emptyLedger(), renderLedgerMd);
     const gi = path.join(p.dir, '.gitignore');
-    if (!fs.existsSync(gi)) atomicWrite(gi, 'ledger.lock\n*.tmp\n');
+    if (!fs.existsSync(gi)) atomicWrite(gi, 'ledger.lock\n*.tmp\ninbox/\n');
     ctx.out(`created ${DIR_NAME}/ledger.json`);
   }
   if (values.agent) {
+    // pasted lists written for `fixledger add` are scratch files, not part of the record
+    const gi = path.join(p.dir, '.gitignore');
+    if (!dry && fs.existsSync(gi) && !/^inbox\/?$/m.test(fs.readFileSync(gi, 'utf8'))) atomicWrite(gi, `${fs.readFileSync(gi, 'utf8').replace(/\n*$/, '\n')}inbox/\n`);
     const plan = planAgentFiles(root, { force: values.force });
     for (const entry of plan) {
       const lines = entry.content.split('\n').length - 1;
@@ -470,19 +500,28 @@ async function cmdAdd(args, ctx) {
     const shown = truncate(p.text, 90);
     if (o.action === 'added') ctx.out(`  ${ctx.paint('green', '+')} ${o.id}  ${dry ? 'would add' : 'added'}      ${shown}${tags}`);
     else if (o.action === 'needs-triage') {
-      ctx.out(`  ${ctx.paint('yellow', '?')} ${o.id}  ${dry ? 'would add' : 'added'}, needs triage  ${shown}${tags}`);
-      for (const c of o.candidates) ctx.out(ctx.paint('grey', `      maybe ${c.id} (score ${c.score}): "${truncate(c.text, 70)}"${c.why ? ` [${c.why}]` : ''}`));
+      if (o.unsure) {
+        ctx.out(`  ${ctx.paint('yellow', '?')} ${o.id}  ${dry ? 'would add' : 'added'}, is this a request? (${o.unsure})  ${shown}${tags}`);
+        for (const c of o.candidates) ctx.out(ctx.paint('grey', `      if it is a request it may repeat ${c.id} (score ${c.score}): "${truncate(c.text, 70)}"${c.why ? ` [${c.why}]` : ''}`));
+      } else {
+        ctx.out(`  ${ctx.paint('yellow', '?')} ${o.id}  ${dry ? 'would add' : 'added'}, needs triage  ${shown}${tags}`);
+        for (const c of o.candidates) ctx.out(ctx.paint('grey', `      maybe ${c.id} (score ${c.score}): "${truncate(c.text, 70)}"${c.why ? ` [${c.why}]` : ''}`));
+        if (o.likely) ctx.out(ctx.paint('yellow', `      likely a repeat: ${o.likely.id} would be raised ${ordinal(o.likely.raised)} time (now ${o.likely.status}); confirm with "fixledger link ${o.id} ${o.likely.id}"`));
+      }
     } else if (o.action === 're-raised') {
       ctx.out(`  ${ctx.paint('yellow', '!')} ${ctx.paint('yellow', dry ? `${o.message} (dry run)` : o.message)}`);
       ctx.out(ctx.paint('grey', `      "${truncate(p.text, 70)}" matches "${truncate(o.matchedText ?? '', 70)}" (score ${o.score})`));
     } else ctx.out(`  = ${o.message}: ${truncate(p.text, 70)}`);
   });
   const parts = [`${counts.added + counts['needs-triage']} ${dry ? 'to add' : 'added'}`, `${counts['re-raised']} re-raised`];
-  if (counts['needs-triage']) parts.push(`${counts['needs-triage']} of the new ones need triage`);
+  const unsureN = outcomes.filter((o) => o.unsure).length;
+  const likelyN = outcomes.filter((o) => o.likely).length;
+  if (counts['needs-triage'] - unsureN > 0) parts.push(`${counts['needs-triage'] - unsureN} of the new ones need triage${likelyN ? ` (${likelyN} ${likelyN === 1 ? 'looks like a repeat' : 'look like repeats'} of earlier items)` : ''}`);
+  if (unsureN) parts.push(`${unsureN} may not be requests at all`);
   if (counts.merged) parts.push(`${counts.merged} merged within the list`);
   ctx.out(`${parts.join(', ')}.${parsed.skipped.length ? ` Skipped ${plural(parsed.skipped.length, 'non-item line')}.` : ''}`);
   for (const k of parsed.skipped.filter((x) => x.reason.startsWith('confirmation')).slice(0, 10)) ctx.out(ctx.paint('grey', `  noted as confirmed working (not an item): "${truncate(k.text, 70)}"`));
-  if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage" and decide each "?" item before working on any of them.'));
+  if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage --format compact" and decide each "?" item before working on any of them.'));
   if (dry && parsed.skipped.length) {
     for (const s of parsed.skipped) ctx.out(ctx.paint('grey', `  skipped line ${s.line} (${s.reason}): ${truncate(s.text, 70)}`));
   }
@@ -491,10 +530,36 @@ async function cmdAdd(args, ctx) {
 
 // ---------------------------------------------------------------- triage / link / new / remove
 
+const WITHDRAWAL = /\b(?:don'?t bother|do not bother|forget (?:it|about|that)|never ?mind|scrap (?:it|that)|cancel(?:led)?|drop (?:it|that)|no need|not needed|after all|changed my mind|ignore (?:that|the earlier|my earlier))\b/i;
+
+/** The command hints under one pending item. */
+function triageHints(item, candidates, ctx, more) {
+  const first = candidates[0];
+  const unsure = item.triage?.unsure;
+  const out = [];
+  const opposite = candidates.find((c) => /possible opposite/.test(c.why ?? ''));
+  const withdrawal = WITHDRAWAL.test(item.text);
+  if (unsure) {
+    out.push(`    a request, keep it:    fixledger new ${item.id}`);
+    out.push(`    not a request:         fixledger remove ${item.id} --reason "..."`);
+    if (first) out.push(`    a request that repeats ${first.id}: fixledger link ${item.id} ${first.id}`);
+  } else {
+    out.push(`    same request:      fixledger link ${item.id} ${first ? first.id : 'FB-xxx'}`);
+    out.push(`    different request: fixledger new ${item.id}`);
+    out.push(`    not a request (greeting, title, "X works now", sign-off): fixledger remove ${item.id} --reason "..."`);
+  }
+  if (opposite) out.push(`    asks for the opposite of ${opposite.id}: after "fixledger new ${item.id}", run fixledger supersede ${item.id} ${opposite.id}`);
+  if (withdrawal) out.push(`    withdraws an earlier request: fixledger withdraw FB-xxx --quote "<their words>" --from ${item.id}`);
+  if (!more && !unsure) out.push('    right item not listed? fixledger triage --more, or fixledger list, before choosing "new"');
+  return out.map((l) => ctx.paint('grey', l));
+}
+
 async function cmdTriage(args, ctx) {
-  const { values } = parse('triage', args, { json: { type: 'boolean' }, more: { type: 'boolean' } }, false);
+  const { values } = parse('triage', args, { json: { type: 'boolean' }, more: { type: 'boolean' }, format: { type: 'string' }, decide: { type: 'string' }, ...WRITE_OPTS }, false);
   const e = early('triage', values, ctx);
   if (e !== null) return e;
+  if (values.format !== undefined && values.format !== 'compact' && values.format !== 'full') throw new UserError('--format must be "compact" or "full"');
+  if (values.decide !== undefined) return triageDecide(values, ctx);
   const { root } = locate(values, ctx);
   const doc = loadLedger(root);
   const pending = pendingTriage(doc).map((p) => ({
@@ -504,28 +569,87 @@ async function cmdTriage(args, ctx) {
       : p.candidates.map((c) => ({ ...c, text: c.target.text, status: c.target.status })),
   }));
   if (values.json) {
-    ctx.out(JSON.stringify(pending.map((p) => ({ id: p.item.id, text: p.item.text, candidates: p.candidates.map((c) => ({ id: c.id, score: c.score, text: c.text ?? c.target.text, status: c.status ?? c.target.status, why: c.why ?? '' })) })), null, 2));
+    ctx.out(JSON.stringify(pending.map((p) => ({ id: p.item.id, text: p.item.text, unsure: p.item.triage?.unsure ?? null, original: p.item.triage?.original ?? null, candidates: p.candidates.map((c) => ({ id: c.id, score: c.score, text: c.text ?? c.target.text, status: c.status ?? c.target.status, why: c.why ?? '' })) })), null, 2));
     return 0;
   }
   if (pending.length === 0) {
     ctx.out('Nothing to triage.');
     return 0;
   }
+  if (values.format === 'compact') {
+    ctx.out(ctx.paint('bold', `${plural(pending.length, 'item')} to triage. Write one decision per line to a file, then: fixledger triage --decide <file>`));
+    ctx.out(ctx.paint('grey', '  FB-031 link FB-007 | FB-031 new | FB-031 remove | FB-031 supersedes FB-010 | FB-031 withdraws FB-010 (lines starting # are ignored)'));
+    for (const { item, candidates } of pending) {
+      const cands = candidates.map((c) => `${c.id} ${c.score} ${c.status ?? c.target.status}${c.why ? ` [${c.why}]` : ''}`).join('; ');
+      const flags = [];
+      if (item.triage?.unsure) flags.push(`UNSURE it is a request (${item.triage.unsure}); original line: "${item.triage.original ?? item.text}"`);
+      if (WITHDRAWAL.test(item.text)) flags.push('possible withdrawal');
+      ctx.out(`${item.id}  "${truncate(item.text.replace(/\s+/g, ' '), 100)}"${flags.length ? `  {${flags.join('; ')}}` : ''}  =>  ${cands || 'no candidates'}`);
+    }
+    return 0;
+  }
   ctx.out(ctx.paint('bold', `${plural(pending.length, 'item')} to triage. Is each one a repeat of an earlier item?`));
   for (const { item, candidates } of pending) {
     ctx.out('');
     ctx.out(`${ctx.paint('yellow', '?')} ${item.id}  ${truncate(item.text.replace(/\s+/g, ' '), 100)}`);
+    if (item.triage?.unsure) ctx.out(ctx.paint('yellow', `    is this a request? ${item.triage.unsure}. Original line: ${JSON.stringify(item.triage.original ?? item.text)}`));
     for (const c of candidates) {
       const text = c.text ?? c.target.text;
       const status = c.status ?? c.target.status;
       ctx.out(`    ${c.id} (score ${c.score}, ${status})  ${truncate(text.replace(/\s+/g, ' '), 90)}${c.why ? ctx.paint('grey', `  [${c.why}]`) : ''}`);
     }
-    const first = candidates[0];
-    ctx.out(ctx.paint('grey', `    same request:      fixledger link ${item.id} ${first ? first.id : 'FB-xxx'}`));
-    ctx.out(ctx.paint('grey', `    different request: fixledger new ${item.id}`));
-    ctx.out(ctx.paint('grey', `    not a request (greeting, title, "X works now", sign-off): fixledger remove ${item.id} --reason "..."`));
-    if (!values.more) ctx.out(ctx.paint('grey', '    right item not listed? fixledger triage --more, or fixledger list, before choosing "new"'));
+    for (const l of triageHints(item, candidates, ctx, values.more)) ctx.out(l);
   }
+  return 0;
+}
+
+const DECISION = /^(FB-?\d+|\d+)\s+(link|new|remove|supersedes?|withdraws?)(?:\s+(FB-?\d+|\d+))?\s*(?:#.*)?$/i;
+
+/** `triage --decide <file>`: apply one decision per line, all or nothing. */
+async function triageDecide(values, ctx) {
+  const { root } = locate(values, ctx, { write: true });
+  const text = readInputFile(values.decide, startDir(values, ctx));
+  const at = nowIso(ctx.io.env);
+  const steps = [];
+  text.split(/\r\n|\r|\n/).forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    const m = line.match(DECISION);
+    if (!m) throw new UserError(`${values.decide}:${i + 1}: cannot read "${truncate(line, 60)}". Use: FB-031 link FB-007 | new | remove | supersedes FB-010 | withdraws FB-010`);
+    const verb = m[2].toLowerCase().replace(/s$/, '');
+    if (['link', 'supersede', 'withdraw'].includes(verb) && !m[3]) throw new UserError(`${values.decide}:${i + 1}: "${verb}" needs a second id`);
+    if (['new', 'remove'].includes(verb) && m[3]) throw new UserError(`${values.decide}:${i + 1}: "${verb}" takes no second id`);
+    steps.push({ line: i + 1, id: m[1], verb, other: m[3] });
+  });
+  if (steps.length === 0) throw new UserError(`${values.decide} holds no decisions`);
+  const results = await mutate(root, ctx, (doc) => {
+    const res = [];
+    for (const st of steps) {
+      try {
+        if (st.verb === 'link') {
+          const { target, wasStatus } = linkItems(doc, st.id, st.other, at);
+          res.push(`${normaliseId(st.id)} merged into ${target.id}: raised ${ordinal(target.raised)} time (${reraiseNote(target, wasStatus)})`);
+        } else if (st.verb === 'new') {
+          res.push(`${confirmNew(doc, st.id, at).id} kept as a separate item`);
+        } else if (st.verb === 'remove') {
+          const [it] = removeItems(doc, [st.id], { at, reason: 'not a request (triage)' });
+          res.push(`${it.id} removed`);
+        } else if (st.verb === 'supersede') {
+          const { old, fresh } = supersede(doc, st.id, st.other, at);
+          res.push(`${old.id} closed: superseded by ${fresh.id}`);
+        } else {
+          const { item } = withdraw(doc, st.other, undefined, at, st.id);
+          res.push(`${item.id} closed: withdrawn by the user (their words: ${item.wontfixReason.replace(/^withdrawn by the user: /, '')})`);
+        }
+      } catch (e) {
+        if (e instanceof UserError) throw new UserError(`${values.decide}:${st.line}: ${e.message} (nothing was changed)`);
+        throw e;
+      }
+    }
+    return res;
+  });
+  for (const r of results) ctx.out(r);
+  ctx.out(`${plural(results.length, 'decision')} applied.`);
   return 0;
 }
 
@@ -545,11 +669,37 @@ async function cmdNew(args, ctx) {
   const { values, positionals } = parse('new', args, { ...WRITE_OPTS });
   const e = early('new', values, ctx);
   if (e !== null) return e;
-  if (positionals.length !== 1) throw new UserError('new needs one item id: fixledger new FB-031');
+  if (positionals.length < 1) throw new UserError('new needs an item id: fixledger new FB-031 [FB-032 ...]');
   const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
-  const item = await mutate(root, ctx, (doc) => confirmNew(doc, positionals[0], at));
-  ctx.out(`${item.id}: kept as a separate item.`);
+  const done = await mutate(root, ctx, (doc) => positionals.map((id) => confirmNew(doc, id, at)));
+  for (const item of done) ctx.out(`${item.id}: kept as a separate item.`);
+  return 0;
+}
+
+async function cmdSupersede(args, ctx) {
+  const { values, positionals } = parse('supersede', args, { ...WRITE_OPTS });
+  const e = early('supersede', values, ctx);
+  if (e !== null) return e;
+  if (positionals.length !== 2) throw new UserError('supersede needs two ids: fixledger supersede FB-050 FB-026 (the new request, then the earlier item it cancels)');
+  const { root } = locate(values, ctx, { write: true });
+  const at = nowIso(ctx.io.env);
+  const { old, fresh } = await mutate(root, ctx, (doc) => supersede(doc, positionals[0], positionals[1], at));
+  ctx.out(`${old.id} closed (wontfix): superseded by ${fresh.id}. It stays in the ledger with that reason and its check is no longer run.`);
+  return 0;
+}
+
+async function cmdWithdraw(args, ctx) {
+  const { values, positionals } = parse('withdraw', args, { ...WRITE_OPTS, quote: { type: 'string' }, from: { type: 'string' } });
+  const e = early('withdraw', values, ctx);
+  if (e !== null) return e;
+  if (positionals.length !== 1) throw new UserError('withdraw needs one item id: fixledger withdraw FB-007 --quote "<what the user said>"');
+  if (values.quote === undefined && values.from === undefined) throw new UserError('withdraw needs the user\'s own words: --quote "..." (or --from FB-xxx, the item that holds their message)');
+  const { root } = locate(values, ctx, { write: true });
+  const at = nowIso(ctx.io.env);
+  const { item, from } = await mutate(root, ctx, (doc) => withdraw(doc, positionals[0], values.quote, at, values.from));
+  ctx.out(`${item.id} closed (wontfix): ${item.wontfixReason}`);
+  if (from) ctx.out(`${from.id} removed: it was the withdrawal message, not new work.`);
   return 0;
 }
 
@@ -617,9 +767,11 @@ async function cmdShow(args, ctx) {
   ctx.out(`  ${item.text}`);
   for (const d of item.detail) ctx.out(`    - ${d}`);
   ctx.out(`source: ${item.source}   created: ${item.created}   raised: ${item.raised}x${item.tags.length ? `   tags: ${item.tags.join(', ')}` : ''}`);
-  if (item.triage) ctx.out(`needs triage: possibly a re-raise of ${item.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}. See "fixledger triage".`);
+  if (item.triage?.unsure) ctx.out(`needs triage: is this a request? (${item.triage.unsure}). Original line: ${JSON.stringify(item.triage.original ?? item.text)}. "fixledger new ${item.id}" keeps it, "fixledger remove ${item.id}" deletes it.`);
+  else if (item.triage) ctx.out(`needs triage: possibly a re-raise of ${item.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}. See "fixledger triage".`);
   if (item.aliases?.length) ctx.out(`also phrased as: ${item.aliases.map((a) => JSON.stringify(a)).join('; ')}`);
-  if (item.suspect) ctx.out(`note: re-raised by a human after it was verified/claimed; the check may be too weak. Strengthen it (check ${item.id} ... --force), or a human runs "fixledger check ${item.id} --confirm" if it is right.`);
+  if (item.reported) ctx.out('note: reported broken by the user after it was verified. Run "fixledger verify": a failing check confirms the regression; a passing one means the check may be testing the wrong thing.');
+  if (item.suspect) ctx.out(`note: raised again by a human while its check passed or was only claimed; the check may be testing the wrong thing. Strengthen it (check ${item.id} ... --force), or a human runs "fixledger check ${item.id} --confirm" if it is right.`);
   if (item.wontfixReason) ctx.out(`wontfix reason: ${item.wontfixReason}`);
   ctx.out(`check: ${item.check ? describeCheck(item.check) : 'none'}${item.check?.timeout ? ` (timeout ${item.check.timeout}s)` : ''}`);
   if (item.lastCheck) ctx.out(`last run: build ${item.lastCheck.build}: ${item.lastCheck.outcome}: ${item.lastCheck.detail}`);
@@ -687,6 +839,7 @@ async function cmdCheck(args, ctx) {
     'allow-no-files': { type: 'boolean' },
     regex: { type: 'boolean' },
     force: { type: 'boolean' },
+    add: { type: 'boolean' },
     http: { type: 'string' },
     'expect-status': { type: 'string' },
     'body-contains': { type: 'string', multiple: true },
@@ -734,14 +887,14 @@ async function cmdCheck(args, ctx) {
     if (values.json) ctx.out(JSON.stringify({ id: tryId, outcome: res.outcome, detail: res.detail, output: res.output }));
     else ctx.out(`${tryId}: ${res.outcome === 'pass' ? ctx.paint('green', 'PASS') : res.outcome === 'skip' ? ctx.paint('yellow', 'SKIP') : ctx.paint('red', 'FAIL')}: ${res.detail} (not saved)`);
     if (!values.json && res.output && res.outcome === 'fail') {
-      ctx.out('output (last lines):');
+      ctx.out('output (failure lines, then the last lines):');
       for (const l of res.output.split('\n')) ctx.out(`  | ${truncate(l, 160)}`);
     }
     return res.outcome === 'pass' ? 0 : 1;
   }
-  const { item, replaced } = await mutate(root, ctx, (doc) => setCheck(doc, idArg, check, at, { force: Boolean(values.force) }));
+  const { item, replaced } = await mutate(root, ctx, (doc) => setCheck(doc, idArg, check, at, { force: Boolean(values.force), add: Boolean(values.add) }));
   if (values.json) ctx.out(JSON.stringify({ id: item.id, check, status: item.status, replaced }));
-  else ctx.out(`${item.id}: check ${replaced ? 'replaced' : 'set'}: ${describeCheck(check)}`);
+  else ctx.out(`${item.id}: check ${replaced ? 'replaced' : values.add && item.check.type === 'all' ? 'added (all checks must pass)' : 'set'}: ${describeCheck(item.check)}`);
   return 0;
 }
 
@@ -988,6 +1141,8 @@ const COMMANDS = {
   wontfix: cmdWontfix,
   reopen: cmdReopen,
   triage: cmdTriage,
+  supersede: cmdSupersede,
+  withdraw: cmdWithdraw,
   link: cmdLink,
   new: cmdNew,
   remove: cmdRemove,
