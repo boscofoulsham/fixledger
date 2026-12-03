@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { applyAgentPlan, planAgentFiles } from './agent.js';
-import { checkProblem, describeCheck, runCheck, CHECK_TYPES } from './checks.js';
+import { checkProblem, describeCheck, runCheck, unknownScreensweepId, CHECK_TYPES } from './checks.js';
 import { runDemo } from './demo.js';
 import { gitDirty, gitHead, gitTopLevel } from './git.js';
 import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, normaliseId, saveLedger, withLock, atomicWrite } from './ledger.js';
@@ -114,9 +114,10 @@ candidates and their scores. Decide each one:
   fixledger new FB-031           different request: keep it as its own item
   fixledger remove FB-031        not a request at all (greeting, title line, "X works now", sign-off)
 
-Candidates marked "possible opposite" or "possible narrower or broader request" have almost the same
-words but may mean the opposite ("stop autoplaying X" vs "autoplay X") or a different scope ("list"
-vs "list item"): read them before linking. If the right item is not among the 3 shown, --more shows
+Candidates marked "possible opposite", "possible over-correction/opposite" or "possible narrower or
+broader request" have almost the same words but may mean the opposite ("stop autoplaying X" vs
+"autoplay X"), a complaint that a fix went too far ("too big now" vs "make it bigger") or a
+different scope ("list" vs "list item"): read them before linking. If the right item is not among the 3 shown, --more shows
 up to 10, and "fixledger list" shows everything.
 
   --format compact    one line per pending item, with its candidates and labels
@@ -143,13 +144,17 @@ claimed with a check it is marked "*" (the check may be too weak).
 
 FB-031 (waiting for triage) is a different request from its candidates. Clears the "?" flag.
 `,
-  remove: `Usage: fixledger remove FB-031 [FB-032 ...] [--reason "..."] [--dry-run]
+  remove: `Usage: fixledger remove FB-031 [FB-032 ...] [--reason "..."] [--dry-run] [--force]
 
 Delete items that should never have been items (for example a heading or greeting the parser
 took for a fix). The id, text and reason are kept in the ledger's "removed" list. Ids are not reused.
 
+An item with detail lines (sub-items) is refused unless you pass --force: the detail lines can be
+requests, and they are deleted with it. The refusal shows them. With --force they are kept in "removed".
+
   --reason <text>   why (default "removed by hand")
-  --dry-run         show what would be removed, change nothing
+  --dry-run         show what would be removed (or refused), change nothing
+  --force           remove an item that has detail lines
 `,
   list: `Usage: fixledger list [--status open,failing] [--tag tag] [--json]
 
@@ -203,8 +208,8 @@ Records the git HEAD commit when run inside a repository.
 Runs EVERY check of EVERY item that has one (including long-verified items), updates statuses,
 and prints: verified, newly regressed, still failing, claimed without a check, open.
 
-  --build <label>     name of this build (default: today's date, or $FIXLEDGER_BUILD). Re-running a
-                      label overwrites that build's summary. Runs with --only are not recorded as builds.
+  --build <label>     name of this build (default: today's date, then date-2, date-3 for later runs
+                      the same day; or $FIXLEDGER_BUILD). Re-running an explicit label overwrites that build's summary. Runs with --only are not recorded as builds.
   --only <list>       item ids and/or statuses, comma separated or repeated: --only FB-003,failing
   --ci                exit 1 if anything is regressed, failing, claimed without a check, open without a
                       check, re-raised after verification, waiting for triage, or could not run (skipped)
@@ -537,7 +542,7 @@ function triageHints(item, candidates, ctx, more) {
   const first = candidates[0];
   const unsure = item.triage?.unsure;
   const out = [];
-  const opposite = candidates.find((c) => /possible opposite/.test(c.why ?? ''));
+  const opposite = candidates.find((c) => /possible (?:over-correction\/)?opposite/.test(c.why ?? ''));
   const withdrawal = WITHDRAWAL.test(item.text);
   if (unsure) {
     out.push(`    a request, keep it:    fixledger new ${item.id}`);
@@ -578,7 +583,7 @@ async function cmdTriage(args, ctx) {
   }
   if (values.format === 'compact') {
     ctx.out(ctx.paint('bold', `${plural(pending.length, 'item')} to triage. Write one decision per line to a file, then: fixledger triage --decide <file>`));
-    ctx.out(ctx.paint('grey', '  FB-031 link FB-007 | FB-031 new | FB-031 remove | FB-031 supersedes FB-010 | FB-031 withdraws FB-010 (lines starting # are ignored)'));
+    ctx.out(ctx.paint('grey', '  FB-031 link FB-007 | FB-031 new | FB-031 remove | FB-031 supersedes FB-010 | FB-031 withdraws FB-010 (one decision per item; lines starting # are ignored; "remove force" for an item with detail lines)'));
     for (const { item, candidates } of pending) {
       const cands = candidates.map((c) => `${c.id} ${c.score} ${c.status ?? c.target.status}${c.why ? ` [${c.why}]` : ''}`).join('; ');
       const flags = [];
@@ -603,7 +608,7 @@ async function cmdTriage(args, ctx) {
   return 0;
 }
 
-const DECISION = /^(FB-?\d+|\d+)\s+(link|new|remove|supersedes?|withdraws?)(?:\s+(FB-?\d+|\d+))?\s*(?:#.*)?$/i;
+const DECISION = /^(FB-?\d+|\d+)\s+(link|new|remove|supersedes?|withdraws?)(?:\s+(FB-?\d+|\d+|force))?\s*(?:#.*)?$/i;
 
 /** `triage --decide <file>`: apply one decision per line, all or nothing. */
 async function triageDecide(values, ctx) {
@@ -618,8 +623,13 @@ async function triageDecide(values, ctx) {
     if (!m) throw new UserError(`${values.decide}:${i + 1}: cannot read "${truncate(line, 60)}". Use: FB-031 link FB-007 | new | remove | supersedes FB-010 | withdraws FB-010`);
     const verb = m[2].toLowerCase().replace(/s$/, '');
     if (['link', 'supersede', 'withdraw'].includes(verb) && !m[3]) throw new UserError(`${values.decide}:${i + 1}: "${verb}" needs a second id`);
-    if (['new', 'remove'].includes(verb) && m[3]) throw new UserError(`${values.decide}:${i + 1}: "${verb}" takes no second id`);
-    steps.push({ line: i + 1, id: m[1], verb, other: m[3] });
+    if (verb === 'new' && m[3]) throw new UserError(`${values.decide}:${i + 1}: "new" takes no second id`);
+    if (verb === 'remove' && m[3] && m[3].toLowerCase() !== 'force') throw new UserError(`${values.decide}:${i + 1}: "remove" takes no second id (only "remove force", for an item with detail lines)`);
+    if (verb !== 'remove' && m[3]?.toLowerCase() === 'force') throw new UserError(`${values.decide}:${i + 1}: "force" only goes with "remove"`);
+    const id = normaliseId(m[1]);
+    const dup = steps.find((x) => x.id === id);
+    if (dup) throw new UserError(`${values.decide}:${i + 1}: ${id} already has a decision on line ${dup.line} (one decision per item; nothing was changed)`);
+    steps.push({ line: i + 1, id, verb, other: verb === 'remove' ? undefined : m[3], force: verb === 'remove' && Boolean(m[3]) });
   });
   if (steps.length === 0) throw new UserError(`${values.decide} holds no decisions`);
   const results = await mutate(root, ctx, (doc) => {
@@ -632,7 +642,7 @@ async function triageDecide(values, ctx) {
         } else if (st.verb === 'new') {
           res.push(`${confirmNew(doc, st.id, at).id} kept as a separate item`);
         } else if (st.verb === 'remove') {
-          const [it] = removeItems(doc, [st.id], { at, reason: 'not a request (triage)' });
+          const [it] = removeItems(doc, [st.id], { at, reason: 'not a request (triage)', force: st.force });
           res.push(`${it.id} removed`);
         } else if (st.verb === 'supersede') {
           const { old, fresh } = supersede(doc, st.id, st.other, at);
@@ -704,14 +714,14 @@ async function cmdWithdraw(args, ctx) {
 }
 
 async function cmdRemove(args, ctx) {
-  const { values, positionals } = parse('remove', args, { ...WRITE_OPTS, reason: { type: 'string' }, 'dry-run': { type: 'boolean' } });
+  const { values, positionals } = parse('remove', args, { ...WRITE_OPTS, reason: { type: 'string' }, 'dry-run': { type: 'boolean' }, force: { type: 'boolean' } });
   const e = early('remove', values, ctx);
   if (e !== null) return e;
   if (positionals.length === 0) throw new UserError('remove needs at least one item id: fixledger remove FB-031');
   const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
   const dry = Boolean(values['dry-run']);
-  const run = (doc) => removeItems(doc, positionals, { at, reason: values.reason, dryRun: dry });
+  const run = (doc) => removeItems(doc, positionals, { at, reason: values.reason, dryRun: dry, force: Boolean(values.force) });
   const items = dry ? run(loadLedger(root)) : await mutate(root, ctx, run);
   for (const it of items) ctx.out(`${dry ? 'would remove' : 'removed'} ${it.id}  ${truncate(it.text.replace(/\s+/g, ' '), 80)}${it.check ? '  (it has a check, which is deleted too)' : ''}`);
   if (dry) ctx.out('dry run: nothing changed.');
@@ -879,6 +889,8 @@ async function cmdCheck(args, ctx) {
     return 0;
   }
   const check = checkFromFlags(values);
+  const idWarning = check.type === 'screensweep' && check.noIssue !== undefined ? unknownScreensweepId(check.noIssue) : null;
+  if (idWarning) ctx.err(`warning: ${idWarning}`);
   if (values.try) {
     const tryId = getItem(loadLedger(root), idArg).id;
     const problem = checkProblem(check);
@@ -1004,8 +1016,9 @@ async function cmdVerify(args, ctx) {
     );
   }
   const at = nowIso(ctx.io.env);
-  const build = (values.build ?? ctx.io.env.FIXLEDGER_BUILD ?? at.slice(0, 10)).trim();
-  if (!build) throw new UserError('--build must not be empty');
+  const explicitBuild = (values.build ?? ctx.io.env.FIXLEDGER_BUILD)?.trim();
+  if (explicitBuild === '') throw new UserError('--build must not be empty');
+  let build = explicitBuild;
   const timeoutS = values.timeout !== undefined ? parseNumber('timeout', values.timeout, { min: 0.001, max: 86400 }) : config.timeoutSeconds;
   const dry = Boolean(values['dry-run']);
   const json = Boolean(values.json);
@@ -1013,6 +1026,14 @@ async function cmdVerify(args, ctx) {
   const say = (s) => (json ? lines.push(s) : ctx.out(s));
 
   const body = async (doc) => {
+    // Without a label each run is its own build: today's date, then date-2, date-3 (runs on one day must not
+    // overwrite or merge each other's record).
+    if (build === undefined) {
+      const day = at.slice(0, 10);
+      const taken = new Set((doc.builds ?? []).map((b) => b.label));
+      build = day;
+      for (let n = 2; taken.has(build); n += 1) build = `${day}-${n}`;
+    }
     const total = doc.items.filter((i) => i.check && i.status !== 'wontfix').length;
     if (!json) ctx.out(ctx.paint('bold', `${dry ? 'Dry run: ' : ''}Verifying ${plural(total, 'check')} for build "${build}"${dry ? ' (nothing will run)' : ''}`));
     const run = await verify(doc, {

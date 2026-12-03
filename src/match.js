@@ -19,6 +19,10 @@
 //      (iPhone vs Android), disjoint numbers, disjoint quoted text, swapped word order, a
 //      reversal word on one side ("stop", "remove", "without"), and a text that adds a real word of
 //      its own ("only", "also", "list item" against "list").
+//      Direction and degree are checked separately: "too big now" is the complaint that "make it
+//      bigger" went too far, so a "too X" on one side only, "should <verb>" against a bare report of the
+//      same verb ("scrolls back" / "should scroll back"), and "back to"/"revert"/"restore" on one side
+//      only are labelled "possible over-correction/opposite" or "possible opposite" and never merge.
 //   6. AUTO needs: no blockers, score >= AUTO_THRESHOLD, >= 3 shared words (or identical text),
 //      one side fully contained in the other, and the extra words under 40% of the larger side.
 // A candidate needs score >= TRIAGE_THRESHOLD to be shown at all.
@@ -123,6 +127,22 @@ const REVERSAL = new RegExp(
   'g',
 );
 
+// "back to", "revert", "restore", "bring back": undoing an earlier change. One side only: the pair is probably opposite.
+const RESTORE = /\b(?:back to|change(?:d|s)? back|revert(?:s|ed|ing)?|bring(?:s|ing)? back|brought back|put(?:s|ting)? back|roll(?:s|ed|ing)? back|rollback|restor(?:e|es|ed|ing)|undo(?:es|ing)?|undone)\b/;
+// "too big", "too much", "overly bright": the complaint that something went too far.
+const TOO = /\b(?:too|overly|excessively)\s+([a-z]+)/;
+const SHOULD = /\b(?:should(?:nt)?|ought to|needs? to|must|has to|have to|supposed to)\s+(?:also\s+|really\s+|just\s+|not\s+|always\s+|only\s+)*([a-z]+)/;
+// Words that make a text a request (not a report of behaviour).
+const REQUEST_CUE = /^(?:please\s+)?(?:add|make|let|allow|show|bring|put|change|use|stop|fix|remove|enable|disable|give|move|keep|set|send|turn|display|include|support|update|increase|decrease|reduce|slow|speed|start|try|offer|provide|restore|revert|undo|open|close|hide|rename|replace)\b|\b(?:please|pls|can you|could you|can we|would be|would like|need|needs|want|wants|let me|let us)\b/;
+// Adjectives whose -er forms ("bigger", "slower") count as the base word for opposites.
+const COMPARATIVE_BASES = new Set('big large small long short high low fast slow wide narrow tall loud quiet dark light bright dim early late thick thin heavy strong weak quick close far near'.split(' '));
+function comparativeBase(w) {
+  if (!/er$/.test(w) || w.length < 4) return null;
+  const stemmed = w.slice(0, -2);
+  for (const b of [stemmed, `${stemmed}e`, stemmed.replace(/(.)\1$/, '$1'), stemmed.replace(/i$/, 'y')]) if (COMPARATIVE_BASES.has(b)) return b;
+  return null;
+}
+
 const PLATFORM = {
   ios: 'ios', android: 'android', ipad: 'ipad', tablet: 'tablet', desktop: 'desktop', web: 'web',
   mac: 'mac', windows: 'windows', linux: 'linux', mobile: 'mobile', watch: 'watch', tv: 'tv',
@@ -189,7 +209,8 @@ export function quotedPhrases(text) {
 /**
  * @typedef {{
  *   raw: string[], tokens: string[], set: Set<string>, numbers: Set<string>, quotes: string[],
- *   neg: Map<string, string[]>, platforms: Set<string>, norm: string, reversals: Set<string>
+ *   neg: Map<string, string[]>, platforms: Set<string>, norm: string, reversals: Set<string>,
+ *   too: string|null, should: string|null, bare: boolean, restore: boolean, hasModal: boolean, words: string[]
  * }} Profile
  */
 
@@ -253,6 +274,8 @@ function normaliseUncached(text) {
     const prevIsNum = i > 0 && /^\d/.test(words[i - 1]);
     const s = prevIsNum && (w === 's' || w === 'sec' || w === 'secs') ? 'second' : stem(w);
     raw.push(s);
+    const cb = comparativeBase(w);
+    if (cb) raw.push(stem(cb));
     if (!SCORE_STOP.has(w) && !SCORE_STOP.has(s) && s.length > 0) tokens.push(s);
   }
   // negation scope: the next two content words after a negation word
@@ -275,7 +298,12 @@ function normaliseUncached(text) {
     if (p) platforms.add(p);
   }
   const reversals = new Set(folded.match(REVERSAL) ?? []);
-  return { raw, tokens, set: new Set(tokens), numbers, quotes: quotedPhrases(text), neg, platforms, norm: tokens.join(' '), reversals };
+  const too = folded.match(TOO)?.[1] ?? null;
+  let should = folded.match(SHOULD)?.[1] ?? null;
+  if (should === 'be' || should === 'have') should = null;
+  const hasModal = SHOULD.test(folded);
+  const bare = !hasModal && !REQUEST_CUE.test(folded.trim());
+  return { raw, tokens, set: new Set(tokens), numbers, quotes: quotedPhrases(text), neg, platforms, norm: tokens.join(' '), reversals, too, should, bare, restore: RESTORE.test(folded), hasModal, words };
 }
 
 /** Optimal-string-alignment edit distance (insert, delete, substitute, transpose), capped. */
@@ -481,6 +509,22 @@ export function compare(textA, textB, opts = {}) {
     const w = [...(A.reversals.size ? A.reversals : B.reversals)][0];
     blockers.push(`possible opposite ("${w}")`);
   }
+  // Direction and degree. "too big now" complains that a fix went too far; "bigger" asks for more.
+  if ((A.too === null) !== (B.too === null)) {
+    const side = A.too === null ? B : A;
+    blockers.push(`possible over-correction/opposite ("too ${side.too}")`);
+  }
+  if (A.restore !== B.restore) blockers.push('possible opposite ("back to" / "revert" on one side only)');
+  // "X should scroll" against the report "X scrolls": the same words, but one is a complaint and one a request.
+  for (const [R, Q] of [[A, B], [B, A]]) {
+    // the report has the verb inflected ("scrolls", "disappears"); a bare "say X" is an imperative
+    const v = R.should;
+    const inflected = v ? [`${v}s`, `${v}es`, `${v}ed`, `${v}d`, ...(v.endsWith('y') ? [`${v.slice(0, -1)}ies`, `${v.slice(0, -1)}ied`] : [])] : [];
+    if (v && Q.bare && Q.neg.size === 0 && !Q.words.some((w) => w === 'still' || w === 'again') && (Q.words.some((w) => inflected.includes(w)) || Q.words.indexOf(v) > 0)) {
+      blockers.push(`possible opposite ("should ${R.should}" against a report that it happens)`);
+      break;
+    }
+  }
   // A text that adds a meaningful word to the other ("list" vs "list item", "search bar" vs "search
   // bar shortcut") may be a narrower or broader request, not the same one.
   const onlyA0 = A.set.size - aMatched;
@@ -591,7 +635,9 @@ export class CandidateIndex {
  * @template {{id: string, text: string, aliases?: string[], tags?: string[]}} T
  * @param {string} text
  * @param {T[]} items
- * @param {{weights?: (t: string) => number, tags?: string[], minScore?: number, limit?: number, index?: CandidateIndex}} [opts]
+ * `opts.strictIds`: items (earlier ones of the same list) whose keyword-floor evidence must be a word that, by
+ * `opts.strictDf`, only two texts use: the pair itself.
+ * @param {{weights?: (t: string) => number, tags?: string[], minScore?: number, limit?: number, index?: CandidateIndex, strictIds?: Set<string>, strictDf?: (t: string) => number}} [opts]
  * @returns {{item: T, score: number, auto: boolean, blockers: string[], via: string, shared: string[]}[]}
  */
 export function rankCandidates(text, items, opts = {}) {
@@ -612,7 +658,7 @@ export function rankCandidates(text, items, opts = {}) {
     const shared = [];
     if (index && score < min + 0.1) {
       const theirs = new Set([item.text, ...(item.aliases ?? [])].flatMap((ph) => [...normalise(ph).set]));
-      for (const t of mine) if (theirs.has(t) && !WEAK.has(t) && !FILLER.has(t) && t.length >= 4 && !/^\d/.test(t) && !(t in PLATFORM) && index.df(t) <= dfMax) shared.push(t);
+      for (const t of mine) if (theirs.has(t) && !WEAK.has(t) && !FILLER.has(t) && t.length >= 4 && !/^\d/.test(t) && !(t in PLATFORM) && (opts.strictIds?.has(item.id) ? (opts.strictDf?.(t) ?? 99) <= 2 : index.df(t) <= dfMax)) shared.push(t);
       if (shared.length && score < min + 0.02 * shared.length) score = Math.round((min + 0.02 * Math.min(shared.length, 5)) * 1000) / 1000;
     }
     if (score >= min) out.push({ item, score, auto: best.c.auto, blockers: best.c.blockers, via: best.phrasing, shared });

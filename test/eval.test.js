@@ -76,7 +76,12 @@ describe('matching quality: thresholds are not hiding anything', () => {
 describe('parsing: the reviewer lists produce no junk items (M2)', () => {
   test('b5 (emoji headings, ALL CAPS, "1 - ", "#3", greeting, confirmation, sign-off) parses to the 7 real requests', () => {
     const r = parseFeedback(readList(5));
-    assert.deepEqual(r.items.map((i) => [i.text, i.tags[0]]), [
+    // "Signup flow works now, nice" is ticked and has a trailing remark, so it is not an exact plain confirmation:
+    // since round 4 it is kept and flagged, never dropped.
+    const kept = r.items.filter((i) => /^Signup flow works now/.test(i.text));
+    assert.equal(kept.length, 1);
+    assert.match(kept[0].unsure, /ticked/);
+    assert.deepEqual(r.items.filter((i) => i !== kept[0]).map((i) => [i.text, i.tags[0]]), [
       ['Login with Glint spins forever', 'bugs'],
       ["Can't scroll the settings page on iPad", 'bugs'],
       ['Make the logo smaller in the header', 'ui'],
@@ -85,7 +90,7 @@ describe('parsing: the reviewer lists produce no junk items (M2)', () => {
       ['Onboarding copy: change "Lets go" to "Let\'s go" This is on the last onboarding screen.', 'ui'],
       ['The date format should be DD/MM/YYYY not MM/DD/YYYY (we\'re Veldmark based)', 'ui'],
     ]);
-    assert.deepEqual(r.skipped.map((k) => k.reason), ['intro', 'confirmation (ticked)', 'sign-off']);
+    assert.deepEqual(r.skipped.map((k) => k.reason), ['intro', 'sign-off']);
   });
   test('b1..b4: no item is a heading, greeting or confirmation', () => {
     for (const n of [1, 2, 3, 4]) {

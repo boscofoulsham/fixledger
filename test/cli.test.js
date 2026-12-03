@@ -448,7 +448,7 @@ describe('cli: verify', () => {
   });
   test('http check against a local server, then the server goes away (regression)', async () => {
     const srv = await serve((req, res) => res.end('{"status":"ok"}'));
-    const dir = await project({ 'fb.txt': '- health endpoint works\n' });
+    const dir = await project({ 'fb.txt': '- health endpoint should return ok\n' });
     await cli(['add', 'fb.txt'], { cwd: dir });
     await cli(['check', 'FB-001', '--http', `${srv.url}/health`, '--body-contains', '"status":"ok"'], { cwd: dir });
     await cli(['claim', 'FB-001'], { cwd: dir });

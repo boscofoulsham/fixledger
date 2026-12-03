@@ -1,0 +1,163 @@
+// Replays the round 4 reviewer's labelled lists (4 invented apps x 3 builds, test/fixtures/r4/specs/*.spec) and
+// two lists of mine in new formats (m7 Teams paste, m8 voice-note transcript) through the parser and addItems.
+// Spec lines end with "  ## LABEL":
+//   B blank   J junk (chat, header, system line)   C confirmation   Q quoted email line   K section label   D detail
+//   N:key new request   NS:key new request under a section label   R:key / RS:key repeat of key
+//   S:key>old supersedes old   W:old withdraws old
+// An oracle decides every triage item the way a careful agent would: link when the right item is a candidate,
+// otherwise new; remove for junk.
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { emptyLedger } from '../src/ledger.js';
+import { addItems, confirmNew, linkItems, removeItems, supersede, withdraw } from '../src/ops.js';
+import { parseFeedback } from '../src/parser.js';
+
+const DIR = fileURLToPath(new URL('./fixtures/r4/specs/', import.meta.url));
+export const APPS_R4 = ['pb', 'lk', 'td', 'gm'];
+export const MESSY_R4 = ['m7', 'm8'];
+const REQUEST = /^(N|NS|R|RS|S|W)$/;
+
+/** @param {string} name e.g. "pb1" */
+export function readR4(name) {
+  const raw = fs.readFileSync(`${DIR}${name}.spec`, 'utf8').replace(/\n$/, '').split('\n');
+  const lines = raw.map((l) => {
+    const i = l.lastIndexOf('  ## ');
+    const label = i >= 0 ? l.slice(i + 5).trim() : '?';
+    const [kind, rest] = label.split(':');
+    let key = rest;
+    let old;
+    if (kind === 'S' && rest) [key, old] = rest.split('>');
+    if (kind === 'W') {
+      old = rest;
+      key = undefined;
+    }
+    return { content: label === 'B' ? '' : i >= 0 ? l.slice(0, i) : l, label, kind, key, old };
+  });
+  return { text: `${lines.map((l) => l.content).join('\n')}\n`, lines };
+}
+
+/** @param {{apps?: string[], opts?: object}} [o] */
+export function evaluateR4(o = {}) {
+  const t = {
+    items: 0, requestLines: 0, lost: [], folded: [], junkPlain: [], junkFlagged: 0, junkTriageUnflagged: [], junkAutoMerged: [], requestsFlagged: [],
+    repeats: 0, autoCorrect: 0, autoWrong: [], triageHit: 0, rank1: 0, noCandidate: [], wrongCandidates: [], triage: 0, triageRequests: 0, triageLater: 0, itemsLater: 0, chatLines: 0, docs: {},
+  };
+  for (const app of o.apps ?? APPS_R4) {
+    const doc = emptyLedger();
+    /** @type {Map<string, Set<string>>} */
+    const keyIds = new Map();
+    for (const b of [1, 2, 3]) {
+      const name = `${app}${b}`;
+      const { text, lines } = readR4(name);
+      const parsed = parseFeedback(text);
+      const at = `2026-12-0${b}T10:00:00Z`;
+      const { outcomes } = addItems(doc, parsed.items, { source: `${name}.txt`, at, ...o.opts });
+      const byLine = new Map(parsed.items.map((p, i) => [p.line, { p, out: outcomes[i] }]));
+      const detailTexts = new Set(parsed.items.flatMap((p) => p.detail.map((d) => d.trim())));
+      const decisions = [];
+      const closers = [];
+      lines.forEach((L, idx) => {
+        const n = idx + 1;
+        if (L.label === 'B' || !L.content.trim()) return;
+        const isRequest = REQUEST.test(L.kind);
+        const hit = byLine.get(n);
+        if (!isRequest) t.chatLines += 1;
+        if (!hit) {
+          if (isRequest) {
+            if ([...detailTexts].some((d) => L.content.includes(d.slice(0, 25)) || d.includes(L.content.trim().slice(0, 25)))) t.folded.push(`${name}:${n} ${L.content.trim()}`);
+            else t.lost.push(`${name}:${n} ${L.content.trim()}`);
+          }
+          return;
+        }
+        const { out } = hit;
+        t.items += 1;
+        if (out.action === 'needs-triage') {
+          t.triage += 1;
+          if (isRequest) t.triageRequests += 1;
+          if (b > 1) t.triageLater += 1;
+        }
+        if (b > 1) t.itemsLater += 1;
+        if (!isRequest) {
+          if (out.action === 'added') {
+            t.junkPlain.push(`${name}:${n} [${L.label}] ${L.content.trim()}`);
+            decisions.push(['remove', out.id]);
+          } else if (out.action === 'needs-triage') {
+            if (out.unsure) t.junkFlagged += 1;
+            else t.junkTriageUnflagged.push(`${name}:${n} [${L.label}] ${L.content.trim()}`);
+            decisions.push(['remove', out.id]);
+          } else t.junkAutoMerged.push(`${name}:${n} [${L.label}] ${L.content.trim()} -> ${out.id}`);
+          return;
+        }
+        t.requestLines += 1;
+        if (out.unsure) t.requestsFlagged.push(`${name}:${n} ${L.content.trim()} (${out.unsure})`);
+        if (L.kind === 'R' || L.kind === 'RS') {
+          t.repeats += 1;
+          const targets = keyIds.get(L.key) ?? new Set();
+          if (out.action === 're-raised' || out.action === 'merged') {
+            if (targets.has(out.id)) t.autoCorrect += 1;
+            else t.autoWrong.push(`${name}:${n} ${L.content.trim()} -> ${out.id}`);
+          } else if (out.action === 'needs-triage') {
+            const ids = out.candidates.map((c) => c.id);
+            const right = ids.find((c) => targets.has(c));
+            if (right) {
+              t.triageHit += 1;
+              if (ids[0] === right) t.rank1 += 1;
+              decisions.push(['link', out.id, right]);
+            } else {
+              (ids.length ? t.wrongCandidates : t.noCandidate).push(`${name}:${n} ${L.content.trim()}`);
+              decisions.push(['new', out.id]);
+              targets.add(out.id);
+              keyIds.set(L.key, targets);
+            }
+          } else {
+            t.noCandidate.push(`${name}:${n} ${L.content.trim()}`);
+            targets.add(out.id);
+            keyIds.set(L.key, targets);
+          }
+          return;
+        }
+        // N, NS, S, W: a new request. A false automatic merge is a failure.
+        if (out.action === 're-raised' || out.action === 'merged') t.autoWrong.push(`${name}:${n} NEW ${L.content.trim()} -> ${out.id}`);
+        else if (out.action === 'needs-triage') decisions.push(['new', out.id]);
+        if (L.key) keyIds.set(L.key, new Set([out.id]));
+        // a reversal closes the old item (supersede), a withdrawal closes it too (withdraw); both as a careful agent would
+        const oldId = L.old ? [...(keyIds.get(L.old) ?? [])][0] : undefined;
+        if (L.kind === 'S' && oldId) closers.push(['supersede', out.id, oldId]);
+        if (L.kind === 'W' && oldId) closers.push(['withdraw', oldId, out.id]);
+      });
+      for (const [what, a, c] of decisions) {
+        if (what === 'remove') removeItems(doc, [a], { at, reason: 'junk', force: true });
+        else if (what === 'new') confirmNew(doc, a, at);
+        else linkItems(doc, a, c, at);
+      }
+      for (const [what, a, c] of closers) {
+        if (what === 'supersede') supersede(doc, a, c, at);
+        else withdraw(doc, a, undefined, at, c);
+      }
+    }
+    t.docs[app] = doc;
+  }
+  t.recallAt3 = t.repeats ? (t.autoCorrect + t.triageHit) / t.repeats : 0;
+  return t;
+}
+
+/** One labelled list of mine (m7, m8: single build, requests and junk only). */
+export function listCheck(name) {
+  const { text, lines } = readR4(name);
+  const parsed = parseFeedback(text);
+  const byLine = new Map(parsed.items.map((p) => [p.line, p]));
+  const r = { requests: 0, lost: [], requestsFlagged: [], chatLines: 0, junkPlain: [], junkFlagged: [], items: parsed.items.length };
+  lines.forEach((L, i) => {
+    if (L.label === 'B' || !L.content.trim()) return;
+    const it = byLine.get(i + 1);
+    if (REQUEST.test(L.kind)) {
+      r.requests += 1;
+      if (!it) r.lost.push(L.content);
+      else if (it.unsure) r.requestsFlagged.push(L.content);
+    } else {
+      r.chatLines += 1;
+      if (it) (it.unsure ? r.junkFlagged : r.junkPlain).push(L.content);
+    }
+  });
+  return r;
+}

@@ -28,9 +28,13 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    and must use a shell, use a quoted heredoc, with the delimiter on a line of its own:
    \`cat <<'FIXLEDGER_EOF' | fixledger add -\` ... \`FIXLEDGER_EOF\`. The same list is never imported twice.
 2. The parser never drops a line it is unsure about. Such a line is added with a "?" and the question
-   "is this a request?" and its original text. Greetings, titles, sign-offs and "X works now" lines that
-   slip through are junk: \`fixledger remove FB-031 --reason "not a request"\`. A line that is a request
-   stays: \`fixledger new FB-031\`. Never link or claim junk.
+   "is this a request?" and its original text (a quoted email line, a "works now" note, a short ALL-CAPS
+   line, a chat header). Greetings, titles, sign-offs and "X works now" lines that slip through are junk:
+   \`fixledger remove FB-031 --reason "not a request"\`. A line that is a request stays:
+   \`fixledger new FB-031\`. Never link or claim junk. \`add\` also lists every skipped line with its reason:
+   read that list once; a request in it should be added by hand. \`remove\` refuses an item that has detail
+   lines (sub-items) unless you pass \`--force\`: read them first, because they can be requests. A numbered
+   section ("1. Orders page" with "a. ..." under it) is a tag, and each lettered line is its own item.
 3. Triage BEFORE you work on anything. Run \`fixledger triage --format compact\`: one line per pending
    item with its candidates, their status and what is doubtful about them. Write one decision per line
    to a file and apply them together with \`fixledger triage --decide <file>\`:
@@ -39,8 +43,9 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
      FB-033 remove            not a request
      FB-034 supersedes FB-010   FB-034 is the user asking for the opposite of FB-010
      FB-035 withdraws FB-010    FB-035 is the user taking FB-010 back
-   Read candidates marked "possible opposite" or "possible narrower or broader request": "stop X" is the
-   opposite of "X", and "list item" is not "list". "shares only: word" means weak evidence. If the right
+   Read candidates marked "possible opposite", "possible over-correction/opposite" or "possible narrower
+   or broader request": "stop X" is the opposite of "X", "the font is too big now" complains about
+   "make the font bigger" (it is not a repeat of it), and "list item" is not "list". "shares only: word" means weak evidence. If the right
    item is not listed, run \`fixledger triage --more\` and \`fixledger list\` before choosing "new". Do not
    start work while \`fixledger triage\` lists items. A duplicate you spot later can still be merged with
    \`fixledger link\`. \`add\` also prints "likely a repeat" for strong matches: still decide it.

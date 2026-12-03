@@ -10,8 +10,18 @@ export const CHECK_TYPES = ['cmd', 'grep', 'http', 'screensweep'];
 export const DEFAULT_CMD_TIMEOUT_S = 120;
 export const DEFAULT_HTTP_TIMEOUT_S = 10;
 export const DEFAULT_SCREENSWEEP_REPORT = '.screensweep/report.json';
-// Check ids screensweep 0.1.0 can report (its src/config.js CHECK_IDS).
-export const SCREENSWEEP_CHECK_IDS = ['overflow', 'overlap', 'cutoff', 'tap-target', 'contrast', 'console-error', 'flicker', 'revert', 'dead-loop', 'flow', 'visual-diff', 'judge'];
+// Check ids screensweep reports (its src/config.js CHECK_IDS at 0122a47; report.json documents `check` as a
+// string id in https://github.com/boscofoulsham/screensweep#report-format). This list is only a spelling
+// aid: an id that is not in it is still evaluated against the report, with a warning, never skipped.
+export const SCREENSWEEP_CHECK_IDS = ['overflow', 'overlap', 'cutoff', 'tap-target', 'contrast', 'console-error', 'flicker', 'revert', 'dead-loop', 'flow', 'visual-diff', 'content', 'judge'];
+// Checks screensweep reports once per route, on one state ("content" compares dark with light across all sizes
+// and is written on a single dark state), so a state in the check cannot be matched against them.
+const SCREENSWEEP_ROUTE_LEVEL = new Set(['content']);
+/** Warning for a --no-issue id that screensweep is not known to report, or null. @param {string} id @param {string[]} [seen] */
+export function unknownScreensweepId(id, seen = []) {
+  if (SCREENSWEEP_CHECK_IDS.includes(id) || seen.includes(id)) return null;
+  return `"${id}" is not a check id fixledger knows from screensweep (${SCREENSWEEP_CHECK_IDS.join(', ')}). If it is misspelt this check passes whatever the report says`;
+}
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_WALK_FILES = 50000;
@@ -564,22 +574,23 @@ function runScreensweep(check, ctx) {
   const noScreens = arr(report.screens).length === 0;
   const screens = arr(report.screens).filter((s) => sameRoute(check.route, pick(s, ['route', 'path', 'screen'])) && stateMatches(check.state ?? '', pick(s, ['state', 'stateId'])));
   if (check.noIssue !== undefined) {
+    const routeLevel = SCREENSWEEP_ROUTE_LEVEL.has(check.noIssue);
     const hits = arr(report.issues).filter((i) => {
       const id = pick(i, ['check', 'checkId', 'id', 'type']);
-      return String(id) === check.noIssue && sameRoute(check.route, pick(i, ['route', 'path', 'screen'])) && stateMatches(check.state ?? '', pick(i, ['state', 'stateId']));
+      return String(id) === check.noIssue && sameRoute(check.route, pick(i, ['route', 'path', 'screen'])) && (routeLevel || stateMatches(check.state ?? '', pick(i, ['state', 'stateId'])));
     });
+    const note = routeLevel && check.state ? ` (screensweep reports "${check.noIssue}" once per route, so the state :${check.state} was not used to filter)` : '';
     if (hits.length > 0) {
       const msg = pick(hits[0], ['message', 'summary']) ?? '';
       const states = [...new Set(hits.map((h) => String(pick(h, ['state', 'stateId']) ?? '(no state)')))];
-      return { outcome: 'fail', detail: `${hits.length} "${check.noIssue}" issue(s) on ${check.route} in ${states.length} state(s) (${states.slice(0, 4).join(', ')}${states.length > 4 ? ', ...' : ''})${msg ? `: ${String(msg).slice(0, 120)}` : ''}` };
+      return { outcome: 'fail', detail: `${hits.length} "${check.noIssue}" issue(s) on ${check.route} in ${states.length} state(s) (${states.slice(0, 4).join(', ')}${states.length > 4 ? ', ...' : ''})${msg ? `: ${String(msg).slice(0, 120)}` : ''}${note}` };
     }
     // From here the answer would be "pass", which is only honest if the report covers the screen
     // and the check id is one the report could have produced.
     if (noScreens) return { outcome: 'skip', detail: `${rel} lists no screens, so it cannot confirm that ${check.route} was swept (empty or not a screensweep report)` };
     if (screens.length === 0) return { outcome: 'skip', detail: `report does not cover ${check.route}${check.state ? `:${check.state}` : ''}` };
-    const known = SCREENSWEEP_CHECK_IDS.includes(check.noIssue) || arr(report.issues).some((i) => String(pick(i, ['check', 'checkId', 'id', 'type'])) === check.noIssue);
-    if (!known) return { outcome: 'skip', detail: `"${check.noIssue}" is not a check id screensweep reports (misspelt?). Known: ${SCREENSWEEP_CHECK_IDS.join(', ')}` };
-    return { outcome: 'pass', detail: `no "${check.noIssue}" issue on ${check.route}` };
+    const warning = unknownScreensweepId(check.noIssue, arr(report.issues).map((i) => String(pick(i, ['check', 'checkId', 'id', 'type']))));
+    return { outcome: 'pass', detail: `no "${check.noIssue}" issue on ${check.route}${note}${warning ? ` (WARNING: ${warning})` : ''}` };
   }
   // text visible
   if (noScreens) return { outcome: 'skip', detail: `${rel} lists no screens, so it cannot confirm visible text` };

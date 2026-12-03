@@ -17,10 +17,15 @@ describe('parser: markers', () => {
   });
   test('checkbox lines, bare and after a bullet or number, record ticked state', () => {
     const { items, skipped } = parseFeedback('- [ ] open one\n- [x] done one\n[X] bare ticked\n[ ] bare open\n1. [ ] numbered\n☐ glyph open\n☑ glyph ticked\n✓ tick glyph');
-    assert.deepEqual(items.map((i) => i.text), ['open one', 'bare open', 'numbered', 'glyph open']);
-    assert.deepEqual(items.map((i) => i.checked), [false, false, false, false]);
-    // ticked boxes mean "done": they are confirmations, not requests, and are reported as skipped
-    assert.deepEqual(skipped.map((k) => k.reason), ['confirmation (ticked)', 'confirmation (ticked)', 'confirmation (ticked)', 'confirmation (ticked)']);
+    // A ticked box is dropped only when its text is an exact confirmation ("works", "fixed", "done"); other
+    // ticked lines are kept and flagged, because "[x] add an undo button" can be a request.
+    assert.deepEqual(items.map((i) => i.text), ['open one', 'done one', 'bare ticked', 'bare open', 'numbered', 'glyph open', 'glyph ticked', 'tick glyph']);
+    assert.deepEqual(items.map((i) => i.checked), [false, true, true, false, false, false, true, true]);
+    assert.deepEqual(items.filter((i) => i.checked).map((i) => Boolean(i.unsure)), [true, true, true, true]);
+    assert.deepEqual(skipped, []);
+    const done = parseFeedback('- [x] login works now\n[X] fixed\n✓ done\n☑ search sorted\n- real one');
+    assert.deepEqual(done.items.map((i) => i.text), ['real one']);
+    assert.deepEqual(done.skipped.map((k) => k.reason), ['confirmation (ticked)', 'confirmation (ticked)', 'confirmation (ticked)', 'confirmation (ticked)']);
   });
   test('plain lines are items; bullets need a following space', () => {
     assert.deepEqual(texts('Make the logo bigger\n-5 degrees is wrong\n*bold* start\n1.5 seconds is too slow'), [
@@ -98,8 +103,11 @@ describe('parser: noise and input hygiene', () => {
     assert.deepEqual(texts('- a\nBest,\nBosco'), ['a']);
   });
   test('separators, empty bullets and symbol-only lines are skipped', () => {
-    const r = parseFeedback('---\n- - -\n***\n===\n-\n- \n1.\n•\n!!!\n404\n- real');
+    const r = parseFeedback('---\n- - -\n***\n===\n-\n- \n1.\n•\n!!!\n🙌\n- real');
     assert.deepEqual(r.items.map((i) => i.text), ['real']);
+    // digits are not punctuation: kept, flagged
+    const d = parseFeedback('404\n- real');
+    assert.deepEqual(d.items.map((i) => [i.text, Boolean(i.unsure)]), [['404', true], ['real', false]]);
   });
   test('Windows line endings, old-Mac CR, BOM, NBSP, zero-width chars, LS/PS', () => {
     const input = '﻿- one\r\n- two words\r\n\r\n- th​ree\r- four - five - six';
@@ -185,14 +193,21 @@ describe('parser: M2 headings and chat lines (reviewer repros)', () => {
     const r = parseFeedback('Few things after testing v0.4 on my phone 👇\n\n🐛 BUGS\n👉 Login with Glint spins forever\n✅ Signup flow works now, nice\n\nUI\n1 - Make the logo smaller\n#3 The empty state is blank');
     assert.deepEqual(r.items.map((i) => [i.text, i.tags[0]]), [
       ['Login with Glint spins forever', 'bugs'],
+      ['Signup flow works now, nice', 'bugs'],
       ['Make the logo smaller', 'ui'],
       ['The empty state is blank', 'ui'],
     ]);
   });
   test('"works now" notes are confirmations, with or without a tick glyph', () => {
-    for (const line of ['✅ Signup flow works now, nice', '✔️ Login fixed', '- The login works now', 'Search is working again now thanks', 'Fixed!']) {
+    for (const line of ['✔️ Login fixed', '- The login works now', 'Fixed!', 'FIXED, THANKS', 'search sorted 👍']) {
       const r = parseFeedback(`${line}\n- a real request`);
       assert.deepEqual(r.items.map((i) => i.text), ['a real request'], line);
+    }
+    // anything beyond an exact confirmation is kept and flagged ("again", "nice", ...)
+    for (const line of ['✅ Signup flow works now, nice', 'Search is working again now thanks']) {
+      const r = parseFeedback(`${line}\n- a real request`);
+      assert.equal(r.items.length, 2, line);
+      assert.ok(r.items[0].unsure, line);
     }
   });
   test('a real request that happens to contain a short title-like phrase is kept', () => {

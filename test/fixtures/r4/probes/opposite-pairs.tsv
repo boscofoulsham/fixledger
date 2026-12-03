@@ -1,0 +1,41 @@
+Open links in a new tab	Open links in the same tab
+Sort the order list newest first	Sort the order list oldest first
+The sidebar should be collapsed by default	The sidebar should be expanded by default
+Start the calendar week on Sunday	Start the calendar week on Monday
+Show prices including VAT	Show prices excluding VAT
+Send the reminder email at 9am	Send the reminder email at 9pm
+Make the header sticky when scrolling	The header should not be sticky when scrolling
+Turn autoplay off for the intro video	Turn autoplay back on for the intro video
+Remove the dark mode toggle from settings	Put the dark mode toggle back in settings
+Change "Gig" to "Concert" everywhere	Change "Concert" back to "Gig" everywhere
+Use metric units for the wave height	Use imperial units for the wave height
+Water temperature should be in Celsius	Water temperature should be in Fahrenheit
+Lock the editor while someone else is editing	Unlock the editor while someone else is editing
+Mute sounds by default on the quiz screen	Unmute sounds by default on the quiz screen
+Increase the session timeout for staff accounts	Decrease the session timeout for staff accounts
+Make the profile page public by default	Make the profile page private by default
+Only members can comment on recipes	Guests can comment on recipes
+The Pay button should be green	The Pay button should be red
+Add a Spanish translation of the menu	Add a French translation of the menu
+Export the attendance register to Gridsheet	Export the attendance register to PDF
+The upload limit should be 10MB	The upload limit should be 25MB
+Show the first name on the register	Show the last name on the register
+The chart should use a log scale	The chart should use a linear scale
+Notifications for high tide	Notifications for low tide
+Ticking a name scrolls back to the top	Ticking a name should scroll back to the top
+Order history page is empty	Order history page is slow
+The search box placeholder should say "Search recipes"	The search box placeholder should say "Search"
+The register loads fast now but ticking a name scrolls to the top	Attendance register is slow to load with 60+ singers
+Gridsheet export works now but the dates come out as numbers	Export the attendance to a spreadsheet
+Orb Pay works but Glint Pay button still showing	Please add Orb Pay
+Celsius works but the chart axis still says F	Water temperature should be in Celsius
+The share button on recipes	The share button on recipes is too small
+Allow ordering 2 days ahead max	Allow ordering 7 days ahead max
+The favourites list forgets my beaches after I close the app	The favourites list remembers my beaches after I close the app
+Hide the phone numbers from other members	Show the phone numbers to other members
+Make the Send later toggle work again	Remove the Send later toggle
+Bring back the old menu	Replace the old menu
+Gift wrapping option at checkout	Gift wrap should be a checkbox not a separate page
+The tide alarm should vibrate	The tide alarm should not vibrate
+Dark mode for the map	Dark mode for the map is too dark
+Allow two parts for one person	Allow one part per person only

@@ -1,0 +1,26 @@
+- make the Send later toggle work again
+- get push notifications working again
+- make the register work again on the iPad, it's blank
+- Make the order card print work again
+- make search fast again
+- make the share button look good again
+- widget for the home screen 👍
+- dark mode for the map would be amazing 🎉
+- add a share button 🙌
+- export to CSV ✅
+- offline mode for the favourites 👍
+- the date picker should work like it did before
+- bring back the old menu, it worked better
+- sorting worked better in the last build, please revert
+- the dashboard was fine before, now it's blank
+- calendar sync is working again but only for Glint
+- login fixed but now logout doesn't work
+- prices look good now except on the invoice
+- FIXED
+- search works now
+- SEARCH BROKEN AGAIN
+- LOGIN LOOP
+- [x] add an undo button
+- [x] the export button
+Search box broken
+- the placeholder says Search recipes

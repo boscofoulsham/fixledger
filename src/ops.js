@@ -2,7 +2,7 @@
 
 import { runCheck, checkProblem, describeCheck, redact } from './checks.js';
 import { createHash } from 'node:crypto';
-import { AUTO_THRESHOLD, CandidateIndex, MAX_CANDIDATES, TRIAGE_THRESHOLD, buildWeights, rankCandidates } from './match.js';
+import { AUTO_THRESHOLD, CandidateIndex, MAX_CANDIDATES, TRIAGE_THRESHOLD, buildWeights, normalise, rankCandidates } from './match.js';
 import { formatId, normaliseId } from './ledger.js';
 import { afterCheck, afterCheckRemoved, afterCheckSet, afterClaim, afterReraise, STATUSES, STATUS_ORDER } from './status.js';
 import { UserError, ordinal } from './util.js';
@@ -53,7 +53,7 @@ export function reraiseNote(item, wasStatus) {
     case 'regressed':
       return 'still regressed';
     case 'verified':
-      return item.check ? 'it was marked verified, so its check may be too weak' : 'it was marked verified';
+      return item.check ? 'reported broken; the next "fixledger verify" will run its check' : 'it was marked verified';
     case 'claimed':
       return 'the agent claimed it was done';
     case 'unchecked':
@@ -70,6 +70,8 @@ const MAX_ALIASES = 6;
 const NEAR_LIMIT = 80;
 /** A triage candidate this close, with nothing but a negation against it, is reported as a likely repeat at add time. */
 const LIKELY_SCORE = 0.8;
+/** An earlier item of the same list is a triage candidate from this score up (or through a rare shared word). */
+const BATCH_CANDIDATE_SCORE = 0.65;
 
 /**
  * Record that the human raised an existing item again.
@@ -123,6 +125,11 @@ export function addItems(doc, parsed, opts) {
   }
   const weights = buildWeights([...work.items.map((i) => i.text), ...parsed.map((p) => p.text)]);
   const index = new CandidateIndex(work.items);
+  // How many texts (ledger and this paste together) use each word; an earlier item of the same list counts as a
+  // weak candidate only through a word that nothing else uses.
+  /** @type {Map<string, number>} */
+  const pasteDf = new Map();
+  for (const t of [...work.items.map((i) => i.text), ...parsed.map((q) => q.text)]) for (const w of normalise(t).set) pasteDf.set(w, (pasteDf.get(w) ?? 0) + 1);
   /** @type {AddOutcome[]} */
   const out = [];
   const batchIds = new Set();
@@ -135,8 +142,20 @@ export function addItems(doc, parsed, opts) {
       out.push({ action: 'merged', id: inBatch.item.id, text: p.text, matchedText: inBatch.item.text, score: inBatch.score, message: `${inBatch.item.id} duplicate within this list, merged` });
       continue;
     }
-    const pool = near.filter((i) => !batchIds.has(i.id));
-    const ranked = rankCandidates(p.text, pool, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD, index });
+    // Earlier items of this same list are candidates too ("+1 to the HEIC thing" eight lines below the item).
+    // An earlier item of this list needs real evidence: a rare shared word, or a clearly higher score than the ledger needs.
+    // a short pointer ("+1 to the HEIC thing") needs only one rare shared word; a full sentence needs a high score
+    const pointer = normalise(p.text).set.size <= 3 && /\+1|\b(?:thing|one|same|issue|that|this|also|too)\b/i.test(p.text);
+    const ranked = rankCandidates(p.text, near, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD, index, strictIds: batchIds, strictDf: (t) => pasteDf.get(t) ?? 0 }).filter(
+      (c) => {
+        if (!batchIds.has(c.item.id)) return true;
+        // Lines of one list that merely follow the same template ("Make the logo bigger on the X page") share only
+        // words every line uses: an earlier line needs a word that, in this paste, only the pair uses.
+        const theirs = normalise(c.item.text).set;
+        const rare = [...normalise(p.text).set].some((t) => theirs.has(t) && t.length >= 4 && !/^\d/.test(t) && (pasteDf.get(t) ?? 0) <= 2);
+        return rare && (c.score >= BATCH_CANDIDATE_SCORE || pointer);
+      },
+    );
     const top = ranked[0];
     if (!p.unsure && top?.auto && top.score >= (opts.autoThreshold ?? AUTO_THRESHOLD)) {
       const item = top.item;
@@ -158,6 +177,7 @@ export function addItems(doc, parsed, opts) {
     const id = formatId(work.nextId++);
     batchIds.add(id);
     const candidates = ranked.slice(0, MAX_CANDIDATES);
+    const whyOf = (c) => `${why(c)}${batchIds.has(c.item.id) && c.item.id !== id ? `${why(c) ? '; ' : ''}earlier in this list` : ''}`;
     const item = {
       id,
       text: p.text,
@@ -169,7 +189,7 @@ export function addItems(doc, parsed, opts) {
       raised: 1,
       history: [{ at: opts.at, event: 'added', source: opts.source }],
     };
-    if (candidates.length || p.unsure) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, why: why(c) })), ...(p.unsure ? { unsure: p.unsure, original: p.original ?? p.text } : {}) };
+    if (candidates.length || p.unsure) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, why: whyOf(c) })), ...(p.unsure ? { unsure: p.unsure, original: p.original ?? p.text } : {}) };
     work.items.push(item);
     index.add(item);
     if (candidates.length || p.unsure) {
@@ -182,7 +202,7 @@ export function addItems(doc, parsed, opts) {
         id,
         text: p.text,
         status: 'open',
-        candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, text: c.item.text, blockers: c.blockers, shared: c.shared, why: why(c) })),
+        candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, text: c.item.text, blockers: c.blockers, shared: c.shared, why: whyOf(c) })),
         message: `${id} added; needs triage: might be a re-raise of ${candidates.map((c) => c.item.id).join(', ')}`,
       });
     } else out.push({ action: 'added', id, text: p.text, status: 'open', message: `${id} added` });
@@ -194,8 +214,10 @@ export function addItems(doc, parsed, opts) {
 /** One-line reason shown next to a candidate. */
 export function why(c) {
   const flags = c.blockers.filter((b) => /^possible/.test(b));
-  if (flags.length) return flags.join('; ');
-  if (c.shared?.length && c.score < TRIAGE_THRESHOLD + 0.12) return `shares only: ${c.shared.slice(0, 3).join(', ')}`;
+  const floor = c.shared?.length > 0 && c.score < TRIAGE_THRESHOLD + 0.12;
+  // A candidate that is only listed because of one shared rare word is weak evidence: the label is not shown.
+  if (flags.length && !floor) return flags.join('; ');
+  if (floor) return `shares only: ${c.shared.slice(0, 3).join(', ')}`;
   return c.blockers.join('; ');
 }
 
@@ -268,11 +290,18 @@ export function confirmNew(doc, idInput, at) {
  */
 export function removeItems(doc, ids, opts) {
   const items = ids.map((id) => getItem(doc, id));
+  // An item with sub-items can hold requests ("1. Orders page" with three lettered requests under it).
+  // Deleting it would delete them, so it needs --force, and they are kept in the "removed" list.
+  const withDetail = items.filter((i) => i.detail?.length);
+  if (withDetail.length && !opts.force) {
+    const shown = withDetail.map((i) => `${i.id} "${i.text}" has ${i.detail.length} detail line${i.detail.length === 1 ? '' : 's'}, which would be deleted with it:\n${i.detail.map((d) => `      ${d.trim()}`).join('\n')}`);
+    throw new UserError(`${shown.join('\n    ')}\n    If they are not requests, run it again with --force. If they are, keep the item (or add each line as its own item).`);
+  }
   if (opts.dryRun) return items;
   const gone = new Set(items.map((i) => i.id));
   doc.items = doc.items.filter((i) => !gone.has(i.id));
   doc.removed ??= [];
-  for (const it of items) doc.removed.push({ id: it.id, text: it.text, at: opts.at, reason: opts.reason?.trim() || 'removed by hand' });
+  for (const it of items) doc.removed.push({ id: it.id, text: it.text, at: opts.at, reason: opts.reason?.trim() || 'removed by hand', ...(it.detail?.length ? { detail: it.detail } : {}) });
   return items;
 }
 

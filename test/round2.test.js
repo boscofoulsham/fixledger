@@ -221,7 +221,7 @@ describe('M2: parser junk does not become items', () => {
     assert.ok(p.skipped.length >= 2);
   });
   test('real requests that look similar stay items', () => {
-    assert.deepEqual(lines('- health endpoint works\n- Build 3 crashes on launch\n- Favicon is not fixed 👎\n'), ['health endpoint works', 'Build 3 crashes on launch', 'Favicon is not fixed 👎']);
+    assert.deepEqual(lines('- health endpoint returns 500\n- Build 3 crashes on launch\n- Favicon is not fixed 👎\n'), ['health endpoint returns 500', 'Build 3 crashes on launch', 'Favicon is not fixed 👎']);
   });
   for (const name of ['m1', 'm2', ...APPS.flatMap((a) => [1, 2, 3].map((b) => `${a}${b}`))]) {
     test(`labelled list ${name}: no junk becomes an item and no request is lost`, () => {
@@ -288,9 +288,11 @@ describe('M3 and M4: screensweep checks against real screensweep output', () => 
     const light = await run(dir, { route: '/profile', state: 'light', textVisible: 'Member since 2024' });
     assert.equal(light.outcome, 'pass');
   });
-  test('an unknown check id and an uncovered route are skipped, never passed', async () => {
+  test('an unknown check id passes with a clear warning, an uncovered route is skipped (M2)', async () => {
     const dir = setup('buggy');
-    assert.equal((await run(dir, { route: '/profile', noIssue: 'overflw' })).outcome, 'skip');
+    const odd = await run(dir, { route: '/profile', noIssue: 'overflw' });
+    assert.equal(odd.outcome, 'pass');
+    assert.match(odd.detail, /WARNING: "overflw" is not a check id/);
     assert.equal((await run(dir, { route: '/nowhere', noIssue: 'overflow' })).outcome, 'skip');
     assert.equal((await run(dir, { route: '/nowhere', textVisible: 'x' })).outcome, 'skip');
   });

@@ -32,8 +32,8 @@ describe('H1: a line that confirms one thing and reports another is a request', 
     });
   }
   test('an unticked box is never skipped, a ticked pure confirmation is', () => {
-    assert.equal(parseFeedback('- [ ] Tavisport timetable loads now\n- b thing\n- c thing\n').items.length, 3);
-    const p = parseFeedback('- [x] Tavisport timetable loads now\n- b thing\n- c thing\n');
+    assert.equal(parseFeedback('- [ ] Tavisport timetable works now\n- b thing\n- c thing\n').items.length, 3);
+    const p = parseFeedback('- [x] Tavisport timetable works now\n- b thing\n- c thing\n');
     assert.equal(p.items.length, 2);
     assert.match(p.skipped[0].reason, /confirmation/);
   });
@@ -87,7 +87,7 @@ describe('M1: junk is skipped or flagged "is this a request?", never a plain ite
     assert.equal(parseFeedback('New: add a footer\n').items[0].text, 'add a footer');
   });
   test('real requests that resemble chatter stay plain items', () => {
-    const p = parseFeedback('- health endpoint works\n- Thanks button does nothing\n- Build 3 crashes on launch\n');
+    const p = parseFeedback('- health endpoint returns 500\n- Thanks button does nothing\n- Build 3 crashes on launch\n');
     assert.deepEqual(p.items.map((i) => Boolean(i.unsure)), [false, false, false]);
   });
   test('a soft confirmation ("X is gone") is flagged, never dropped: it could be a request', () => {
