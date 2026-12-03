@@ -26,7 +26,9 @@ export function clean(s) {
 
 const BULLET = /^[-*+•‣◦▪●○–—·]\s+/;
 const NUMBERED = /^(?:\(?\d{1,4}[.)]|\(?[A-Za-z][.)]|\(?[ivxIVX]{2,6}[.)]|\((?:[ivxIVX]{1,5})\)|\d{1,3}\s+[-–—:](?=\s)|#\d{1,3}[.):]?(?=\s+\p{Lu}))\s+/u;
-const EMOJI_BULLET = /^\p{Extended_Pictographic}(?:\uFE0F|[\u{1F3FB}-\u{1F3FF}])*\s+(?=\S)/u;
+// Only glyphs that are used as bullets are stripped from the front of an unbulleted line; any other emoji
+// ("👍 button does nothing", "👎 should ask why") is part of the request and stays in the text.
+const EMOJI_BULLET = /^(?:[🔹🔸🔷🔶🔺🔻▪▫◾◽◼◻⚫⚪🔴🟠🟡🟢🔵🟣🔘🔳📌📍👉➡▶►➤➜→•‣◦●○■□◆◇])(?:\uFE0F|[\u{1F3FB}-\u{1F3FF}])*\s+(?=\S)/u;
 const LEADING_EMOJI = /^(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D|[\u{1F3FB}-\u{1F3FF}])*\s*)+/u;
 const TRAILING_EMOJI = /(?:\s*\p{Extended_Pictographic}(?:\uFE0F|\u200D|[\u{1F3FB}-\u{1F3FF}])*)+$/u;
 const CHECKBOX = /^\[([ xX_\-✓✔])\]\s*/;
@@ -83,6 +85,8 @@ const SIGNATURE = /^(?:--+|—|–|~)\s*[\p{Lu}][\p{L}'-]{1,15}(?:\s+[\p{Lu}][\p
 const THATS_ALL = /^(?:ok(?:ay)?\b[\s,.!-]*|right\b[\s,.!-]*|so\b[\s,.!-]*|anyway\b[\s,.!-]*)?(?:that'?s|thats|this is|and)\s+(?:it|all|everything|the lot|about it|all i (?:have|got)|all for (?:now|today|this (?:round|time)))\b/i;
 const THATS_ALL_TAIL = /^(?:ok(?:ay)?\b[\s,.!-]*)?(?:that'?s|thats)\s+(?:it|all)\b/i;
 // "Thanks — Priya", "cheers - Sam"
+// "ok that's enough for tonight cheers all", "night all", "speak soon": a closing phrase at the end of a short line.
+const CLOSER_TAIL = /(?:^|[\s,.!-])(?:cheers|thanks|thank you|thx|night|good ?night|laters|bye|ciao|speak soon|talk soon|catch you later|ttyl|have a good (?:one|night|weekend|evening))(?:\s+(?:all|everyone|guys|team|folks|mate|both|y'all|then|now))*\s*[!.]*$/i;
 const SIGNOFF_DASH = /^(?:thanks|thank you|thx|cheers|ta|regards|best|many thanks|kind regards|speak soon)(?:\s+(?:so much|all|again))?\s*[–—-]+\s*[A-Za-z]{2,15}\s*[!.]*$/i;
 // "<App> v0.9 - notes from testing", "Bramble – build 2 feedback", "Inkwell 0.5 - second pass"
 const TITLE_BUILD2 = /^(?:[\p{L}\p{N}'&]+(?:\s+[\p{L}\p{N}'&]+){0,3}\s*)?(?:v\.?\s*\d[\w.]*\s*|\d+\.\d+(?:\.\d+)?\s*|(?:build|round|batch|pass|iteration|week|session)\s*#?\d+\s*|#\d+\s*)?\s*[–—-]\s*(?:(?:build|round|batch|pass|iteration)\s*#?\d+\b.*|(?:first|second|third|next|latest|another|one more)\s+(?:pass|round|batch|look|go)\b.*|(?:notes?|feedback|review|testing|bugs?)(?:\s+(?:from|on|for|after|round|build|v\d)\b.*|\s*\d*\s*))$/iu;
@@ -210,6 +214,7 @@ function classifyNoise(line, afterSignoff) {
   if (words <= 14 && (THATS_ALL.test(plain) || THATS_ALL_TAIL.test(plain)) && !RESIDUAL.test(plain.replace(THATS_ALL, ''))) return { reason: 'sign-off', risky: false };
   if (words <= 14 && TITLE_BUILD2.test(plain)) return loose('intro');
   if (words <= 12 && SIGNOFF_DASH.test(plain)) return { reason: 'sign-off', risky: false };
+  if (words <= 12 && CLOSER_TAIL.test(plain)) return loose('sign-off', RESIDUAL.test(plain.replace(CLOSER_TAIL, '')) || sig);
   if (words <= 4 && SIGNATURE.test(t)) return { reason: 'sign-off', risky: false };
   if (words <= 20 && ROUND_OF_NOTES.test(plain)) return loose('intro');
   if (words <= 20 && HERE_COLON.test(t)) return loose('intro');
@@ -272,7 +277,7 @@ const WA_IOS = /^\[\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4},?\s+\d{1,2}:\d{2}(?::\d{2})?(
 const WA_ANDROID = /^\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4},?\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AaPp]\.?[Mm]\.?)?\s+[-–]\s+/;
 const WA_SENDER = /^([^:]{1,40}?):\s*(?=\S|$)/;
 const SYSTEM_LINE =
-  /^(?:<\s*(?:media|image|video|audio|sticker|gif|document|contact card|voice message)s? omitted\s*>|(?:image|video|audio|sticker|gif|document|media) omitted|<attached:[^>]*>|<this message was edited>|this message was deleted\.?|you deleted this message\.?|messages and calls are end-to-end encrypted\b.*|missed (?:voice|video) call\b.*|\d+ repl(?:y|ies)|(?::[\w+'-]+:\s*\d*\s*)+|(?:\p{Extended_Pictographic}\uFE0F?\s*)+\d*|reply|reply all|edited|forwarded|begin conversation|\[(?:image|video|attachment|file|gif)\]|seen|delivered|show more|see more|(?:(?:\p{Extended_Pictographic}\uFE0F?|:[\w+'-]+:)\s*\d*\s*){2,}|.{0,60}\bpinned (?:a|the) message(?: to this channel)?\b.*|.{0,40}\b(?:joined|left) the (?:server|channel|group|chat|conversation)\b.*|.{0,40}\bstarted a (?:thread|call|huddle)\b.*|.{0,40}\bchanged the (?:group|channel) (?:name|photo|description|icon)\b.*)$/iu;
+  /^(?:<\s*(?:media|image|video|audio|sticker|gif|document|contact card|voice message)s? omitted\s*>|(?:image|video|audio|sticker|gif|document|media) omitted|<attached:[^>]*>|<this message was edited>|this message was deleted\.?|you deleted this message\.?|messages and calls are end-to-end encrypted\b.*|missed (?:voice|video) call\b.*|\d+ repl(?:y|ies)|(?::[\w+'-]+:\s*\d*\s*)+|(?:\p{Extended_Pictographic}\uFE0F?\s*)+\d*|reply|reply all|edited|forwarded|begin conversation|\[(?:(?:image|photo|picture|video|voice|message|note|audio|file|gif|sticker|document|attachment|contact|location|live|poll|screenshot|recording|call|media|emoji|reaction)\s*){1,3}\]|<(?:(?:image|photo|video|voice|audio|file|gif|sticker|document|attachment|contact|location)\s*){1,3}>|seen|delivered|show more|see more|(?:(?:\p{Extended_Pictographic}\uFE0F?|:[\w+'-]+:)\s*\d*\s*){2,}|.{0,60}\bpinned (?:a|the) message(?: to this channel)?\b.*|.{0,40}\b(?:joined|left) the (?:server|channel|group|chat|conversation)\b.*|.{0,40}\bstarted a (?:thread|call|huddle)\b.*|.{0,40}\bchanged the (?:group|channel) (?:name|photo|description|icon)\b.*)$/iu;
 // Name, then an optional day ("Yesterday", "Mon", "9/12", "9 Dec") and the time: Slack, Teams.
 const HEADER_DAY = '(?:(?:Today|Yesterday|Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*|\\d{1,2}[/.]\\d{1,2}(?:[/.]\\d{2,4})?|\\d{1,2}\\s+[A-Z][a-z]{2,8}),?\\s+';
 const SLACK_HEADER = new RegExp(
@@ -469,6 +474,27 @@ function prepLine(raw) {
   return { raw: r, s, quoted, system, header, headerOne };
 }
 
+// A noun phrase followed by emoji of delight ("dark mode 😍😍", "price on the class list 👌") says "I like this", not "do this".
+const STRONG_PRAISE = /[😍🙌👌🎉💯👏🥰🤩🥳😎🤗🙂😊😁💖]/gu;
+const WEAK_PRAISE = /[👍✅✔❤♥🔥✨⭐🌟💪🙏]/gu;
+const PRAISE_COMPLAINT = /\b(?:still|again|broken|bugs?|crash\w*|fail\w*|doesn'?t|don'?t|isn'?t|aren'?t|won'?t|can'?t|cannot|please|pls|plz|should\w*|can you|could you|make|add|fix|wrong|slow|missing|nothing|errors?|stuck|too|but|however|except|need\w*|want\w*|would|could|wish|love to|let|allow|remove|stop|show|hide|change|support|enable|disable|instead|bigger|smaller|more|less)\b|[?]/i;
+/** @param {string} text */
+export function looksLikePraise(text) {
+  const m = text.match(/^(.*?)((?:[\s\uFE0F\u200D]*(?:\p{Extended_Pictographic}|[✓✔☑✅]))+)\s*$/su);
+  if (!m) return false;
+  const body = m[1].trim();
+  const run = m[2];
+  const strong = (run.match(STRONG_PRAISE) ?? []).length;
+  const weak = (run.match(WEAK_PRAISE) ?? []).length;
+  if (strong === 0 && weak < 2) return false;
+  const words = body.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  if (words.length < 1 || words.length > 9 || !/\p{L}/u.test(body)) return false;
+  const complaint = strong >= 2 ? PRAISE_COMPLAINT.source.replace(/\|/g, '|') : PRAISE_COMPLAINT.source;
+  const re = new RegExp(complaint, 'i');
+  const stripped = strong >= 2 ? body : body.replace(/\b(?:not|no|never)\b/gi, ' not ');
+  return !re.test(stripped) && (strong >= 2 || !/\b(?:not|no|never|without)\b/i.test(body));
+}
+
 /**
  * Flags that apply to a line whatever its shape: it is kept, and triage decides.
  * @param {string} text item text @param {{checked?: boolean|null}} [ctx]
@@ -476,6 +502,19 @@ function prepLine(raw) {
  */
 function commonFlag(text, ctx = {}) {
   if (ctx.checked === true && !isExactConfirmation(text)) return 'ticked in the paste: done already, or still wanted?';
+  if (looksLikePraise(text)) return 'looks like a confirmation (praise, no complaint in it): not a request?';
+  const bareWords = text.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, ' ').split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  const hasEmoji = /\p{Extended_Pictographic}/u.test(text);
+  const quiet = !hasRequestSignal(text) && !/[?]/.test(text);
+  const noDigits = !/\d/.test(text);
+  // A short remark with an emoji and nothing that asks for anything ("😂 it's fate", "cloudvault toggle stays on 👍").
+  if (hasEmoji && bareWords.length >= 1 && bareWords.length <= 7 && quiet && !/[✓✔☑✅]\uFE0F?\s*$/u.test(text)) return 'a short remark with an emoji: a reaction, or a request?';
+  // A label rather than a sentence: mostly capitals, or a short phrase with a bracketed note ("STUDIO iPAD (front desk mode)").
+  if (bareWords.length >= 1 && bareWords.length <= 6 && quiet && noDigits && !/[.!;]$/.test(text)) {
+    const letters = text.replace(/[^\p{L}]/gu, '');
+    const upper = text.replace(/[^\p{Lu}]/gu, '').length;
+    if (letters !== letters.toUpperCase() && (letters.length >= 6 && upper / letters.length >= 0.5 && /\p{Lu}{3,}/u.test(text) || (/\([^)]{2,30}\)\s*$/.test(text) && bareWords.length <= 5 && /^\p{Lu}/u.test(text)))) return 'looks like a label or a heading: a request?';
+  }
   if (looksLikeConfirmation(text)) return 'looks like a confirmation ("works now", "X is gone", "much better"), not a request';
   if (/^\^+\s/.test(text)) return 'refers to the message above (a caret): part of that request?';
   if (/[✓✔☑✅]\uFE0F?\s*$/u.test(text)) return 'ends with a tick: done already, or a request?';
@@ -606,7 +645,8 @@ function looseHeading(s, indent, next) {
   }
   if (emoji) {
     const g = [...emoji.trim()][0];
-    if (words <= 2 && listFollows && next?.glyph && next.glyph !== g) return { title, explicit: true };
+    const sectionNoun = /^(?:(?:bugs?|issues?|errors?|problems?|crashes|fixes|new|todo|requests?|ideas?|improvements?|notes?|feedback|misc|other|later|polish|wishlist)\s*)+$/i.test(title);
+    if (words <= 2 && listFollows && next?.glyph !== g && /^\p{Lu}/u.test(title) && !/['’]/.test(title) && (sectionNoun || (!hasRequestSignal(title) && !VERBISH.test(title)))) return { title, explicit: true };
     return null;
   }
   // A heading names a thing; a line with a request word or a verb in it is a request that happens to precede a list.
@@ -927,6 +967,7 @@ export function parseFeedback(input) {
       if (checked === true && isExactConfirmation(text)) return skip(n, s, 'confirmation (ticked)', text);
       if (nr === 'confirmation') return skip(n, s, nr, text);
       if (nr === 'filler') return skip(n, s, nr);
+      if (nr === 'intro' && /\b(?:build|round|batch|pass|v\d)\b|feedback|notes\b/i.test(text) && text.split(/\s+/).length <= 8) return skip(n, s, 'intro');
       if (siblingDetail && current && !wasBlank) {
         current.detail.push(text);
         last = { kind: 'detail' };

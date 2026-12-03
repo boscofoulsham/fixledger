@@ -17,6 +17,11 @@ export const DIR_R5 = fileURLToPath(new URL('./fixtures/r5/specs/', import.meta.
 export const APPS_R4 = ['pb', 'lk', 'td', 'gm'];
 export const MESSY_R4 = ['m7', 'm8'];
 export const APPS_R5 = ['qb', 'fl', 'hs', 'sm'];
+export const DIR_R6 = fileURLToPath(new URL('./fixtures/r6/specs/', import.meta.url));
+export const APPS_R6 = ['ch', 'ka', 'tr'];
+// the blind set: written and measured once before the round 6 changes (test/fixtures/r6b)
+export const DIR_BLIND = fileURLToPath(new URL('./fixtures/r6b/specs/', import.meta.url));
+export const APPS_BLIND = ['bk', 'gw'];
 const REQUEST = /^(N|NS|R|RS|S|W)$/;
 
 /** @param {string} name e.g. "pb1" */
@@ -173,4 +178,14 @@ export function listCheck(name) {
 /** The round 5 reviewer lists (qb, fl, hs, sm). */
 export function evaluateR5(o = {}) {
   return evaluateR4({ apps: APPS_R5, dir: DIR_R5, ...o });
+}
+
+/** The round 6 reviewer lists (ch, ka, tr). */
+export function evaluateR6(o = {}) {
+  return evaluateR4({ apps: APPS_R6, dir: DIR_R6, ...o });
+}
+
+/** The blind set written before the round 6 changes (bk, gw). */
+export function evaluateBlind(o = {}) {
+  return evaluateR4({ apps: APPS_BLIND, dir: DIR_BLIND, ...o });
 }

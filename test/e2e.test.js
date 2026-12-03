@@ -151,8 +151,10 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
   });
 
   test('`fixledger demo` runs the whole story, exits 0, and cleans up', async () => {
-    const before = fs.readdirSync(fs.realpathSync(process.env.TMPDIR ?? '/tmp')).filter((n) => n.startsWith('fixledger-demo-'));
-    const r = await spawnCli(['demo', '--port', '47392']);
+    // a private TMPDIR: another test run or demo on the machine cannot add or remove directories here
+    const tmp = tmpDir();
+    const before = fs.readdirSync(tmp).filter((n) => n.startsWith('fixledger-demo-'));
+    const r = await spawnCli(['demo', '--port', '0'], { env: { TMPDIR: tmp } });
     assert.equal(r.code, 0, r.err + r.out);
     assert.match(r.out, /FB-004 re-raised \(2nd time\) — still failing/);
     assert.match(r.out, /\? FB-014  added, needs triage/);
@@ -160,7 +162,7 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
     assert.match(r.out, /newly regressed +1 +FB-002/);
     assert.match(r.out, /CI: failing \(1 regressed; 2 failing; 5 open without a check\)\. Exit 1\./);
     assert.match(r.out, /Build build-2: 6 verified, 1 regressed \(new: FB-002\), 2 failing, 5 open/);
-    const after = fs.readdirSync(fs.realpathSync(process.env.TMPDIR ?? '/tmp')).filter((n) => n.startsWith('fixledger-demo-'));
+    const after = fs.readdirSync(tmp).filter((n) => n.startsWith('fixledger-demo-'));
     assert.deepEqual(after.sort(), before.sort());
   });
   test('`fixledger demo --dir` keeps the directory and refuses a non-empty one', async () => {
@@ -175,10 +177,10 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
   });
   test('demo falls back to a free port when the chosen one is busy', async () => {
     const http = await import('node:http');
-    const blocker = http.createServer().listen(47393, '127.0.0.1');
+    const blocker = http.createServer().listen(0, '127.0.0.1');
     await new Promise((r) => blocker.once('listening', r));
     try {
-      const r = await spawnCli(['demo', '--port', '47393']);
+      const r = await spawnCli(['demo', '--port', String(blocker.address().port)]);
       assert.equal(r.code, 0, r.err + r.out);
     } finally {
       await new Promise((r) => blocker.close(r));

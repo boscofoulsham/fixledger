@@ -13,7 +13,7 @@ import { runDemo } from './demo.js';
 import { gitDirty, gitHead, gitTopLevel } from './git.js';
 import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, normaliseId, saveLedger, withLock, atomicWrite } from './ledger.js';
 import { AUTO_THRESHOLD, TRIAGE_THRESHOLD } from './match.js';
-import { addItems, ciFailures, claim, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, reraiseNote, removeCheck, removeItems, reopen, setCheck, supersede, verify, withdraw, wontfix } from './ops.js';
+import { addItems, ciFailures, claim, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, selectItems, reraiseNote, removeCheck, removeItems, reopen, setCheck, splitItem, supersede, verify, withdraw, wontfix } from './ops.js';
 import { parseFeedback } from './parser.js';
 import { renderLedgerMd, reportJson, reportText, statusText } from './render.js';
 import { STATUSES } from './status.js';
@@ -34,6 +34,7 @@ Commands:
   triage                    list items that may be an earlier item raised again
   link FB-031 FB-007        FB-031 is the same request as FB-007: record it as raised again
   new FB-031                FB-031 is a different request: clear its triage flag
+  split FB-007 "line"       undo a wrong merge: that wording becomes its own item again
   supersede FB-050 FB-026   FB-050 asks for the opposite of FB-026: close FB-026 as superseded
   withdraw FB-007 --quote   the user withdrew FB-007: close it with their own words as the reason
   remove FB-031...          delete items that should not exist (parse junk); --dry-run first
@@ -145,6 +146,11 @@ FB-new is the same request as FB-existing. FB-new can be waiting for triage or a
 without a check (a duplicate you spot later). --force merges an item that has a check or a claim. FB-new is removed and FB-existing
 is recorded as raised again, with the new wording kept as an alias. If FB-existing was verified or
 claimed with a check it is marked "*" (the check may be too weak).
+`,
+  split: `Usage: fixledger split FB-007 "the wording" [--dry-run]
+
+Undo a wrong merge. The wording was recorded as a repeat of FB-007 (by add, or by link) but is a different\nrequest: it becomes an item of its own, FB-007's raised count and alias go back, and a status change the merge
+caused (verified to regressed (reported)) is undone. Adding that wording again will not merge it again.
 `,
   new: `Usage: fixledger new FB-031
 
@@ -302,7 +308,26 @@ function readInputFile(file, cwd) {
   }
   if (!st.isFile()) throw new UserError(`${file} is not a file`);
   if (st.size > MAX_INPUT_BYTES) throw new UserError(`${file} is larger than ${MAX_INPUT_BYTES / 1024 / 1024} MB`);
-  return fs.readFileSync(p, 'utf8');
+  return decodeInput(fs.readFileSync(p), file);
+}
+
+/**
+ * Bytes to text. A UTF-16 file (a Windows PowerShell 5 redirect writes one) is decoded; a binary file is refused.
+ * @param {Buffer} buf @param {string} name
+ */
+export function decodeInput(buf, name) {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2).toString('utf16le');
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) return Buffer.from(buf.subarray(2)).swap16().toString('utf16le');
+  const sample = buf.subarray(0, 4096);
+  let nuls = 0;
+  let oddNuls = 0;
+  for (let i = 0; i < sample.length; i++) if (sample[i] === 0) { nuls++; if (i % 2 === 1) oddNuls++; }
+  // UTF-16 without a BOM: ASCII text has a zero byte in every second position
+  if (nuls >= sample.length / 4 && oddNuls >= nuls * 0.9) return buf.toString('utf16le');
+  const text = buf.toString('utf8');
+  const bad = (text.match(/\uFFFD/g) ?? []).length;
+  if (nuls > 0 || bad > Math.max(8, text.length / 20)) throw new UserError(`${name} looks like a binary file, not text (${nuls > 0 ? 'it contains NUL bytes' : 'it is not valid UTF-8'}). Save the feedback as plain text and try again.`);
+  return text;
 }
 
 async function readStdin(stdin) {
@@ -313,7 +338,7 @@ async function readStdin(stdin) {
     if (size > MAX_INPUT_BYTES) throw new UserError(`input is larger than ${MAX_INPUT_BYTES / 1024 / 1024} MB`);
     chunks.push(c);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return decodeInput(Buffer.concat(chunks), 'the input');
 }
 
 /**
@@ -687,8 +712,21 @@ async function cmdLink(args, ctx) {
   if (positionals.length !== 2) throw new UserError('link needs two ids: fixledger link FB-031 FB-007 (the new item, then the existing one)');
   const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
-  const { target, wasStatus, removed } = await mutate(root, ctx, (doc) => linkItems(doc, positionals[0], positionals[1], at, { force: Boolean(values.force) }));
+  const { target, wasStatus, removed, willRegress } = await mutate(root, ctx, (doc) => linkItems(doc, positionals[0], positionals[1], at, { force: Boolean(values.force) }));
   ctx.out(`${removed.id} merged into ${target.id}: raised ${ordinal(target.raised)} time (${reraiseNote(target, wasStatus)}).`);
+  if (willRegress) ctx.out(ctx.paint('yellow', `warning: ${target.id} was verified, so this marks it "regressed (reported)": the user is saying it is broken again. If ${removed.id} was praise or a different request, undo it with: fixledger split ${target.id} "${removed.text.replace(/"/g, '\\"')}"`));
+  return 0;
+}
+
+async function cmdSplit(args, ctx) {
+  const { values, positionals } = parse('split', args, { ...WRITE_OPTS });
+  const e = early('split', values, ctx);
+  if (e !== null) return e;
+  if (positionals.length !== 2) throw new UserError('split needs an item id and the wording: fixledger split FB-007 "The - button does nothing"');
+  const { root } = locate(values, ctx, { write: true });
+  const at = nowIso(ctx.io.env);
+  const { item, fresh } = await mutate(root, ctx, (doc) => splitItem(doc, positionals[0], positionals[1], at));
+  ctx.out(`${fresh.id} created from the wording merged into ${item.id}: "${fresh.text}". ${item.id} is now ${item.status}, raised ${ordinal(item.raised)} time. Adding that wording again will not merge it into ${item.id}.`);
   return 0;
 }
 
@@ -1056,8 +1094,9 @@ async function cmdVerify(args, ctx) {
       build = day;
       for (let n = 2; taken.has(build); n += 1) build = `${day}-${n}`;
     }
-    const total = doc.items.filter((i) => i.check && i.status !== 'wontfix').length;
-    if (!json) ctx.out(ctx.paint('bold', `${dry ? 'Dry run: ' : ''}Verifying ${plural(total, 'check')} for build "${build}"${dry ? ' (nothing will run)' : ''}`));
+    const total = selectItems(doc, values.only).filter((i) => i.check && i.status !== 'wontfix').length;
+    const partial = values.only?.length ? ' (--only: not recorded as a build)' : '';
+    if (!json) ctx.out(ctx.paint('bold', `${dry ? 'Dry run: ' : ''}Verifying ${plural(total, 'check')} for build "${build}"${partial}${dry ? ' (nothing will run)' : ''}`));
     const run = await verify(doc, {
       root,
       build,
@@ -1188,6 +1227,7 @@ const COMMANDS = {
   withdraw: cmdWithdraw,
   link: cmdLink,
   new: cmdNew,
+  split: cmdSplit,
   remove: cmdRemove,
   demo: cmdDemo,
 };

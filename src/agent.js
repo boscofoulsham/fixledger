@@ -53,8 +53,15 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    "make the font bigger" (it is not a repeat of it; the label is on the new line only), and "list item" is not "list". "shares only: word" means weak evidence. If the right
    item is not listed, run \`fixledger triage --more\` and \`fixledger list\` before choosing "new". Do not
    start work while \`fixledger triage\` lists items. A duplicate you spot later can still be merged with
-   \`fixledger link\`. Only a line carried over word for word is merged automatically; every other plausible repeat is
-   added with a "?" and candidates for you to decide.
+   \`fixledger link\`. Only the same sentence is merged automatically: the same words in the same order, ignoring
+   case, spacing, accents and plain punctuation (. , ; : ! ? quotes). Every symbol, emoji, digit and currency sign
+   counts, so "+" and "-", a thumbs-up and a thumbs-down, "10%" and "£10" are different requests, and the same
+   line under a different heading ("iPhone" and "Android") is a different request too (candidates say "same text,
+   different section"). Every other plausible repeat is added with a "?" and candidates for you to decide.
+   A line of praise about a verified item ("dark mode 😍😍", "paid ✅") is listed as "confirmed working"; if one
+   is added as an item instead, remove it, and never link it: \`link\` onto a verified item marks it regressed.
+   If a merge was wrong (by \`add\` or \`link\`), undo it: \`fixledger split FB-007 "<the merged wording>"\` makes
+   that wording its own item again, restores FB-007, and later pastes of it will not merge into FB-007.
 4. Reversals and withdrawals. If the user asks for the opposite of something already tracked ("remove
    the round-end sound" after "add a round-end sound"), the old item would fail on every build once you
    implement it. Record it: \`fixledger supersede FB-050 FB-026\` (FB-050 is the new request). If the user

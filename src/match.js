@@ -176,19 +176,34 @@ export function stem(raw) {
 }
 
 /**
- * The text reduced to its words in order: lower case, no accents, no punctuation, no emoji. Two texts with the
- * same key are the same sentence; this is the only thing that merges automatically.
+ * What "the same sentence" means: the text with case, spacing, trailing sentence punctuation, plain punctuation
+ * (. , ; : ! ? quotes, brackets, apostrophes) and accents folded. Nothing else is folded: every symbol, emoji,
+ * digit, sign and currency mark counts ("+" is not "-", "10%" is not "£10", a thumbs-up is not a thumbs-down,
+ * "£ instead of $" is not "$ instead of £"). Two texts with the same key merge automatically; nothing else does.
  * @param {string} text
  */
 export function identityKey(text) {
   return text
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .normalize('NFD')
+    .replace(/(?<=\p{L})\p{M}+/gu, '')
+    .normalize('NFC')
     .toLowerCase()
+    .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')
+    .replace(/\uFE0F/g, '')
     .replace(/[’'`]/g, '')
-    .replace(/(?:\p{Extended_Pictographic}|\uFE0F|\u200D|[\u{1F3FB}-\u{1F3FF}])+/gu, ' ')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/(?<!\d)[.,;:](?=\s|$)|[.,;:](?!\d)|[!?"“”‘()[\]{}…]+/gu, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * The symbols and emoji of a text, in order ("+", "£", "%", a thumbs-up): what the word comparison cannot see.
+ * Hyphens inside words and plain punctuation do not count. @param {string} text
+ * @returns {string[]}
+ */
+export function symbolsOf(text) {
+  return [...text.normalize('NFC').replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-').replace(/(?<=\p{L})-(?=\p{L})/gu, ' ').replace(/(?<=\d)[.,](?=\d)/g, '')]
+    .filter((ch) => ch !== '\u200D' && ch !== '\uFE0F' && !/[\p{L}\p{N}\p{M}\s'’`.,;:!?"“”‘()[\]{}…]/u.test(ch));
 }
 
 const ANTONYMS = ANTONYM_PAIRS.map(([a, b]) => [stem(a), stem(b)]);
@@ -516,6 +531,9 @@ export function compare(textA, textB, opts = {}) {
   if (opts.tagsA && opts.tagsB && opts.tagsA.some((t) => opts.tagsB?.includes(t))) raw += TAG_BONUS;
   raw = Math.min(1, raw);
 
+  const symA = symbolsOf(textA);
+  const symB = symbolsOf(textB);
+  if (symA.join('') !== symB.join('')) blockers.push(`${symA.length > 0 && symB.length > 0 ? 'different symbols or emoji' : 'symbols or emoji on one side only'} (${symA.join(' ') || 'none'} vs ${symB.join(' ') || 'none'})`);
   const opp = oppositeWords(A, B);
   if (opp) blockers.push(`opposite words (${opp})`);
   // Words matched only by edit distance may be different words (dairy/diary): never automatic.
@@ -559,7 +577,7 @@ export function compare(textA, textB, opts = {}) {
 
   // Only blockers that say "this is probably a different request" lower the rank; differing
   // numbers/quotes/scope words stop AUTO but leave the candidate where it ranks.
-  const hard = blockers.some((b) => /^(opposite|different platforms|different word order)/.test(b));
+  const hard = blockers.some((b) => /^(opposite|different platforms|different word order|different symbols)/.test(b));
   const score = Math.round((hard ? raw * BLOCKER_PENALTY : raw) * 1000) / 1000;
   // Automatic only for the same sentence (identityKey); every other pair is for a person or agent to judge.
   const key = identityKey(textA);

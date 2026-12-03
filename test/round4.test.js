@@ -66,7 +66,8 @@ describe('H1: a non-empty line is dropped only if it is blank, punctuation, emoj
     assert.equal(p.items.length, 4);
     assert.equal(p.items[0].unsure, undefined);
     assert.match(p.items[1].unsure, /tick/);
-    assert.equal(p.items[2].unsure, undefined);
+    // a short remark with an emoji and no request in it is flagged (it may be a reaction), never dropped
+    assert.match(p.items[2].unsure, /emoji/);
   });
   test('a ticked box is dropped only when its text is an exact confirmation', () => {
     assert.deepEqual(texts('- [x] add an undo button\n- [x] the export button\n- [x] login works\n- other request here\n'), ['add an undo button', 'the export button', 'other request here']);

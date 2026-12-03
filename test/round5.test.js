@@ -57,8 +57,9 @@ describe('H1: a line that reads as a request is never turned into a tag', () => 
 // ------------------------------------------------------------------------------------------------ H2
 
 describe('H2: only the same sentence is merged automatically', () => {
-  test('identityKey ignores case, punctuation, whitespace, emoji and quote marks only', () => {
-    assert.equal(identityKey('  The Dial,  is slow!! 🙂'), identityKey('the dial is slow'));
+  test('identityKey ignores case, punctuation, whitespace and quote marks only (round 6: not symbols or emoji)', () => {
+    assert.equal(identityKey('  The Dial,  is slow!! '), identityKey('the dial is slow'));
+    assert.notEqual(identityKey('The dial is slow 🙂'), identityKey('the dial is slow'));
     assert.equal(identityKey("Don't crash"), identityKey('dont crash'));
     assert.notEqual(identityKey('the dial is slow'), identityKey('the slow dial is'));
   });
@@ -99,9 +100,9 @@ describe('H2: only the same sentence is merged automatically', () => {
     assert.equal(list.length, 2);
     assert.equal(byText(list, 'Seat map does not load on Safari').raised, 1);
   });
-  test('the same sentence with other case, punctuation and an emoji is merged as a repeat', async () => {
+  test('the same sentence with other case and punctuation is merged as a repeat', async () => {
     const dir = await verified(['Seat map does not load on Safari']);
-    await cli(['add', '-'], { cwd: dir, input: '- seat map does not load on safari!! 🙁\n' });
+    await cli(['add', '-'], { cwd: dir, input: '- seat map does not load on safari!!\n' });
     const list = await items(dir);
     assert.equal(list.length, 1);
     assert.equal(list[0].raised, 2);

@@ -39,3 +39,9 @@ First release.
 - `add` prints every skipped and flagged line, also without `--dry-run`.
 - screensweep: `--text-visible` fails when the report lists a contrast issue quoting the text; an unknown `--no-issue` id is an error listing the valid ids (`--allow-unknown-id` to accept); results say how old the report is, and `verify` warns when it is older than the last claim.
 - `triage` shows candidate labels together with "shares only" for floor candidates.
+- Round 6: the identity used for automatic merging keeps every symbol, emoji, digit, sign and currency mark (only case, spacing, accents, apostrophes and plain punctuation are folded); pairs that differ only in symbols are labelled `different symbols or emoji`. The same line under a different section heading is never merged automatically (two items inside one list, flagged "same text, different section"; a triage candidate across builds), and an in-list merge under the same heading is recorded in the item's history.
+- New `fixledger split FB-007 "wording"` undoes a wrong merge (restores the status and raise count, makes the wording its own item, and remembers it so it is not merged again); `link` onto a verified item warns and prints the split command.
+- Praise about a verified item ("dark mode 😍😍", "paid ✅") is listed as "confirmed working", not offered as a repeat.
+- Parser: a leading emoji that is not a bullet glyph is kept; media placeholders, closing phrases at the end of a chat line and build-title lines are skipped; short emoji remarks, bracketed labels and mostly-capitals labels are flagged; `✨ New` is a heading.
+- `add` decodes UTF-16 and refuses binary input; `verify --only` counts only the selected checks and says the run is not recorded; the unknown screensweep id warning leads the PASS line.
+- Tests use port 0 and private temporary directories, so suites can run side by side.

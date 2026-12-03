@@ -639,7 +639,7 @@ function runScreensweep(check, ctx) {
     // and the check id is one the report could have produced.
     if (noScreens) return { outcome: 'skip', detail: `${rel} lists no screens, so it cannot confirm that ${check.route} was swept (empty or not a screensweep report)` };
     if (screens.length === 0) return { outcome: 'skip', detail: `report does not cover ${check.route}${check.state ? `:${check.state}` : ''}` };
-    return { outcome: 'pass', detail: `no "${check.noIssue}" issue on ${check.route}${note}${unknown ? ` (WARNING: ${unknown})` : ''}${age}` };
+    return { outcome: 'pass', detail: `${unknown ? `WARNING: ${unknown}. ` : ''}no "${check.noIssue}" issue on ${check.route}${note}${age}` };
   }
   // text visible
   if (noScreens) return { outcome: 'skip', detail: `${rel} lists no screens, so it cannot confirm visible text` };

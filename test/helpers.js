@@ -63,17 +63,16 @@ export function spawnCli(args, { cwd, input, env = {} } = {}) {
   });
 }
 
-/** Local HTTP server on a port in 47300-47399. handler(req,res). */
+/** Local HTTP server on a free port chosen by the OS. handler(req,res). */
 export async function serve(handler) {
   const server = http.createServer(handler);
-  for (let port = 47300; port <= 47399; port++) {
-    const ok = await new Promise((resolve) => {
-      server.once('error', () => resolve(false));
-      server.listen(port, '127.0.0.1', () => resolve(true));
-    });
-    if (ok) return { server, port, url: `http://127.0.0.1:${port}`, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
-  }
-  throw new Error('no free port in 47300-47399');
+  // port 0: the OS picks a free one, so test runs on one machine (Node 22 and 24 side by side) cannot collide
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+  return { server, port, url: `http://127.0.0.1:${port}`, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
 }
 
 /** A project dir with an initialised ledger. */
