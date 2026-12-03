@@ -49,6 +49,23 @@ describe('match: distinct but similar items are NOT merged', () => {
   }
 });
 
+describe('match: opposite-word veto does the work on long near-identical texts', () => {
+  const long = 'on the recipe detail screen when the device is rotated into landscape orientation and the keyboard is open';
+  for (const [a, b] of [['bigger', 'smaller'], ['show', 'hide'], ['enable', 'disable'], ['increase', 'decrease']]) {
+    test(`${a} vs ${b}`, () => {
+      const r = similarity(`${a} the title ${long}`, `${b} the title ${long}`);
+      assert.equal(r.score, 0);
+      assert.match(r.veto ?? '', /opposite words/);
+    });
+  }
+  test('without the opposite words the same long texts do match', () => {
+    assert.ok(similarity(`show the title ${long}`, `display the title ${long}`).score >= DEFAULT_THRESHOLD);
+  });
+  test('an opposite word on only one side is fine when the other side has neither', () => {
+    assert.ok(similarity(`show the title ${long}`, `the title ${long}`).score >= DEFAULT_THRESHOLD);
+  });
+});
+
 describe('match: scale', () => {
   test('a 40-item list against 500 existing items is instant', () => {
     const existing = Array.from({ length: 500 }, (_, i) => ({ id: `FB-${i}`, text: `Make widget number${i} behave better in area${i % 17}` }));
