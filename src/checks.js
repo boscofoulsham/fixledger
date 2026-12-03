@@ -398,15 +398,15 @@ async function runHttp(check, ctx) {
 
 // ---------------------------------------------------------------- screensweep
 
-// Minimal report.json schema this check reads (documented in the README). Anything else in
-// the file is ignored. Field aliases are accepted so a richer screensweep report still works.
+// Subset of report.json this check reads (documented in the README). Everything else is ignored.
+// Shape as written by screensweep 0.1.0 (read from its src/report.js and src/sweep.js, 3 Dec 2026):
 //   {
-//     "generatedAt": "2026-12-03T10:00:00Z",                   // optional
-//     "screens": [ { "route": "/settings", "state": "dark-small-default",
-//                    "texts": ["Settings", "Save"] } ],        // optional; lists what was swept
-//     "issues":  [ { "check": "overflow", "route": "/settings", "state": "dark-small-default",
-//                    "severity": "high", "message": "..." } ]
+//     "screens": [ { "screen": "Settings", "path": "/settings", "state": "dark/small/default-text" } ],
+//     "issues":  [ { "check": "overflow", "path": "/settings", "state": "dark/small/default-text",
+//                    "severity": "high", "message": "...", "isNew": true } ]
 //   }
+// "route" is accepted as an alias for "path", and screens may carry "texts": [...] (screensweep
+// does not write it) so that --text-visible can work with other producers.
 
 /** @param {any} v */
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -471,11 +471,15 @@ function runScreensweep(check, ctx) {
     return { outcome: 'pass', detail: `no "${check.noIssue}" issue on ${check.route}${cov}` };
   }
   // text visible
-  if (!hasScreenList) return { outcome: 'skip', detail: 'report has no screens[] with texts, cannot confirm visible text' };
+  if (!hasScreenList) return { outcome: 'skip', detail: 'report has no screens[], cannot confirm visible text' };
   const want = String(check.textVisible);
+  let anyText = false;
   for (const s of screens) {
-    const texts = [].concat(pick(s, ['texts', 'visibleText', 'text']) ?? []);
-    if (texts.some((t) => String(t).includes(want))) return { outcome: 'pass', detail: `text ${JSON.stringify(want)} visible on ${check.route}` };
+    const raw = pick(s, ['texts', 'visibleText', 'text']);
+    if (raw === undefined) continue;
+    anyText = true;
+    if ([].concat(raw).some((t) => String(t).includes(want))) return { outcome: 'pass', detail: `text ${JSON.stringify(want)} visible on ${check.route}` };
   }
+  if (!anyText) return { outcome: 'skip', detail: 'this report does not record page text (screensweep reports do not); use --no-issue instead' };
   return { outcome: 'fail', detail: `text ${JSON.stringify(want)} not visible on ${check.route}` };
 }

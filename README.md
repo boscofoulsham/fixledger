@@ -136,7 +136,7 @@ Run `fixledger <command> --help` for every option. Global: `-C, --dir <path>`, `
 | `--cmd "npm test -- -t star"` | the command exits 0 (default timeout 120 s, run in the ledger's directory) |
 | `--grep "src/**/*.html" --contains "re"` / `--not-contains "re"` | the regex is found in at least one matched file (`--all`: every file) / is absent from every matched file. `-i` ignores case. A glob that matches no files **fails** (typo safety) unless `--allow-no-files` with `--not-contains`. |
 | `--http URL --expect-status 200 --body-contains "ok"` | GET returns that status (default 200, `2xx` allowed) and the body contains (`--body-contains`, repeatable) or lacks (`--body-not-contains`) the text. Timeout 10 s. |
-| `--screensweep /settings:dark --no-issue overflow` or `--text-visible "Save"` | the screensweep `report.json` has no such issue for that route (and state) / shows the text. A missing or non-covering report is **skipped**, never a silent pass. |
+| `--screensweep /settings:dark --no-issue overflow` or `--text-visible "Save"` | the screensweep `report.json` has no such issue for that route (and state) / shows the text (needs a report that records page text; screensweep's does not, so that form is skipped). A missing or non-covering report is **skipped**, never a silent pass. |
 
 **Statuses**
 
@@ -182,21 +182,23 @@ Commit `.fixledger/ledger.json` and `LEDGER.md`; the lock file is git-ignored by
 - **Tested on Linux only** (Node 22 and 24 in CI). The timeout kills the whole process group, which relies on POSIX behaviour; Windows and macOS are not verified. `cmd` checks use the platform shell.
 - **Not a sandbox.** `cmd` checks run with your permissions. A catastrophic regex in a `grep` check can hang `verify`; only `cmd` and `http` checks have timeouts.
 - **`http` checks** are plain GET: no headers, auth or cookies; redirects are followed; at most 2 MB of body is read; `HTTP_PROXY` is not used.
-- **screensweep integration** reads a minimal documented subset of `report.json` (below) and tolerates a few field aliases. It has been tested against fixtures, not against a real screensweep run by the author (its schema was not published when this was written).
+- **screensweep integration** reads a small subset of `report.json` (below). It has been tested against fixtures shaped like screensweep's report, not against a real screensweep run.
 - **Agent files.** `init --agent` follows the documented formats: [Claude Code skills](https://code.claude.com/docs/en/skills) (`.claude/skills/<name>/SKILL.md` with optional `name`/`description` frontmatter) and [AGENTS.md](https://agents.md) (plain Markdown at the repo root). Whether a given agent loads them and then follows the rules is up to that agent and has not been verified. Claude Code reads `CLAUDE.md` for project memory; fixledger does not write that file.
 - **Locking** is advisory and uses a lock file; network file systems were not tested.
 - Dates and default build labels come from the local clock.
 
 ### screensweep report.json subset
 
+The fields fixledger reads, in the shape written by screensweep 0.1.0 (taken from its source, not from a run of the published tool):
+
 ```json
 {
-  "screens": [{ "route": "/settings", "state": "dark-small-default", "texts": ["Settings", "Save changes"] }],
-  "issues":  [{ "check": "overflow", "route": "/settings", "state": "dark-small-default", "message": "Title is clipped" }]
+  "screens": [{ "screen": "Settings", "path": "/settings", "state": "dark/small/default-text" }],
+  "issues":  [{ "check": "overflow", "path": "/settings", "state": "dark/small/default-text", "message": "Title is clipped" }]
 }
 ```
 
-`screens` is optional but lets fixledger tell "no issue" from "not swept". A requested state matches when all its `-`-separated words appear in the report's state (`dark` matches `dark-small-default`). Default path `.screensweep/report.json`, override with `--report`.
+`screens` lets fixledger tell "no issue" from "not swept" (not swept is skipped). A requested state matches when all its words (split on `-` and `/`) appear in the report's state, so `dark` matches `dark/small/default-text` (note `large` matches both the large viewport and large text). `route` is accepted as an alias of `path`. `--text-visible` needs a `texts` array on the screens; screensweep does not write one, so with its reports that check is skipped. Default path `.screensweep/report.json`, override with `--report`.
 
 ## Contributing
 

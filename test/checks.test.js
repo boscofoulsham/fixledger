@@ -260,6 +260,28 @@ describe('screensweep check', () => {
     assert.equal((await s({ route: '/settings', state: 'dark', textVisible: 'Save changes' })).outcome, 'pass');
     assert.equal((await s({ route: '/settings', state: 'light', textVisible: 'Save changes' })).outcome, 'fail');
   });
+  test('real screensweep report shape: path/screen/state with slashes, no texts', async () => {
+    const d = tmpDir();
+    write(d, {
+      '.screensweep/report.json': JSON.stringify({
+        tool: 'screensweep',
+        reportVersion: 1,
+        screens: [
+          { screen: 'Settings', path: '/settings', state: 'dark/small/default-text', screenshot: 'a.png' },
+          { screen: 'Settings', path: '/settings', state: 'light/large/large-text', screenshot: 'b.png' },
+        ],
+        issues: [{ id: 1, check: 'overflow', screen: 'Settings', path: '/settings', state: 'dark/small/default-text', severity: 'high', message: 'clipped', isNew: false }],
+      }),
+    });
+    const r = (o) => run({ type: 'screensweep', ...o }, d);
+    assert.equal((await r({ route: '/settings', state: 'dark', noIssue: 'overflow' })).outcome, 'fail');
+    assert.equal((await r({ route: '/settings', state: 'light', noIssue: 'overflow' })).outcome, 'pass');
+    assert.equal((await r({ route: '/settings', state: 'dark/small', noIssue: 'overflow' })).outcome, 'fail');
+    assert.equal((await r({ route: '/settings', noIssue: 'tap-target' })).outcome, 'pass');
+    const t = await r({ route: '/settings', textVisible: 'Save' });
+    assert.equal(t.outcome, 'skip');
+    assert.match(t.detail, /does not record page text/);
+  });
   test('missing report degrades to skip', async () => {
     const r = await run({ type: 'screensweep', route: '/', noIssue: 'overflow' }, tmpDir());
     assert.equal(r.outcome, 'skip');
