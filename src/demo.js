@@ -103,9 +103,9 @@ export async function runDemo(o) {
     say('Give each item a check. Some are greps, one runs a script, one hits a URL. FB-007 and FB-010 get none.');
     await step(['check', 'FB-001', '--grep', 'index.html', '--contains', '<title>Recipe Box</title>']);
     await step(['check', 'FB-002', '--grep', 'index.html', '--contains', 'placeholder="Search recipes"']);
-    await step(['check', 'FB-003', '--grep', 'style.css', '--contains', 'min-height:\\s*44px']);
+    await step(['check', 'FB-003', '--grep', 'style.css', '--regex', '--contains', 'min-height:\\s*44px']);
     await step(['check', 'FB-004', '--grep', 'index.html', '--not-contains', 'id="debug-banner"']);
-    await step(['check', 'FB-005', '--grep', 'app.js', '--contains', '\\bml\\b']);
+    await step(['check', 'FB-005', '--grep', 'app.js', '--regex', '--contains', '\\bml\\b']);
     await step(['check', 'FB-006', '--grep', 'index.html', '--contains', 'id="print-btn"']);
     await step(['check', 'FB-008', '--cmd', 'node scripts/check-time.mjs']);
     await step(['check', 'FB-009', '--grep', 'index.html', '--contains', 'id="theme-toggle"']);
@@ -123,8 +123,13 @@ export async function runDemo(o) {
     o.out('(edited index.html: placeholder is now "Search"; added <button id="print-btn">)');
     o.out('');
 
-    say('The founder pastes the build 2 list. Items raised before are matched, not duplicated.');
+    say('The founder pastes the build 2 list. A clear repeat is merged; plausible repeats are added with a "?" for triage.');
     await step(['add', 'feedback-build-2.txt']);
+    say('Triage: FB-014 is the favourite star again (same request); the other two are new requests.');
+    await step(['triage']);
+    await step(['link', 'FB-014', 'FB-007']);
+    await step(['new', 'FB-012']);
+    await step(['new', 'FB-015']);
     await step(['verify', '--build', 'build-2', '--ci'], 1);
     await step(['report']);
   } finally {

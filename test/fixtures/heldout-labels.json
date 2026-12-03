@@ -1,0 +1,18 @@
+{
+  "_comment": "Hand labels for the held-out lists h1 and h2 (invented bike-share feedback, written after the matcher was tuned on b1..b4 and never used to tune it). Key 'hN.K' is the K-th item of list N; the value is the item it re-raises. Unlisted items are new, including the look-alikes h2.7 (Orb Watch vs Android Wear), h2.11 (10 vs 30 minutes), h2.15 (CSV vs PDF), h2.18 (opposite of h1.5), h2.19 (tablets vs small phones).",
+  "reRaises": {
+    "h2.1": "h1.1",
+    "h2.2": "h1.4",
+    "h2.3": "h1.5",
+    "h2.4": "h1.9",
+    "h2.5": "h1.10",
+    "h2.6": "h1.2",
+    "h2.8": "h1.12",
+    "h2.9": "h1.3",
+    "h2.10": "h1.8",
+    "h2.12": "h1.13",
+    "h2.13": "h1.14",
+    "h2.14": "h1.7",
+    "h2.16": "h1.16"
+  }
+}

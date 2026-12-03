@@ -16,9 +16,11 @@ describe('parser: markers', () => {
     ]);
   });
   test('checkbox lines, bare and after a bullet or number, record ticked state', () => {
-    const { items } = parseFeedback('- [ ] open one\n- [x] done one\n[X] bare ticked\n[ ] bare open\n1. [ ] numbered\n☐ glyph open\n☑ glyph ticked\n✓ tick glyph');
-    assert.deepEqual(items.map((i) => i.text), ['open one', 'done one', 'bare ticked', 'bare open', 'numbered', 'glyph open', 'glyph ticked', 'tick glyph']);
-    assert.deepEqual(items.map((i) => i.checked), [false, true, true, false, false, false, true, true]);
+    const { items, skipped } = parseFeedback('- [ ] open one\n- [x] done one\n[X] bare ticked\n[ ] bare open\n1. [ ] numbered\n☐ glyph open\n☑ glyph ticked\n✓ tick glyph');
+    assert.deepEqual(items.map((i) => i.text), ['open one', 'bare open', 'numbered', 'glyph open']);
+    assert.deepEqual(items.map((i) => i.checked), [false, false, false, false]);
+    // ticked boxes mean "done": they are confirmations, not requests, and are reported as skipped
+    assert.deepEqual(skipped.map((k) => k.reason), ['confirmation (ticked)', 'confirmation (ticked)', 'confirmation (ticked)', 'confirmation (ticked)']);
   });
   test('plain lines are items; bullets need a following space', () => {
     assert.deepEqual(texts('Make the logo bigger\n-5 degrees is wrong\n*bold* start\n1.5 seconds is too slow'), [
@@ -143,5 +145,76 @@ describe('parser helpers', () => {
   });
   test('clean', () => {
     assert.equal(clean('​ a   b\t'), 'a b');
+  });
+});
+
+describe('parser: title lines that name a round or build are not items', () => {
+  for (const t of ['Bike share app, round 1', 'Round 2', 'Feedback - build 3', 'Round 2 feedback', 'Notes, batch 4:']) {
+    test(t, () => {
+      const r = parseFeedback(`${t}\n\n- first real request\n- second real request`);
+      assert.deepEqual(r.items.map((i) => i.text), ['first real request', 'second real request']);
+      assert.equal(r.skipped[0].reason, 'intro');
+    });
+  }
+  test('a real request that mentions a version or round is kept', () => {
+    assert.deepEqual(parseFeedback('Update to version 2\nThe second round of animations is too slow\nBuild 3 crashes on launch').items.length, 3);
+  });
+});
+
+describe('parser: M2 headings and chat lines (reviewer repros)', () => {
+  const tagged = (t) => parseFeedback(t).items.map((i) => [i.text, i.tags]);
+  test('ALL CAPS and short unmarked lines before a list are headings, not items', () => {
+    assert.deepEqual(tagged('ONBOARDING\n- skip button does nothing\nstats page\n- chart is blank\nGeneral\n- fonts are small'), [
+      ['skip button does nothing', ['onboarding']],
+      ['chart is blank', ['stats-page']],
+      ['fonts are small', ['general']],
+    ]);
+  });
+  test('a heading resets the previous heading (items are not tagged with the section before)', () => {
+    const items = parseFeedback('## Settings\n- a toggle is broken\nGeneral\n- fonts are small').items;
+    assert.deepEqual(items.map((i) => i.tags), [['settings'], ['general']]);
+  });
+  test('"Feedback - build 3 (tested on Zpix 7 + iPhone)" and "ok round 4. mostly the same annoying stuff tbh" are not items', () => {
+    const a = parseFeedback('Feedback - build 3 (tested on Zpix 7 + iPhone)\n- real request one');
+    assert.deepEqual(a.items.map((i) => i.text), ['real request one']);
+    const b = parseFeedback('ok round 4. mostly the same annoying stuff tbh\n- real request two');
+    assert.deepEqual(b.items.map((i) => i.text), ['real request two']);
+    assert.equal(b.skipped[0].reason, 'chatter');
+  });
+  test('emoji-prefixed sections, emoji bullets, "N - " and "#N" markers', () => {
+    const r = parseFeedback('Few things after testing v0.4 on my phone 👇\n\n🐛 BUGS\n👉 Login with Glint spins forever\n✅ Signup flow works now, nice\n\nUI\n1 - Make the logo smaller\n#3 The empty state is blank');
+    assert.deepEqual(r.items.map((i) => [i.text, i.tags[0]]), [
+      ['Login with Glint spins forever', 'bugs'],
+      ['Make the logo smaller', 'ui'],
+      ['The empty state is blank', 'ui'],
+    ]);
+  });
+  test('"works now" notes are confirmations, with or without a tick glyph', () => {
+    for (const line of ['✅ Signup flow works now, nice', '✔️ Login fixed', '- The login works now', 'Search is working again now thanks', 'Fixed!']) {
+      const r = parseFeedback(`${line}\n- a real request`);
+      assert.deepEqual(r.items.map((i) => i.text), ['a real request'], line);
+    }
+  });
+  test('a real request that happens to contain a short title-like phrase is kept', () => {
+    assert.deepEqual(parseFeedback('Make the search faster\nFix the footer').items.map((i) => i.text), ['Make the search faster', 'Fix the footer']);
+  });
+  test('L9: version numbers are not split at the dot', () => {
+    const r = parseFeedback('- Version number still says 0.0.1');
+    assert.equal(r.items[0].text, 'Version number still says 0.0.1');
+  });
+});
+
+describe('parser: L5 no quadratic regex on long lines', () => {
+  test('"thanks" + 40 000 "!" + "1" on one line parses in well under a second', () => {
+    const line = `thanks${'!'.repeat(40000)}1`;
+    const t = Date.now();
+    const r = parseFeedback(`${line}\n- a real request`);
+    assert.ok(Date.now() - t < 500, `took ${Date.now() - t} ms`);
+    assert.equal(r.items.length, 2);
+  });
+  test('a 5 MB line of mixed punctuation does not hang', () => {
+    const t = Date.now();
+    parseFeedback(`ok${'. '.repeat(1_000_000)}x`);
+    assert.ok(Date.now() - t < 3000, `took ${Date.now() - t} ms`);
   });
 });

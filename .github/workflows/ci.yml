@@ -32,4 +32,5 @@ jobs:
           export PATH="$prefix/bin:$PATH"
           fixledger --version
           fixledger --help > /dev/null
-          fixledger demo --port 0 | tail -n 8
+          fixledger demo --port 0 > "$prefix/demo-output.txt"
+          tail -n 8 "$prefix/demo-output.txt"

@@ -1,8 +1,9 @@
 #!/bin/sh
-# Runs the scripted demo. Uses the fixledger on PATH if there is one, otherwise the repo copy.
+# Runs the scripted demo with the copy of fixledger in this repository (so the demo always matches
+# the code next to it). Falls back to a fixledger on PATH only if the repo copy is missing.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-if command -v fixledger >/dev/null 2>&1; then
-  exec fixledger demo "$@"
+if [ -f "$here/../bin/fixledger.js" ]; then
+  exec node "$here/../bin/fixledger.js" demo "$@"
 fi
-exec node "$here/../bin/fixledger.js" demo "$@"
+exec fixledger demo "$@"

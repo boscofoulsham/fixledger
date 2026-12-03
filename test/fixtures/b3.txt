@@ -1,0 +1,31 @@
+Feedback - build 3 (tested on Zpix 7 + iPhone)
+
+## Onboarding
+- [ ] skip button on onboarding still does nothing
+- [ ] Welcome screen copy is clipped on iPhone (3rd time asking!!)
+- [x] Progress dots size is fine now
+
+## Home
+- [ ] Streak counter resets to zero after logging - please fix, this is the core feature
+- [ ] habit cards unreadable in dark mode
+- [ ] Double tap logs a habit twice again
+- [ ] Sort habits by time of day (morning first)
+- [ ] Add habit button is too close to the nav bar
+
+## Stats
+- [ ] Weekly chart labels overlapping on small phones
+- [ ] Yearly view please
+- [ ] Completion % above 100% still
+- [ ] Add a monthly view
+- [ ] Red/green chart colours - colour-blind users can't distinguish
+
+## Settings
+- [ ] Privacy policy link broken (404)
+- [ ] Notifications should be off by default
+- [ ] Version label should read 1.0, not 0.0.1
+- [ ] Add a "Restore purchases" button
+- [ ] Add a "Delete account" confirmation dialog
+
+## Perf
+- [ ] Cold start is ~5s, needs to be under 2s
+- [ ] App crashes on rotate to landscape (stats page)

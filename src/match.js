@@ -1,124 +1,155 @@
-// Fuzzy matching of a new feedback item against existing ledger items.
+// Candidate ranking for "has this request been raised before?".
 //
-// Method (documented in the README):
-//   1. Normalise: lower-case, strip accents and apostrophes, split into words and numbers,
-//      drop stop words (including "still", "again", "please"), map a few spelling variants
-//      (color/colour, phone/mobile ...), and lightly stem plurals and -ing/-ed.
-//   2. Score = Dice coefficient of the two token sets: 2|A∩B| / (|A|+|B|).
-//   3. If BOTH sides have words the other lacks (a substitution rather than extra detail),
-//      the score is multiplied by SUBSTITUTION_PENALTY. Otherwise identical quoted phrases add 0.1.
-//   4. Hard vetoes (score 0): the two texts contain different numbers; both contain quoted
-//      phrases and the quoted phrases differ; or they contain opposite words
-//      (bigger/smaller, show/hide, add/remove ...).
-//   5. Matches when score >= threshold (default DEFAULT_THRESHOLD).
-// Missing a re-raise costs a duplicate item; a false merge hides a new request. The
-// settings therefore lean towards NOT merging.
+// Pure lexical matching cannot decide this reliably (measured on realistic lists: see README),
+// so there are two tiers:
+//   - AUTO:    only at high confidence, and only when nothing looks wrong (see `blockers`);
+//   - TRIAGE:  anything plausible is shown (top 3, with scores) for a human or agent to judge.
+//
+// Method:
+//   1. Normalise: fold case and accents, phrases ("log in", "cut off", "doesn't work") to one
+//      token, British to American spelling, light stemming, a small documented synonym table, number words
+//      and units, stop words (including "still", "again", "please").
+//   2. Weight words by rarity in the ledger (IDF, floor 0.4), so "skip button onboarding" counts
+//      for more than "the app".
+//   3. Tolerate typos: words of 5+ letters within one edit (9+ letters: two) match at 0.85.
+//   4. score = 0.5 * Dice + 0.5 * containment (shared weight over the smaller side), +0.04 when
+//      the items share a heading tag. Numbers and quotes only rank; they never delete a candidate.
+//   5. `blockers` stop AUTO (and lower the rank by 20%): opposite words (bigger/smaller, on/off,
+//      loud/quiet...), negation of a shared word ("don't show" vs "show"), different platforms
+//      (iPhone vs Android), disjoint numbers, disjoint quoted text, swapped word order, and scope
+//      words ("only", "either", "another") on one side.
+//   6. AUTO needs: no blockers, score >= AUTO_THRESHOLD, >= 3 shared words (or identical text),
+//      one side fully contained in the other, and the extra words under 40% of the larger side.
+// A candidate needs score >= TRIAGE_THRESHOLD to be shown at all.
 
-export const DEFAULT_THRESHOLD = 0.75;
-export const SUBSTITUTION_PENALTY = 0.85;
+export const AUTO_THRESHOLD = 0.75;
+export const TRIAGE_THRESHOLD = 0.3;
+export const MAX_CANDIDATES = 3;
+const BLOCKER_PENALTY = 0.8;
+const FUZZY_WEIGHT = 0.85;
+const TAG_BONUS = 0.04;
+const MAX_EXTRA_FRACTION = 0.4;
 
 const STOP = new Set(
   (
     'a an the to of in on at for with and or but is are was were be been being it its this that these those ' +
     'there here i me my we our you your they them their he she him her so as by from into than then too very just ' +
-    'also should would could can will shall must might may do does did done please pls still again yet already ' +
+    'should would could can will shall must might may do does did done please pls still again yet already ' +
     'now currently really actually somehow bit little need needs needed want wants like get gets got ' +
-    'make makes made ensure sure it s px'
+    'make makes made ensure sure s px up out per it lol tbh imo basically kinda kind sort ' +
+    'when what which who how if about over under after before above below near'
   ).split(' '),
 );
+// Words that look like stop words but carry meaning here are handled before this table is used
+// (opposites on/off, up/down, over/under, before/after) or kept as content (see KEEP).
+const KEEP = new Set(['after', 'before', 'over', 'under', 'above', 'below', 'up', 'out', 'on', 'off']);
+for (const w of KEEP) STOP.delete(w);
+// Prepositions are still too common to rank on, so they are dropped from the *scored* tokens
+// but kept for opposite-word detection.
+const SCORE_STOP = new Set([...STOP, 'on', 'off', 'up', 'out', 'over', 'under', 'above', 'below', 'after', 'before', 'down', 'in']);
 
-const SPELLING = {
-  color: 'colour',
-  colors: 'colour',
-  colours: 'colour',
-  center: 'centre',
-  centered: 'centre',
-  centred: 'centre',
-  centering: 'centre',
-  gray: 'grey',
-  phone: 'mobile',
-  phones: 'mobile',
-  iphone: 'mobile',
-  android: 'mobile',
-  btn: 'button',
-  bg: 'background',
-  img: 'image',
-  pic: 'image',
-  picture: 'image',
-  favorite: 'favourite',
-  favorites: 'favourite',
-  favourites: 'favourite',
-  organise: 'organize',
-  behaviour: 'behavior',
-  grayed: 'grey',
-  bigger: 'larger',
-  big: 'large',
+const NEGATION = new Set(['not', 'no', 'never', 'dont', 'doesnt', 'didnt', 'isnt', 'arent', 'wasnt', 'cant', 'cannot', 'wont', 'shouldnt', 'without', 'nothing', 'nor']);
+// Scope-changing words: if one side has one and the other lacks it the requests differ in scope.
+const SCOPE = new Set(['only', 'either', 'also', 'instead', 'another', 'other', 'else', 'different', 'except', 'rest', 'new']);
+
+// Phrase normalisation applied to the folded text, in order.
+const PHRASES = [
+  [/\b(?:doesnt|does not|dont|do not|isnt|is not|not|never|wont|will not|stopped)\s+(?:work(?:ing)?|do anything|function(?:ing)?|respond(?:ing)?|do a thing)\b/g, ' broken '],
+  [/\b(?:does|do|did) nothing\b|\bnothing happens\b|\bnot do anything\b|\bis dead\b|\bunresponsive\b/g, ' broken '],
+  [/\b(?:cant|cannot|can not|unable to|hard to)\s+(?:read|see)\b/g, ' unreadable '],
+  [/\bcut off\b|\bcut-off\b|\bcutoff\b/g, ' clipped '],
+  [/\blog ?in\b|\bsign ?in\b/g, ' login '],
+  [/\blog ?out\b|\bsign ?out\b/g, ' logout '],
+  [/\bsign ?up\b/g, ' signup '],
+  [/\bnav bar\b|\bnavigation bar\b|\btab bar\b|\bnavbar\b/g, ' nav '],
+  [/\bcold start\b|\bstart ?up\b|\blaunch time\b/g, ' open '],
+  [/\bcolou?r ?blind\b/g, ' colorblind '],
+  [/\bfont size\b/g, ' font '],
+  [/\bun-?log(?:s|ged)?\b/g, ' unlog '],
+  [/%/g, ' percent '],
+];
+
+// Small, domain-agnostic synonym table (post-stem). First column maps to the second.
+const SYNONYMS = {
+  clip: 'clipped', truncate: 'clipped', crop: 'clipped', cutoff: 'clipped',
+  copy: 'text', wording: 'text',
+  bug: 'broken', fail: 'broken', wrong: 'broken', incorrect: 'broken', glitchy: 'broken', busted: 'broken',
+  click: 'tap', press: 'tap', touch: 'tap',
+  launch: 'open', boot: 'open', start: 'open', startup: 'open',
+  navigation: 'nav', tabbar: 'nav',
+  typeface: 'font', fontsize: 'font',
+  laggy: 'slow', lag: 'slow', sluggish: 'slow', slowly: 'slow',
+  display: 'show', say: 'show', appear: 'show',
+  percentage: 'percent',
+  zero: '0',
+  big: 'large', bigger: 'large', larger: 'large', huge: 'large', enlarge: 'large',
+  tiny: 'small', smaller: 'small', shrink: 'small',
+  phone: 'mobile', phones: 'mobile', smartphone: 'mobile',
+  iphone: 'ios', iphones: 'ios', pixel: 'android', samsung: 'android',
+  browser: 'web', website: 'web',
+  quiet: 'quiet', loud: 'loud', soft: 'quiet',
+  haptic: 'haptic', haptics: 'haptic',
+  seconds: 'second', secs: 'second', sec: 'second', s: 'second', minutes: 'minute', mins: 'minute', min: 'minute',
+  picture: 'image', pic: 'image', photo: 'image', img: 'image',
+  btn: 'button', bg: 'background',
+  correct: 'fix', repair: 'fix',
+  remove: 'delete', erase: 'delete',
+  grey: 'gray',
 };
 
 const ANTONYM_PAIRS = [
-  ['larger', 'smaller'],
-  ['large', 'small'],
-  ['bigger', 'smaller'],
-  ['increase', 'decrease'],
-  ['show', 'hide'],
-  ['shown', 'hidden'],
-  ['visible', 'hidden'],
-  ['add', 'remove'],
-  ['add', 'delete'],
-  ['enable', 'disable'],
-  ['left', 'right'],
-  ['top', 'bottom'],
-  ['up', 'down'],
-  ['open', 'close'],
-  ['light', 'dark'],
-  ['more', 'less'],
-  ['before', 'after'],
-  ['first', 'last'],
-  ['on', 'off'],
-  ['start', 'stop'],
-  ['faster', 'slower'],
-  ['higher', 'lower'],
-  ['wider', 'narrower'],
-  ['taller', 'shorter'],
-  ['login', 'logout'],
-  ['signin', 'signout'],
-  ['sort', 'unsort'],
-  ['lock', 'unlock'],
-  ['expand', 'collapse'],
-  ['mute', 'unmute'],
-  ['allow', 'block'],
-  ['accept', 'reject'],
-  ['import', 'export'],
-  ['upload', 'download'],
-  ['prev', 'next'],
-  ['previous', 'next'],
-  ['earlier', 'later'],
-  ['min', 'max'],
-  ['minimum', 'maximum'],
-  ['inline', 'block'],
+  ['large', 'small'], ['increase', 'decrease'], ['show', 'hide'], ['visible', 'hidden'], ['add', 'delete'],
+  ['enable', 'disable'], ['left', 'right'], ['top', 'bottom'], ['up', 'down'], ['open', 'close'],
+  ['light', 'dark'], ['more', 'less'], ['before', 'after'], ['first', 'last'], ['on', 'off'],
+  ['start', 'stop'], ['fast', 'slow'], ['high', 'low'], ['wide', 'narrow'], ['tall', 'short'],
+  ['login', 'logout'], ['lock', 'unlock'], ['expand', 'collapse'], ['mute', 'unmute'], ['allow', 'block'],
+  ['accept', 'reject'], ['import', 'export'], ['upload', 'download'], ['prev', 'next'], ['previous', 'next'],
+  ['early', 'late'], ['min', 'max'], ['minimum', 'maximum'], ['inline', 'block'], ['loud', 'quiet'],
+  ['over', 'under'], ['above', 'below'], ['log', 'unlog'], ['sunday', 'monday'], ['true', 'false'],
+  ['yes', 'no'], ['always', 'never'], ['everywhere', 'nowhere'], ['public', 'private'], ['in', 'out'],
+  ['sort', 'unsort'], ['bold', 'italic'], ['red', 'green'], ['blue', 'green'], ['blue', 'red'],
+  ['weekly', 'monthly'], ['weekly', 'yearly'], ['monthly', 'yearly'], ['daily', 'weekly'], ['daily', 'monthly'],
+  ['png', 'heic'], ['png', 'jpg'], ['jpg', 'heic'], ['english', 'french'], ['english', 'german'], ['french', 'german'],
 ];
 
-/** @param {string} w */
-export function stem(w) {
-  let s = SPELLING[w] ?? w;
-  if (/^\d/.test(s)) return s;
-  if (s.length > 4 && s.endsWith('ies')) s = `${s.slice(0, -3)}y`;
-  else if (s.length > 5 && s.endsWith('ing')) s = s.slice(0, -3);
-  else if (s.length > 4 && s.endsWith('ed')) s = s.slice(0, -2);
-  else if (s.length > 3 && s.endsWith('s') && !s.endsWith('ss') && !s.endsWith('us')) s = s.slice(0, -1);
-  if (s.length > 3 && /([^aeiou])\1$/.test(s) && !s.endsWith('ll') && !s.endsWith('ss')) s = s.slice(0, -1);
-  return SPELLING[s] ?? s;
+const PLATFORM = {
+  ios: 'ios', android: 'android', ipad: 'ipad', tablet: 'tablet', desktop: 'desktop', web: 'web',
+  mac: 'mac', windows: 'windows', linux: 'linux', mobile: 'mobile', watch: 'watch', tv: 'tv',
+};
+const SPECIFIC_PLATFORMS = new Set(['ios', 'android', 'ipad', 'tablet', 'desktop', 'web', 'mac', 'windows', 'linux', 'watch', 'tv']);
+const NON_MOBILE = new Set(['desktop', 'web', 'mac', 'windows', 'linux', 'tv']);
+
+/** British to American spelling and light stemming of one word. */
+export function stem(raw) {
+  let w = raw;
+  if (/^\d/.test(w)) return w;
+  if (SYNONYMS[w]) w = SYNONYMS[w];
+  if (w.length >= 5 && w.endsWith('our')) w = `${w.slice(0, -3)}or`;
+  if (w.length > 5 && w.endsWith('isation')) w = `${w.slice(0, -7)}ization`;
+  else if (w.length > 4 && w.endsWith('ise')) w = `${w.slice(0, -3)}ize`;
+  else if (w.length > 4 && w.endsWith('yse')) w = `${w.slice(0, -3)}yze`;
+  if (w.length > 4 && w.endsWith('tre')) w = `${w.slice(0, -3)}ter`;
+  if (w.length > 4 && w.endsWith('ies')) w = `${w.slice(0, -3)}y`;
+  else if (w.length > 5 && w.endsWith('ing')) w = w.slice(0, -3);
+  else if (w.length > 4 && w.endsWith('ed')) w = w.slice(0, -2);
+  else if (w.length > 5 && w.endsWith('ly')) w = w.slice(0, -2);
+  else if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us') && !w.endsWith('is')) w = w.slice(0, -1);
+  if (w.length > 4 && w.endsWith('e')) w = w.slice(0, -1);
+  if (w.length > 3 && /([^aeiou])\1$/.test(w)) w = w.slice(0, -1);
+  return SYNONYMS[w] ?? w;
 }
 
 const ANTONYMS = ANTONYM_PAIRS.map(([a, b]) => [stem(a), stem(b)]);
 
 /** @param {string} text */
 function fold(text) {
-  return text
+  let t = text
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/[’'`]/g, '');
+  for (const [re, to] of PHRASES) t = t.replace(re, to);
+  return t;
 }
 
 /**
@@ -131,104 +162,324 @@ export function quotedPhrases(text) {
   const re = /"([^"]+)"|“([^”]+)”|‘([^’]+)’|`([^`]+)`|(?:^|\s)'([^']+)'(?=$|[\s.,;:!?)])/g;
   let m;
   while ((m = re.exec(text))) {
-    const q = fold(m.find((x, i) => i > 0 && x !== undefined) ?? '')
-      .replace(/[^a-z0-9]+/g, ' ')
-      .trim();
+    const q = text
+      .slice(0, 0) +
+      (m.find((x, i) => i > 0 && x !== undefined) ?? '')
+        .normalize('NFKD')
+        .replace(/[̀-ͯ]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
     if (q) out.push(q);
   }
   return [...new Set(out)].sort();
 }
 
 /**
- * @param {string} text
- * @returns {{tokens: Set<string>, numbers: Set<string>, quotes: string[], norm: string}}
+ * @typedef {{
+ *   raw: string[], tokens: string[], set: Set<string>, numbers: Set<string>, quotes: string[],
+ *   neg: Map<string, string[]>, platforms: Set<string>, norm: string, scopeWords: Set<string>
+ * }} Profile
  */
+
+/** @type {Map<string, Profile>} */
+const CACHE = new Map();
+
+// Words that may be missing from the longer text without changing the request. Everything else
+// in the shorter text (even a word the scorer ignores, such as "about" in "the about page") must
+// appear in the longer one before two texts are merged automatically.
+const FILLER_WORDS = (
+    'a an the to of in on at for with and or is are was were be been it its this that these those there here i me my we our you your ' +
+    'they them their so as by from into than then too very just should would could can will shall must might may do does did done ' +
+    'please pls still again yet already now currently really actually s lol make makes made ensure sure need needs want wants like get gets got'
+).split(' ');
+/** @type {Set<string>} */
+const FILLER = new Set();
+
+
+for (const w of FILLER_WORDS) {
+  FILLER.add(w);
+  FILLER.add(stem(w));
+}
+
+// Verbs that open nearly every request. Sharing only one of them is not evidence of a repeat, so
+// they never weigh more than WEAK_WEIGHT, whatever the corpus says.
+const WEAK_WEIGHT = 0.4;
+/** @type {Set<string>} */
+const WEAK = new Set();
+for (const w of 'add fix remove change update allow let support improve show display use set put move turn open close enable disable create delete'.split(' ')) {
+  WEAK.add(w);
+  WEAK.add(stem(w));
+}
+
+/** @param {string} text @returns {Profile} */
 export function normalise(text) {
   const hit = CACHE.get(text);
   if (hit) return hit;
-  const result = normaliseUncached(text);
+  const p = normaliseUncached(text);
   if (CACHE.size > 5000) CACHE.clear();
-  CACHE.set(text, result);
-  return result;
+  CACHE.set(text, p);
+  return p;
 }
 
-/** @type {Map<string, ReturnType<typeof normaliseUncached>>} */
-const CACHE = new Map();
-
-/** @param {string} text */
+/** @param {string} text @returns {Profile} */
 function normaliseUncached(text) {
   const folded = fold(text);
-  const raw = folded.match(/\d+(?:[.,]\d+)?|[a-z]+/g) ?? [];
-  const tokens = new Set();
+  const words = folded.match(/\d+(?:\.\d+)*|[a-z]+/g) ?? [];
+  /** raw stems of every word (stop words included), in order, for opposites and negation */
+  const raw = [];
+  const tokens = [];
   const numbers = new Set();
-  for (const w of raw) {
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
     if (/^\d/.test(w)) {
-      const num = w.replace(',', '.');
-      numbers.add(num);
-      tokens.add(num);
-    } else if (!STOP.has(w)) {
-      tokens.add(stem(w));
+      numbers.add(w);
+      raw.push(w);
+      tokens.push(w);
+      continue;
+    }
+    // unit after a number: 5s, 5 sec -> second
+    const prevIsNum = i > 0 && /^\d/.test(words[i - 1]);
+    const s = prevIsNum && (w === 's' || w === 'sec' || w === 'secs') ? 'second' : stem(w);
+    raw.push(s);
+    if (!SCORE_STOP.has(w) && !SCORE_STOP.has(s) && s.length > 0) tokens.push(s);
+  }
+  // negation scope: the next two content words after a negation word
+  /** @type {Map<string, string[]>} */
+  const neg = new Map();
+  for (let i = 0; i < words.length; i++) {
+    if (NEGATION.has(words[i])) {
+      const scope = [];
+      for (let j = i + 1; j < words.length && scope.length < 2; j++) {
+        const s = stem(words[j]);
+        if (!SCORE_STOP.has(words[j]) && !NEGATION.has(words[j])) scope.push(s);
+        if (j - i > 4) break;
+      }
+      neg.set(words[i], scope);
     }
   }
-  return { tokens, numbers, quotes: quotedPhrases(text), norm: raw.join(' ') };
+  const platforms = new Set();
+  for (const w of words) {
+    const p = PLATFORM[SYNONYMS[w] ?? w];
+    if (p) platforms.add(p);
+  }
+  const scopeWords = new Set(words.filter((w) => SCOPE.has(w)));
+  return { raw, tokens, set: new Set(tokens), numbers, quotes: quotedPhrases(text), neg, platforms, norm: tokens.join(' '), scopeWords };
+}
+
+/** Optimal-string-alignment edit distance (insert, delete, substitute, transpose), capped. */
+export function editDistance(a, b, cap = 3) {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > cap) return cap + 1;
+  const d = [];
+  for (let i = 0; i <= a.length; i++) {
+    d[i] = [i];
+  }
+  for (let j = 0; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[a.length][b.length];
+}
+
+/** @param {string} a @param {string} b @returns {number} 1, FUZZY_WEIGHT, or 0 */
+function tokenMatch(a, b) {
+  if (a === b) return 1;
+  if (/\d/.test(a) || /\d/.test(b)) return 0;
+  const m = Math.min(a.length, b.length);
+  if (m >= 5 && editDistance(a, b, 2) <= (m >= 9 ? 2 : 1)) return FUZZY_WEIGHT;
+  return 0;
 }
 
 /**
- * @param {Set<string>} a @param {Set<string>} b
+ * Word weights from rarity in a corpus of texts. Without a corpus (or a tiny one) all words weigh 1.
+ * @param {string[]} texts
+ * @returns {(token: string) => number}
  */
-function sameSet(a, b) {
-  if (a.size !== b.size) return false;
-  for (const x of a) if (!b.has(x)) return false;
-  return true;
+export function buildWeights(texts) {
+  const n = texts.length;
+  if (n < 6) return () => 1;
+  /** @type {Map<string, number>} */
+  const df = new Map();
+  for (const t of texts) for (const w of normalise(t).set) df.set(w, (df.get(w) ?? 0) + 1);
+  const denom = Math.log(n + 1);
+  return (token) => {
+    const f = df.get(token) ?? 0;
+    return Math.min(1, Math.max(0.4, 0.4 + 0.6 * (Math.log((n + 1) / (f + 1)) / denom)));
+  };
+}
+
+const PREPOSITION_PAIRS = new Set(['on', 'off', 'in', 'out', 'up', 'down', 'over', 'under', 'above', 'below', 'after', 'before']);
+
+/** Do the two profiles have opposite words? @returns {string|null} */
+function oppositeWords(A, B) {
+  for (const [x, y] of ANTONYMS) {
+    const ax = A.raw.includes(x);
+    const ay = A.raw.includes(y);
+    const bx = B.raw.includes(x);
+    const by = B.raw.includes(y);
+    if ((ax && !ay && by && !bx) || (ay && !ax && bx && !by)) return `${x}/${y}`;
+    // "too big" + "smaller" on one side still opposes "bigger" on the other (not for prepositions)
+    if (!PREPOSITION_PAIRS.has(x) && ((ay && !by && bx) || (ax && !bx && by))) return `${x}/${y}`;
+  }
+  return null;
+}
+
+/** Negation of a word the other side uses un-negated. @returns {string|null} */
+function negationConflict(A, B) {
+  const check = (X, Y) => {
+    for (const [word, scope] of X.neg) {
+      if (Y.neg.has(word)) continue;
+      if (word === 'nothing' || word === 'without') continue;
+      if (Y.neg.size > 0 && X.neg.size > 0) continue;
+      if (scope.some((s) => Y.set.has(s) && !X.neg.has(s))) return word;
+    }
+    return null;
+  };
+  return check(A, B) ?? check(B, A);
+}
+
+/** @returns {string|null} */
+function platformConflict(A, B) {
+  const sa = [...A.platforms].filter((p) => SPECIFIC_PLATFORMS.has(p));
+  const sb = [...B.platforms].filter((p) => SPECIFIC_PLATFORMS.has(p));
+  if (sa.length && sb.length && !(sa.length === sb.length && sa.every((p) => B.platforms.has(p)))) {
+    if (!sa.some((p) => B.platforms.has(p)) || !sb.some((p) => A.platforms.has(p))) return `${sa.join('+')} vs ${sb.join('+')}`;
+  }
+  if (A.platforms.has('mobile') && sb.some((p) => NON_MOBILE.has(p))) return `mobile vs ${sb.join('+')}`;
+  if (B.platforms.has('mobile') && sa.some((p) => NON_MOBILE.has(p))) return `mobile vs ${sa.join('+')}`;
+  return null;
+}
+
+/** @param {string[]} a @param {string[]} b */
+function disjoint(a, b) {
+  return a.length > 0 && b.length > 0 && !a.some((x) => b.includes(x));
+}
+
+/** Bigram overlap of the token sequences; low when the same words come in a different order. */
+function orderConflict(A, B) {
+  if (A.tokens.length < 4 || B.tokens.length < 4) return false;
+  const sa = [...A.set];
+  const sb = [...B.set];
+  const same = sa.filter((t) => B.set.has(t)).length;
+  if ((2 * same) / (sa.length + sb.length) < 0.8) return false;
+  const bg = (t) => new Set(t.slice(1).map((x, i) => `${t[i]}|${x}`));
+  const ga = bg(A.tokens);
+  const gb = bg(B.tokens);
+  let hit = 0;
+  for (const g of ga) if (gb.has(g)) hit += 1;
+  return (2 * hit) / (ga.size + gb.size) < 0.5;
 }
 
 /**
+ * @typedef {{score: number, raw: number, blockers: string[], auto: boolean, shared: number, veto: string|null}} Comparison
  * @param {string} textA
  * @param {string} textB
- * @returns {{score: number, veto: string|null}}
+ * @param {{weights?: (t: string) => number, tagsA?: string[], tagsB?: string[]}} [opts]
+ * @returns {Comparison}
  */
-export function similarity(textA, textB) {
+export function compare(textA, textB, opts = {}) {
+  const base = opts.weights ?? (() => 1);
+  const w = (t) => (WEAK.has(t) ? Math.min(base(t), WEAK_WEIGHT) : base(t));
   const A = normalise(textA);
   const B = normalise(textB);
-  if (A.tokens.size === 0 || B.tokens.size === 0) {
-    return { score: A.norm !== '' && A.norm === B.norm ? 1 : 0, veto: null };
+  const blockers = [];
+  if (A.tokens.length === 0 || B.tokens.length === 0) {
+    const eq = A.norm !== '' && A.norm === B.norm;
+    return { score: eq ? 1 : 0, raw: eq ? 1 : 0, blockers, auto: eq, shared: 0, veto: null };
   }
-  if (A.numbers.size > 0 && B.numbers.size > 0 && !sameSet(A.numbers, B.numbers)) {
-    return { score: 0, veto: 'different numbers' };
-  }
-  if (A.quotes.length > 0 && B.quotes.length > 0 && A.quotes.join('\u0000') !== B.quotes.join('\u0000')) {
-    return { score: 0, veto: 'different quoted text' };
-  }
-  for (const [x, y] of ANTONYMS) {
-    if ((A.tokens.has(x) && !A.tokens.has(y) && B.tokens.has(y) && !B.tokens.has(x)) ||
-        (A.tokens.has(y) && !A.tokens.has(x) && B.tokens.has(x) && !B.tokens.has(y))) {
-      return { score: 0, veto: `opposite words (${x}/${y})` };
-    }
-  }
+  // greedy weighted token matching, heaviest first
+  const aTokens = [...A.set].sort((x, y) => w(y) - w(x));
+  const usedB = new Set();
   let shared = 0;
-  for (const t of A.tokens) if (B.tokens.has(t)) shared += 1;
-  let score = (2 * shared) / (A.tokens.size + B.tokens.size);
-  const onlyA = A.tokens.size - shared;
-  const onlyB = B.tokens.size - shared;
-  if (onlyA > 0 && onlyB > 0) score *= SUBSTITUTION_PENALTY;
-  if (!(onlyA > 0 && onlyB > 0) && A.quotes.length > 0 && A.quotes.join('\u0000') === B.quotes.join('\u0000')) score = Math.min(1, score + 0.1);
-  return { score: Math.round(score * 1000) / 1000, veto: null };
+  let sharedWeight = 0;
+  let aMatched = 0;
+  let aUnmatchedWeight = 0;
+  for (const t of aTokens) {
+    let best = null;
+    let bestScore = 0;
+    for (const u of B.set) {
+      if (usedB.has(u)) continue;
+      const m = tokenMatch(t, u);
+      if (m > bestScore) {
+        best = u;
+        bestScore = m;
+        if (m === 1) break;
+      }
+    }
+    if (best) {
+      usedB.add(best);
+      shared += 1;
+      aMatched += 1;
+      sharedWeight += Math.max(w(t), w(best)) * bestScore;
+    } else aUnmatchedWeight += w(t);
+  }
+  const wa = [...A.set].reduce((s, t) => s + w(t), 0);
+  const wb = [...B.set].reduce((s, t) => s + w(t), 0);
+  const bUnmatchedWeight = [...B.set].filter((u) => !usedB.has(u)).reduce((s, u) => s + w(u), 0);
+  const dice = (2 * sharedWeight) / (wa + wb);
+  const contain = sharedWeight / Math.min(wa, wb);
+  let raw = 0.5 * dice + 0.5 * contain;
+  if (opts.tagsA && opts.tagsB && opts.tagsA.some((t) => opts.tagsB?.includes(t))) raw += TAG_BONUS;
+  raw = Math.min(1, raw);
+
+  const opp = oppositeWords(A, B);
+  if (opp) blockers.push(`opposite words (${opp})`);
+  const neg = negationConflict(A, B);
+  if (neg) blockers.push(`negation ("${neg}")`);
+  const plat = platformConflict(A, B);
+  if (plat) blockers.push(`different platforms (${plat})`);
+  const na = [...A.numbers];
+  const nb = [...B.numbers];
+  if (disjoint(na, nb)) blockers.push('different numbers');
+  if (disjoint(A.quotes, B.quotes)) blockers.push('different quoted text');
+  if (orderConflict(A, B)) blockers.push('different word order');
+  const scopeDiff = [...A.scopeWords].filter((x) => !B.scopeWords.has(x)).concat([...B.scopeWords].filter((x) => !A.scopeWords.has(x)));
+  if (scopeDiff.length) blockers.push(`scope word ("${scopeDiff[0]}")`);
+
+  // Only blockers that say "this is probably a different request" lower the rank; differing
+  // numbers/quotes/scope words stop AUTO but leave the candidate where it ranks.
+  const hard = blockers.some((b) => /^(opposite|negation|different platforms|different word order)/.test(b));
+  const score = Math.round((hard ? raw * BLOCKER_PENALTY : raw) * 1000) / 1000;
+  const onlyA = A.set.size - aMatched;
+  const onlyB = B.set.size - usedB.size;
+  const larger = wa >= wb ? { total: wa, extra: aUnmatchedWeight } : { total: wb, extra: bUnmatchedWeight };
+  const identical = A.norm === B.norm;
+  // every meaningful word of the shorter text must be found in the longer one
+  const [small, big] = onlyA === 0 ? [A, B] : [B, A];
+  const bigWords = new Set(big.raw);
+  const unexplained = small.raw.filter((r) => !FILLER.has(r) && !bigWords.has(r) && ![...bigWords].some((u) => tokenMatch(r, u) > 0));
+  const auto =
+    blockers.length === 0 &&
+    raw >= AUTO_THRESHOLD &&
+    (identical || (shared >= 3 && (onlyA === 0 || onlyB === 0) && unexplained.length === 0 && larger.extra / larger.total <= MAX_EXTRA_FRACTION));
+  return { score, raw: Math.round(raw * 1000) / 1000, blockers, auto, shared, veto: blockers[0] ?? null };
 }
 
 /**
- * Best existing item for `text`, or null.
- * @template {{id: string, text: string}} T
+ * Rank existing items as candidates for `text`.
+ * Each item may carry `aliases` (earlier phrasings of the same request); the best phrasing counts.
+ * @template {{id: string, text: string, aliases?: string[], tags?: string[]}} T
  * @param {string} text
- * @param {T[]} candidates
- * @param {number} [threshold]
- * @returns {{item: T, score: number}|null}
+ * @param {T[]} items
+ * @param {{weights?: (t: string) => number, tags?: string[], minScore?: number, limit?: number}} [opts]
+ * @returns {{item: T, score: number, auto: boolean, blockers: string[], via: string}[]}
  */
-export function findMatch(text, candidates, threshold = DEFAULT_THRESHOLD) {
-  /** @type {{item: T, score: number}|null} */
-  let best = null;
-  for (const item of candidates) {
-    const { score } = similarity(text, item.text);
-    if (score >= threshold && (!best || score > best.score)) best = { item, score };
+export function rankCandidates(text, items, opts = {}) {
+  const min = opts.minScore ?? TRIAGE_THRESHOLD;
+  const out = [];
+  for (const item of items) {
+    let best = null;
+    for (const phrasing of [item.text, ...(item.aliases ?? [])]) {
+      const c = compare(text, phrasing, { weights: opts.weights, tagsA: opts.tags, tagsB: item.tags });
+      if (!best || c.score > best.c.score || (c.auto && !best.c.auto)) best = { c, phrasing };
+    }
+    if (best && best.c.score >= min) out.push({ item, score: best.c.score, auto: best.c.auto, blockers: best.c.blockers, via: best.phrasing });
   }
-  return best;
+  out.sort((x, y) => y.score - x.score || x.item.id.localeCompare(y.item.id, 'en', { numeric: true }));
+  return opts.limit ? out.slice(0, opts.limit) : out;
 }

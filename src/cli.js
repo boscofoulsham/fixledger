@@ -2,18 +2,18 @@
 // so tests can run it in-process; bin/fixledger.js is a thin wrapper.
 //
 // Exit codes: 0 ok | 1 findings (verify --ci, check --try failed) | 2 usage or user error
-//             70 internal error | 130/143 interrupted
+//             70 internal error | 129/130/143 interrupted (SIGHUP/SIGINT/SIGTERM)
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { applyAgentPlan, planAgentFiles } from './agent.js';
-import { describeCheck, runCheck, CHECK_TYPES } from './checks.js';
+import { checkProblem, describeCheck, runCheck, CHECK_TYPES } from './checks.js';
 import { runDemo } from './demo.js';
 import { gitDirty, gitHead, gitTopLevel } from './git.js';
 import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, saveLedger, withLock, atomicWrite } from './ledger.js';
-import { DEFAULT_THRESHOLD } from './match.js';
-import { addItems, ciFailures, claim, getItem, removeCheck, reopen, setCheck, verify, wontfix } from './ops.js';
+import { AUTO_THRESHOLD, TRIAGE_THRESHOLD } from './match.js';
+import { addItems, ciFailures, claim, confirmNew, getItem, linkItems, pendingTriage, reraiseNote, removeCheck, removeItems, reopen, setCheck, verify, wontfix } from './ops.js';
 import { parseFeedback } from './parser.js';
 import { renderLedgerMd, reportJson, reportText, statusText } from './render.js';
 import { STATUSES } from './status.js';
@@ -30,7 +30,11 @@ Usage: fixledger <command> [options]
 
 Commands:
   init [--agent]            create .fixledger/ (--agent also writes a Claude Code skill and an AGENTS.md section)
-  add [file|-]              parse a pasted feedback list into items; detects items you have raised before
+  add [file|-]              parse a pasted feedback list into items; merges obvious repeats, flags possible ones
+  triage                    list items that may be an earlier item raised again
+  link FB-031 FB-007        FB-031 is the same request as FB-007: record it as raised again
+  new FB-031                FB-031 is a different request: clear its triage flag
+  remove FB-031...          delete items that should not exist (parse junk); --dry-run first
   list [--status a,b]       list items
   show FB-007               one item with its check and history
   check FB-007 <type>       attach a check: --cmd | --grep | --http | --screensweep
@@ -47,7 +51,7 @@ Global options:
   -V, --version      print the version
 
 Exit codes: 0 ok, 1 findings (verify --ci found problems; check --try did not pass),
-            2 usage or user error, 70 internal error.
+            2 usage or user error, 70 internal error, 129/130/143 stopped by SIGHUP/SIGINT/SIGTERM.
 Colour is off when output is not a terminal or NO_COLOR is set.
 Docs: https://github.com/boscofoulsham/fixledger#readme
 `;
@@ -67,16 +71,52 @@ Safe to re-run: an existing ledger is never touched.
 `,
   add: `Usage: fixledger add [file|-] [options]
 
-Parses a pasted feedback list (file, "-" or piped stdin) into items. Handles bullets (- * •),
+Parses a pasted feedback list (file, "-" or piped stdin) into items. Handles bullets (- * \u2022),
 numbering (1. 1) a.), checkboxes, plain lines, nested sub-bullets (kept as detail), headings
-(become tags), and skips greetings/sign-offs. Each new item is fuzzy-matched against existing
-items; a match is recorded as "re-raised" instead of creating a duplicate.
+(become tags), and skips greetings, sign-offs and "works now" confirmations.
 
-  --source <label>    where the list came from (default: the file name, or "paste YYYY-MM-DD")
+Each new item is compared with the existing items in two tiers:
+  - a clear repeat (very high similarity, nothing contradicting it) is recorded as "re-raised";
+  - a plausible repeat is added as a new item marked "?" with its top 3 candidates. Run
+    "fixledger triage", then "fixledger link" or "fixledger new" for each. verify --ci fails
+    while any item needs triage.
+The same list (by content, not by label) is never imported twice; use --reimport to override.
+
+  --source <label>    where the list came from (default: the file name, or "paste <date>")
   --tag <tag>         add a tag to every new item (repeatable)
-  --threshold <0-1>   match threshold (default ${DEFAULT_THRESHOLD}, or matchThreshold in .fixledger/config.json)
+  --threshold <0.75-1>  raise the bar for automatic re-raise merges (default ${AUTO_THRESHOLD}, or matchThreshold
+                      in .fixledger/config.json). Lower values have no effect: the rules are stricter.
+  --reimport          import a list even though the same content was imported before
   --dry-run           show the parse and the matches, write nothing
   --json              machine-readable output
+`,
+  triage: `Usage: fixledger triage [--json]
+
+Lists items added with a "?" because they may be an earlier item raised again, with the top 3
+candidates and their scores. Decide each one:
+
+  fixledger link FB-031 FB-007   same request: FB-031 is merged into FB-007 (raised one more time)
+  fixledger new FB-031           different request: keep it as its own item
+
+Exit code is 0; the list is empty when nothing is pending.
+`,
+  link: `Usage: fixledger link FB-new FB-existing
+
+FB-new (waiting for triage) is the same request as FB-existing. FB-new is removed and FB-existing
+is recorded as raised again, with the new wording kept as an alias. If FB-existing was verified or
+claimed with a check it is marked "*" (the check may be too weak).
+`,
+  new: `Usage: fixledger new FB-031
+
+FB-031 (waiting for triage) is a different request from its candidates. Clears the "?" flag.
+`,
+  remove: `Usage: fixledger remove FB-031 [FB-032 ...] [--reason "..."] [--dry-run]
+
+Delete items that should never have been items (for example a heading or greeting the parser
+took for a fix). The id, text and reason are kept in the ledger's "removed" list. Ids are not reused.
+
+  --reason <text>   why (default "removed by hand")
+  --dry-run         show what would be removed, change nothing
 `,
   list: `Usage: fixledger list [--status open,failing] [--tag tag] [--json]
 
@@ -93,8 +133,10 @@ Attach (or replace) the check that proves an item is fixed. Exactly one type:
 
   --cmd "<shell command>"     passes when it exits 0. Runs in the ledger's directory.
   --grep "<glob>"             files (relative to the repo, ** and * supported) must match:
-      --contains "<regex>"        regex must be found (in at least one file; --all = every file)
-      --not-contains "<regex>"    regex must be absent from every file
+      --contains "<text>"         text must be found (in at least one file; --all = every file)
+      --not-contains "<text>"     text must be absent from every file
+      --regex                     treat --contains/--not-contains as regular expressions
+                                  (default: literal text, so "Price: $0.00" and "Save (draft)" work)
       -i, --ignore-case
       --allow-no-files            a glob matching nothing passes for --not-contains (default: fails)
   --http <url>                GET the URL
@@ -110,7 +152,9 @@ Other options:
   --timeout <seconds>   cmd: default 120; http: default 10
   --try                 run the check once and print the result, do not save it (exit 1 if it does not pass)
   --remove              remove the item's check
-  --confirm             you reviewed the check after a re-raise and it is right: clear the * marker
+  --force               replace an existing check (without it, a second check is refused)
+  --confirm             for a HUMAN: you reviewed the check after a re-raise and it is right; clears the *
+                        marker. Attaching or replacing a check never clears it. Agents must not run this.
   --json
 `,
   claim: `Usage: fixledger claim FB-007 [FB-008 ...] [--note "..."]
@@ -127,9 +171,10 @@ and prints: verified, newly regressed, still failing, claimed without a check, o
   --build <label>     name of this build (default: today's date, or $FIXLEDGER_BUILD). Re-running a
                       label overwrites that build's summary. Runs with --only are not recorded as builds.
   --only <list>       item ids and/or statuses, comma separated or repeated: --only FB-003,failing
-  --ci                exit 1 if anything is regressed, failing, claimed without a check, re-raised after
-                      verification, or could not run (skipped)
+  --ci                exit 1 if anything is regressed, failing, claimed without a check, open without a
+                      check, re-raised after verification, waiting for triage, or could not run (skipped)
   --allow-skips       with --ci: do not fail on skipped checks (e.g. no screensweep report)
+  --allow-unchecked   with --ci: do not fail on open items that have no check yet
   --timeout <s>       default timeout for cmd checks (default 120, or timeoutSeconds in config.json)
   -v, --verbose       print each command / URL before running it
   --dry-run           list the checks that would run, execute nothing, write nothing
@@ -155,7 +200,7 @@ Put a verified, claimed, failing or wontfix item back to open.
 
 Runs a scripted walk-through on a bundled sample web project: add a feedback list, attach
 checks, claim, verify, make a change that breaks one fix, add a second list (re-raised items are
-detected), verify again. Works in a temporary directory, which is deleted afterwards.
+detected, a borderline one goes to triage), verify again. Works in a temporary directory, which is deleted afterwards.
 
   --keep        keep the directory and print its path
   --dir <path>  use this directory (must not exist or be empty); implies --keep
@@ -189,7 +234,9 @@ function parse(cmd, args, options, allowPositionals = true) {
   }
 }
 
-/** @param {number} n */
+/** Options every command that changes the ledger accepts. */
+const WRITE_OPTS = { 'allow-outside': { type: 'boolean' } };
+
 function parseNumber(name, v, { min = 0, max = Infinity, int = false } = {}) {
   const n = Number(v);
   if (v === undefined || v === '' || !Number.isFinite(n) || n < min || n > max || (int && !Number.isInteger(n))) {
@@ -284,10 +331,17 @@ function startDir(values, ctx) {
   return values.dir ? path.resolve(ctx.io.cwd, values.dir) : ctx.io.cwd;
 }
 
-function locate(values, ctx) {
+/**
+ * Find the ledger. For commands that change it, refuse a ledger outside the current git
+ * repository (a stray ledger in a parent directory would otherwise be modified silently).
+ */
+function locate(values, ctx, { write = false } = {}) {
   const start = startDir(values, ctx);
   const root = findRoot(start);
   if (!root) throw new UserError(`no ${DIR_NAME}/ledger.json found in ${start} or above. Run "fixledger init" first.`);
+  if (write && !values['allow-outside'] && !assertLedgerInsideRepo(root, start, { lenient: true })) {
+    throw new UserError(`the ledger at ${root} is outside the current git repository (${gitTopLevel(start) ?? start}), so this command will not change it. Run it from inside that project, or pass --allow-outside.`);
+  }
   return { root, start, config: loadConfig(root) };
 }
 
@@ -341,18 +395,29 @@ async function cmdInit(args, ctx) {
 
 // ---------------------------------------------------------------- add
 
+/** A source label not yet used by an earlier import (default labels only). */
+function uniqueSource(doc, label) {
+  const used = new Set((doc.imports ?? []).map((i) => i.source).concat(doc.items.map((i) => i.source)));
+  if (!used.has(label)) return label;
+  let n = 2;
+  while (used.has(`${label} (${n})`)) n += 1;
+  return `${label} (${n})`;
+}
+
 async function cmdAdd(args, ctx) {
   const { values, positionals } = parse('add', args, {
+    ...WRITE_OPTS,
     source: { type: 'string' },
     tag: { type: 'string', multiple: true },
     threshold: { type: 'string' },
+    reimport: { type: 'boolean' },
     'dry-run': { type: 'boolean' },
     json: { type: 'boolean' },
   });
   const e = early('add', values, ctx);
   if (e !== null) return e;
   if (positionals.length > 1) throw new UserError('add takes one file (or "-" for stdin)');
-  const { root, config } = locate(values, ctx);
+  const { root, config } = locate(values, ctx, { write: true });
   const [file] = positionals;
   let text;
   let defaultSource;
@@ -365,41 +430,120 @@ async function cmdAdd(args, ctx) {
     text = await readStdin(ctx.io.stdin);
     defaultSource = `paste ${at.slice(0, 10)}`;
   }
-  const source = values.source?.trim() || defaultSource;
-  const threshold = values.threshold !== undefined ? parseNumber('threshold', values.threshold, { min: 0.01, max: 1 }) : (config.matchThreshold ?? DEFAULT_THRESHOLD);
+  const threshold = values.threshold !== undefined ? parseNumber('threshold', values.threshold, { min: AUTO_THRESHOLD, max: 1 }) : Math.max(config.matchThreshold ?? AUTO_THRESHOLD, AUTO_THRESHOLD);
   const parsed = parseFeedback(text);
   if (parsed.items.length === 0) throw new UserError(`no feedback items found in ${file && file !== '-' ? file : 'the input'}${parsed.skipped.length ? ` (${parsed.skipped.length} line(s) looked like greetings, headings or separators)` : ''}`);
   const dry = Boolean(values['dry-run']);
-  const opts = { source, at, threshold, dryRun: dry, extraTags: values.tag };
+  const explicit = values.source?.trim();
+  let source = explicit || defaultSource;
+  const opts = { source, at, autoThreshold: threshold, triageThreshold: TRIAGE_THRESHOLD, dryRun: dry, extraTags: values.tag, reimport: Boolean(values.reimport) };
 
-  const run = (doc) => addItems(doc, parsed.items, opts);
-  const outcomes = dry ? run(loadLedger(root)) : await mutate(root, ctx, run);
+  const run = (doc) => {
+    if (!explicit) opts.source = source = uniqueSource(doc, defaultSource);
+    return addItems(doc, parsed.items, opts);
+  };
+  const result = dry ? run(loadLedger(root)) : await mutate(root, ctx, run);
+  const { outcomes, duplicateOf } = result;
 
-  const counts = { added: 0, 're-raised': 0, merged: 0, 'already-imported': 0 };
+  const counts = { added: 0, 're-raised': 0, 'needs-triage': 0, merged: 0, 'already-imported': 0 };
   for (const o of outcomes) counts[o.action] += 1;
   if (values.json) {
-    ctx.out(JSON.stringify({ dryRun: dry, source, threshold, outcomes, skipped: parsed.skipped, counts }, null, 2));
+    ctx.out(JSON.stringify({ dryRun: dry, source, autoThreshold: threshold, outcomes, skipped: parsed.skipped, counts, duplicateOf }, null, 2));
     return 0;
   }
-  if (dry) ctx.out(ctx.paint('bold', `Dry run: nothing written. Source "${source}", match threshold ${threshold}.`));
+  if (duplicateOf) {
+    ctx.out(ctx.paint('yellow', `Nothing added: this exact list was already imported as "${duplicateOf.source}" on ${duplicateOf.at.slice(0, 10)} (${plural(duplicateOf.items, 'item')}). Use --reimport to add it again.`));
+    return 0;
+  }
+  if (dry) ctx.out(ctx.paint('bold', `Dry run: nothing written. Source "${source}".`));
   parsed.items.forEach((p, i) => {
     const o = outcomes[i];
     const tags = p.tags.length ? ctx.paint('grey', `  [${p.tags.join(', ')}]`) : '';
-    const text = truncate(p.text, 90);
-    if (o.action === 'added') ctx.out(`  ${ctx.paint('green', '+')} ${o.id}  ${dry ? 'would add' : 'added'}      ${text}${tags}`);
-    else if (o.action === 're-raised') {
+    const shown = truncate(p.text, 90);
+    if (o.action === 'added') ctx.out(`  ${ctx.paint('green', '+')} ${o.id}  ${dry ? 'would add' : 'added'}      ${shown}${tags}`);
+    else if (o.action === 'needs-triage') {
+      ctx.out(`  ${ctx.paint('yellow', '?')} ${o.id}  ${dry ? 'would add' : 'added'}, needs triage  ${shown}${tags}`);
+      for (const c of o.candidates) ctx.out(ctx.paint('grey', `      maybe ${c.id} (score ${c.score}): "${truncate(c.text, 70)}"${c.blockers.length ? ` [differs: ${c.blockers.join(', ')}]` : ''}`));
+    } else if (o.action === 're-raised') {
       ctx.out(`  ${ctx.paint('yellow', '!')} ${ctx.paint('yellow', dry ? `${o.message} (dry run)` : o.message)}`);
-      ctx.out(ctx.paint('grey', `      "${truncate(p.text, 70)}" matches "${truncate(o.matchedText ?? '', 70)}" (similarity ${o.score})`));
-    } else if (o.action === 'merged') ctx.out(`  = ${o.message}: ${truncate(p.text, 70)}`);
-    else ctx.out(`  = ${o.message}: ${truncate(p.text, 70)}`);
+      ctx.out(ctx.paint('grey', `      "${truncate(p.text, 70)}" matches "${truncate(o.matchedText ?? '', 70)}" (score ${o.score})`));
+    } else ctx.out(`  = ${o.message}: ${truncate(p.text, 70)}`);
   });
-  const parts = [`${counts.added} ${dry ? 'to add' : 'added'}`, `${counts['re-raised']} re-raised`];
+  const parts = [`${counts.added + counts['needs-triage']} ${dry ? 'to add' : 'added'}`, `${counts['re-raised']} re-raised`];
+  if (counts['needs-triage']) parts.push(`${counts['needs-triage']} of the new ones need triage`);
   if (counts.merged) parts.push(`${counts.merged} merged within the list`);
-  if (counts['already-imported']) parts.push(`${counts['already-imported']} already imported`);
   ctx.out(`${parts.join(', ')}.${parsed.skipped.length ? ` Skipped ${plural(parsed.skipped.length, 'non-item line')}.` : ''}`);
+  if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage" and decide each "?" item before working on any of them.'));
   if (dry && parsed.skipped.length) {
     for (const s of parsed.skipped) ctx.out(ctx.paint('grey', `  skipped line ${s.line} (${s.reason}): ${truncate(s.text, 70)}`));
   }
+  return 0;
+}
+
+// ---------------------------------------------------------------- triage / link / new / remove
+
+async function cmdTriage(args, ctx) {
+  const { values } = parse('triage', args, { json: { type: 'boolean' } }, false);
+  const e = early('triage', values, ctx);
+  if (e !== null) return e;
+  const { root } = locate(values, ctx);
+  const pending = pendingTriage(loadLedger(root));
+  if (values.json) {
+    ctx.out(JSON.stringify(pending.map((p) => ({ id: p.item.id, text: p.item.text, candidates: p.candidates.map((c) => ({ id: c.id, score: c.score, text: c.target.text, status: c.target.status })) })), null, 2));
+    return 0;
+  }
+  if (pending.length === 0) {
+    ctx.out('Nothing to triage.');
+    return 0;
+  }
+  ctx.out(ctx.paint('bold', `${plural(pending.length, 'item')} to triage. Is each one a repeat of an earlier item?`));
+  for (const { item, candidates } of pending) {
+    ctx.out('');
+    ctx.out(`${ctx.paint('yellow', '?')} ${item.id}  ${truncate(item.text.replace(/\s+/g, ' '), 100)}`);
+    for (const c of candidates) ctx.out(`    ${c.id} (score ${c.score}, ${c.target.status})  ${truncate(c.target.text.replace(/\s+/g, ' '), 90)}`);
+    const first = candidates[0];
+    ctx.out(ctx.paint('grey', `    same request:      fixledger link ${item.id} ${first ? first.id : 'FB-xxx'}`));
+    ctx.out(ctx.paint('grey', `    different request: fixledger new ${item.id}`));
+  }
+  return 0;
+}
+
+async function cmdLink(args, ctx) {
+  const { values, positionals } = parse('link', args, { ...WRITE_OPTS });
+  const e = early('link', values, ctx);
+  if (e !== null) return e;
+  if (positionals.length !== 2) throw new UserError('link needs two ids: fixledger link FB-031 FB-007 (the new item, then the existing one)');
+  const { root } = locate(values, ctx, { write: true });
+  const at = nowIso(ctx.io.env);
+  const { target, wasStatus, removed } = await mutate(root, ctx, (doc) => linkItems(doc, positionals[0], positionals[1], at));
+  ctx.out(`${removed.id} merged into ${target.id}: raised ${ordinal(target.raised)} time (${reraiseNote(target, wasStatus)}).`);
+  return 0;
+}
+
+async function cmdNew(args, ctx) {
+  const { values, positionals } = parse('new', args, { ...WRITE_OPTS });
+  const e = early('new', values, ctx);
+  if (e !== null) return e;
+  if (positionals.length !== 1) throw new UserError('new needs one item id: fixledger new FB-031');
+  const { root } = locate(values, ctx, { write: true });
+  const at = nowIso(ctx.io.env);
+  const item = await mutate(root, ctx, (doc) => confirmNew(doc, positionals[0], at));
+  ctx.out(`${item.id}: kept as a separate item.`);
+  return 0;
+}
+
+async function cmdRemove(args, ctx) {
+  const { values, positionals } = parse('remove', args, { ...WRITE_OPTS, reason: { type: 'string' }, 'dry-run': { type: 'boolean' } });
+  const e = early('remove', values, ctx);
+  if (e !== null) return e;
+  if (positionals.length === 0) throw new UserError('remove needs at least one item id: fixledger remove FB-031');
+  const { root } = locate(values, ctx, { write: true });
+  const at = nowIso(ctx.io.env);
+  const dry = Boolean(values['dry-run']);
+  const run = (doc) => removeItems(doc, positionals, { at, reason: values.reason, dryRun: dry });
+  const items = dry ? run(loadLedger(root)) : await mutate(root, ctx, run);
+  for (const it of items) ctx.out(`${dry ? 'would remove' : 'removed'} ${it.id}  ${truncate(it.text.replace(/\s+/g, ' '), 80)}${it.check ? '  (it has a check, which is deleted too)' : ''}`);
+  if (dry) ctx.out('dry run: nothing changed.');
   return 0;
 }
 
@@ -452,7 +596,9 @@ async function cmdShow(args, ctx) {
   ctx.out(`  ${item.text}`);
   for (const d of item.detail) ctx.out(`    - ${d}`);
   ctx.out(`source: ${item.source}   created: ${item.created}   raised: ${item.raised}x${item.tags.length ? `   tags: ${item.tags.join(', ')}` : ''}`);
-  if (item.suspect) ctx.out('note: re-raised by a human after it was verified/claimed; the check may be too weak (fixledger check ... --confirm if it is right)');
+  if (item.triage) ctx.out(`needs triage: possibly a re-raise of ${item.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}. See "fixledger triage".`);
+  if (item.aliases?.length) ctx.out(`also phrased as: ${item.aliases.map((a) => JSON.stringify(a)).join('; ')}`);
+  if (item.suspect) ctx.out(`note: re-raised by a human after it was verified/claimed; the check may be too weak. Strengthen it (check ${item.id} ... --force), or a human runs "fixledger check ${item.id} --confirm" if it is right.`);
   if (item.wontfixReason) ctx.out(`wontfix reason: ${item.wontfixReason}`);
   ctx.out(`check: ${item.check ? describeCheck(item.check) : 'none'}${item.check?.timeout ? ` (timeout ${item.check.timeout}s)` : ''}`);
   if (item.lastCheck) ctx.out(`last run: build ${item.lastCheck.build}: ${item.lastCheck.outcome}: ${item.lastCheck.detail}`);
@@ -482,6 +628,7 @@ export function checkFromFlags(v) {
       c = { type: 'grep', glob: v.grep };
       if (v.contains !== undefined) c.contains = v['contains'];
       if (v['not-contains'] !== undefined) c.notContains = v['not-contains'];
+      if (v.regex) c.regex = true;
       if (v['ignore-case']) c.ignoreCase = true;
       if (v.all) c.all = true;
       if (v['allow-no-files']) c.allowNoFiles = true;
@@ -508,6 +655,7 @@ export function checkFromFlags(v) {
 
 async function cmdCheck(args, ctx) {
   const { values, positionals } = parse('check', args, {
+    ...WRITE_OPTS,
     cmd: { type: 'string' },
     grep: { type: 'string' },
     contains: { type: 'string' },
@@ -515,6 +663,8 @@ async function cmdCheck(args, ctx) {
     'ignore-case': { type: 'boolean', short: 'i' },
     all: { type: 'boolean' },
     'allow-no-files': { type: 'boolean' },
+    regex: { type: 'boolean' },
+    force: { type: 'boolean' },
     http: { type: 'string' },
     'expect-status': { type: 'string' },
     'body-contains': { type: 'string', multiple: true },
@@ -532,7 +682,7 @@ async function cmdCheck(args, ctx) {
   const e = early('check', values, ctx);
   if (e !== null) return e;
   if (positionals.length !== 1) throw new UserError('check needs one item id, e.g. fixledger check FB-007 --cmd "npm test"');
-  const { root } = locate(values, ctx);
+  const { root } = locate(values, ctx, { write: !values.try });
   const at = nowIso(ctx.io.env);
   const [idArg] = positionals;
 
@@ -554,13 +704,15 @@ async function cmdCheck(args, ctx) {
   }
   const check = checkFromFlags(values);
   if (values.try) {
-    getItem(loadLedger(root), idArg);
+    const tryId = getItem(loadLedger(root), idArg).id;
+    const problem = checkProblem(check);
+    if (problem) throw new UserError(problem);
     const res = await runCheck(check, { root, log: (l) => ctx.err(l) });
-    if (values.json) ctx.out(JSON.stringify({ id: idArg, outcome: res.outcome, detail: res.detail }));
-    else ctx.out(`${idArg}: ${res.outcome === 'pass' ? ctx.paint('green', 'PASS') : res.outcome === 'skip' ? ctx.paint('yellow', 'SKIP') : ctx.paint('red', 'FAIL')}: ${res.detail} (not saved)`);
+    if (values.json) ctx.out(JSON.stringify({ id: tryId, outcome: res.outcome, detail: res.detail }));
+    else ctx.out(`${tryId}: ${res.outcome === 'pass' ? ctx.paint('green', 'PASS') : res.outcome === 'skip' ? ctx.paint('yellow', 'SKIP') : ctx.paint('red', 'FAIL')}: ${res.detail} (not saved)`);
     return res.outcome === 'pass' ? 0 : 1;
   }
-  const { item, replaced } = await mutate(root, ctx, (doc) => setCheck(doc, idArg, check, at));
+  const { item, replaced } = await mutate(root, ctx, (doc) => setCheck(doc, idArg, check, at, { force: Boolean(values.force) }));
   if (values.json) ctx.out(JSON.stringify({ id: item.id, check, status: item.status, replaced }));
   else ctx.out(`${item.id}: check ${replaced ? 'replaced' : 'set'}: ${describeCheck(check)}`);
   return 0;
@@ -569,11 +721,11 @@ async function cmdCheck(args, ctx) {
 // ---------------------------------------------------------------- claim / wontfix / reopen
 
 async function cmdClaim(args, ctx) {
-  const { values, positionals } = parse('claim', args, { note: { type: 'string' }, json: { type: 'boolean' } });
+  const { values, positionals } = parse('claim', args, { ...WRITE_OPTS, note: { type: 'string' }, json: { type: 'boolean' } });
   const e = early('claim', values, ctx);
   if (e !== null) return e;
   if (positionals.length === 0) throw new UserError('claim needs at least one item id, e.g. fixledger claim FB-007');
-  const { root } = locate(values, ctx);
+  const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
   const commit = gitHead(root);
   const dirty = commit ? gitDirty(root) : null;
@@ -599,11 +751,11 @@ async function cmdClaim(args, ctx) {
 }
 
 async function cmdWontfix(args, ctx) {
-  const { values, positionals } = parse('wontfix', args, { reason: { type: 'string' } });
+  const { values, positionals } = parse('wontfix', args, { ...WRITE_OPTS, reason: { type: 'string' } });
   const e = early('wontfix', values, ctx);
   if (e !== null) return e;
   if (positionals.length !== 1) throw new UserError('wontfix needs one item id');
-  const { root } = locate(values, ctx);
+  const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
   const item = await mutate(root, ctx, (doc) => wontfix(doc, positionals[0], values.reason ?? '', at));
   ctx.out(`${item.id}: wontfix (${item.wontfixReason}).`);
@@ -611,11 +763,11 @@ async function cmdWontfix(args, ctx) {
 }
 
 async function cmdReopen(args, ctx) {
-  const { values, positionals } = parse('reopen', args, { note: { type: 'string' } });
+  const { values, positionals } = parse('reopen', args, { ...WRITE_OPTS, note: { type: 'string' } });
   const e = early('reopen', values, ctx);
   if (e !== null) return e;
   if (positionals.length !== 1) throw new UserError('reopen needs one item id');
-  const { root } = locate(values, ctx);
+  const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
   const item = await mutate(root, ctx, (doc) => reopen(doc, positionals[0], at, values.note));
   ctx.out(`${item.id}: reopened.`);
@@ -625,7 +777,7 @@ async function cmdReopen(args, ctx) {
 // ---------------------------------------------------------------- verify
 
 /** Refuse to run a ledger that is not inside the current git repository (or directory). */
-export function assertLedgerInsideRepo(root, start) {
+export function assertLedgerInsideRepo(root, start, { lenient = false } = {}) {
   let realRoot;
   let realStart;
   try {
@@ -634,7 +786,9 @@ export function assertLedgerInsideRepo(root, start) {
   } catch {
     return false;
   }
-  const top = gitTopLevel(realStart) ?? realStart;
+  const found = gitTopLevel(realStart);
+  if (!found && lenient) return true; // not inside any repository: nothing to compare against
+  const top = found ?? realStart;
   return realRoot === top || realRoot.startsWith(top + path.sep);
 }
 
@@ -652,6 +806,7 @@ async function cmdVerify(args, ctx) {
       only: { type: 'string', multiple: true },
       ci: { type: 'boolean' },
       'allow-skips': { type: 'boolean' },
+      'allow-unchecked': { type: 'boolean' },
       timeout: { type: 'string' },
       verbose: { type: 'boolean', short: 'v' },
       'dry-run': { type: 'boolean' },
@@ -729,10 +884,11 @@ async function cmdVerify(args, ctx) {
     ['claimed, not run', s.claimed, ids((i) => i.status === 'claimed')],
     ['open', s.open, ids((i) => i.status === 'open')],
     ['skipped (could not run)', run.skipped.length, run.skipped],
+    ['needs triage', s.triage, ids((i) => Boolean(i.triage))],
     ['re-raised after verification', s.suspect, ids((i) => i.suspect && i.status !== 'wontfix')],
     ['wontfix', s.wontfix, ids((i) => i.status === 'wontfix')],
   ];
-  const failures = ciFailures(s, run, { allowSkips: values['allow-skips'] });
+  const failures = ciFailures(s, run, { allowSkips: values['allow-skips'], allowUnchecked: values['allow-unchecked'] });
   const exit = values.ci && failures.length > 0 && !dry ? 1 : 0;
   if (json) {
     ctx.out(
@@ -761,6 +917,7 @@ async function cmdVerify(args, ctx) {
     ctx.out(`  ${ctx.paint(colour, `${label.padEnd(30)} ${String(n).padStart(3)}`)}${n ? `   ${idList(list)}` : ''}`);
   }
   if (s.unchecked) ctx.out(ctx.paint('yellow', '  Items claimed without a check are NOT counted as done. Add one: fixledger check FB-xxx --cmd ...'));
+  if (s.openNoCheck) ctx.out(ctx.paint('yellow', `  ${plural(s.openNoCheck, 'open item')} ha${s.openNoCheck === 1 ? 's' : 've'} no check yet, so nothing can prove ${s.openNoCheck === 1 ? 'it' : 'them'} fixed.${values.ci && !values['allow-unchecked'] ? ' (--allow-unchecked to ignore in CI)' : ''}`));
   if (values.ci) ctx.out(failures.length && !dry ? ctx.paint('red', `CI: failing (${failures.join('; ')}). Exit 1.`) : 'CI: clean.');
   return exit;
 }
@@ -782,7 +939,7 @@ async function cmdReport(args, ctx) {
 // ---------------------------------------------------------------- demo
 
 async function cmdDemo(args, ctx) {
-  const { values } = parse('demo', args, { keep: { type: 'boolean' }, port: { type: 'string' }, 'dry-run': { type: 'boolean' } }, false);
+  const { values } = parse('demo', args, { keep: { type: 'boolean' }, port: { type: 'string' } }, false);
   const e = early('demo', values, ctx);
   if (e !== null) return e;
   const port = parseNumber('port', values.port ?? ctx.io.env.FIXLEDGER_DEMO_PORT ?? '47391', { min: 0, max: 65535, int: true });
@@ -802,5 +959,9 @@ const COMMANDS = {
   report: cmdReport,
   wontfix: cmdWontfix,
   reopen: cmdReopen,
+  triage: cmdTriage,
+  link: cmdLink,
+  new: cmdNew,
+  remove: cmdRemove,
   demo: cmdDemo,
 };

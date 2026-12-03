@@ -9,7 +9,12 @@
 //   wrapped lines  a deeper-indented plain line directly under an item continues it
 //   headings       "# Heading", "**Heading**", or a short plain line ending in ":" -> tags
 //                  (bold and colon headings rank like "##": they replace the previous one)
-//   noise          greetings, "here's my feedback:", sign-offs, separators are skipped
+//   headings       also: ALL CAPS lines, emoji-prefixed short titles, and a short unmarked line
+//                  (up to 4 words, no punctuation) directly followed by list items
+//   noise          greetings, "here's my feedback:", chat lines ("ok round 4..."), sign-offs and
+//                  separators are skipped; ticked items and "works now" confirmations are skipped
+//                  as confirmations (they are not requests)
+//   markers        also: an emoji bullet, "1 - text", "#3 Text" (capital letter after #N)
 
 const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
 const ODD_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
@@ -20,9 +25,12 @@ export function clean(s) {
 }
 
 const BULLET = /^[-*+•‣◦▪●○–—·]\s+/;
-const NUMBERED = /^(?:\(?\d{1,4}[.)]|\(?[A-Za-z][.)]|\((?:[ivxIVX]{1,5})\))\s+/;
+const NUMBERED = /^(?:\(?\d{1,4}[.)]|\(?[A-Za-z][.)]|\((?:[ivxIVX]{1,5})\)|\d{1,3}\s+[-–—:](?=\s)|#\d{1,3}[.):]?(?=\s+\p{Lu}))\s+/u;
+const EMOJI_BULLET = /^\p{Extended_Pictographic}(?:\uFE0F|[\u{1F3FB}-\u{1F3FF}])*\s+(?=\S)/u;
+const LEADING_EMOJI = /^(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D|[\u{1F3FB}-\u{1F3FF}])*\s*)+/u;
+const TRAILING_EMOJI = /(?:\s*\p{Extended_Pictographic}(?:\uFE0F|\u200D|[\u{1F3FB}-\u{1F3FF}])*)+$/u;
 const CHECKBOX = /^\[([ xX_\-✓✔])\]\s*/;
-const CHECK_GLYPH = /^([☐☑☒✓✔])\s*/;
+const CHECK_GLYPH = /^([☐☑☒✓✔✅❎])\uFE0F?\s*/u;
 const SEPARATOR = /^([-*_=~#])(\s*\1){2,}$/;
 const MD_HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 const BOLD_HEADING = /^(?:\*\*|__)(.+?)(?:\*\*|__):?$/;
@@ -46,6 +54,13 @@ const INTRO_TITLE = new RegExp(
 const INTRO_ASK =
   /^(?:please|pls|can you|could you)\s+(?:fix|do|change|handle|look at|address)\s+(?:the following|these|those|all of these|everything below|the below)\b.*$/i;
 
+const INTRO_FEW = /^(?:a )?(?:few|couple of|some|more|another) (?:things|bits|issues|bugs|notes|thoughts|points|tweaks|bits and pieces)\b/i;
+const CHATTER = /^(?:ok(?:ay)?|so|right|alright|anyway|well|hmm+)\b[\s,.!:-]*(?:.*\b(?:round|build|batch|notes?|feedback|list|stuff|things|issues|bugs|tweaks|version)\b.*)$/i;
+const INTRO_ROUND = /^(?:(?:[^.!?]{0,40}[,:–—-]\s*)?(?:round|build|batch|iteration|pass)\s*#?\d+|(?:round|build|batch|iteration|pass)\s*#?\d+\s*(?:feedback|notes?|list))\s*[.!:]*$/i;
+const INTRO_TITLE2 = /^(?:build|round|v)?\s*\S*\s*(?:feedback|notes?|review|bugs?|issues|changes|list|testing)\b\s*[-–—:(]/i;
+const CONFIRM =
+  /\b(?:works?|working|fixed|resolved|sorted|good|fine|great|perfect|better)\s+(?:now|again)\b|\b(?:is|are|looks?|seems?)\s+(?:fine|good|great|perfect|fixed|working)\s+now\b|^(?:fixed|done|works)\b[\s!.:,-]*$/i;
+
 /**
  * Returns a reason string when the (plain, unmarked) line is conversational filler.
  * @param {string} line cleaned text
@@ -54,7 +69,13 @@ const INTRO_ASK =
  */
 export function noiseReason(line, afterSignoff = false) {
   const t = line.trim();
+  if (t.length > 200) return null; // long lines are never filler (and are not worth regex time)
   const words = t.split(/\s+/).length;
+  if (CONFIRM.test(t)) return 'confirmation';
+  if (words <= 16 && (INTRO_FEW.test(t) || /(?:👇|⬇️|⬇)\s*$/u.test(t))) return 'intro';
+  if (words <= 16 && CHATTER.test(t)) return 'chatter';
+  if (words <= 14 && INTRO_TITLE2.test(t)) return 'intro';
+  if (words <= 8 && INTRO_ROUND.test(t)) return 'intro';
   if (GREETING_ONLY.test(t)) return 'greeting';
   if (SIGNOFF.test(t)) return 'sign-off';
   if (afterSignoff && words === 1) return 'sign-off name';
@@ -79,6 +100,21 @@ export function slugTag(s) {
     .replace(/^-+|-+$/g, '')
     .slice(0, 40)
     .replace(/-+$/, '');
+}
+
+/**
+ * Marker info for the next non-blank line after index `idx`.
+ * @param {string[]} lines @param {number} idx
+ * @returns {{marked: boolean, indent: number, glyph: string}|null}
+ */
+function nextMarker(lines, idx) {
+  for (let j = idx + 1; j < lines.length && j < idx + 4; j++) {
+    const t = clean(lines[j]);
+    if (!t) continue;
+    const { marked } = stripMarker(t);
+    return { marked, indent: indentOf(lines[j]), glyph: EMOJI_BULLET.test(t) ? [...t][0] : '' };
+  }
+  return null;
 }
 
 /** @param {string} raw */
@@ -115,8 +151,39 @@ function stripMarker(s) {
     marked = true;
     checked = m[1] !== '☐';
     rest = rest.slice(m[0].length);
+  } else if (!marked && (m = rest.match(EMOJI_BULLET))) {
+    marked = true;
+    rest = rest.slice(m[0].length);
   }
   return { rest, checked, marked };
+}
+
+/**
+ * Title of a line that is a heading without markdown, or null. `next` describes the next
+ * non-blank line.
+ * @param {string} s cleaned line
+ * @param {number} indent
+ * @param {{marked: boolean, indent: number, glyph: string}|null} next
+ * @returns {string|null}
+ */
+function looseHeading(s, indent, next) {
+  if (BULLET.test(s) || NUMBERED.test(s) || CHECKBOX.test(s) || CHECK_GLYPH.test(s)) return null;
+  const emoji = s.match(LEADING_EMOJI)?.[0] ?? '';
+  const title = clean(s.slice(emoji.length).replace(TRAILING_EMOJI, ''));
+  if (!/\p{L}/u.test(title)) return null;
+  const words = title.split(/\s+/).length;
+  if (/[.!?,;:]/.test(title) || title.length > 40) return null;
+  const letters = title.replace(/[^\p{L}]/gu, '');
+  const allCaps = letters.length >= 2 && letters === letters.toUpperCase() && !/\d/.test(title);
+  const listFollows = Boolean(next && next.marked && next.indent <= indent);
+  if (allCaps && (words <= 3 || (words <= 6 && listFollows))) return title;
+  if (emoji) {
+    const g = [...emoji.trim()][0];
+    if (words <= 2 && listFollows && next?.glyph && next.glyph !== g) return title;
+    return null;
+  }
+  if (words <= 4 && listFollows && !noiseReason(title)) return title;
+  return null;
 }
 
 /**
@@ -179,6 +246,7 @@ export function parseFeedback(input) {
 
     if (SEPARATOR.test(s)) return skip(n, s, 'separator');
 
+    const next = nextMarker(lines, idx);
     let m = s.match(MD_HEADING);
     if (m) {
       pushHeading(m[1].length, m[2]);
@@ -189,11 +257,20 @@ export function parseFeedback(input) {
       return undefined;
     }
 
+    const wrapped = Boolean(current && last && !wasBlank && rootIndent >= 0 && indent > rootIndent);
+    const loose = wrapped ? null : looseHeading(s, indent, next);
+    if (loose) {
+      pushHeading(2, loose);
+      return undefined;
+    }
+
     const { rest, checked, marked } = stripMarker(s);
     const text = clean(rest);
 
     if (marked) {
       if (!/\p{L}/u.test(text)) return skip(n, s, 'no text');
+      if (checked === true) return skip(n, s, 'confirmation (ticked)');
+      if (noiseReason(text) === 'confirmation') return skip(n, s, 'confirmation');
       if (current && rootIndent >= 0 && indent > rootIndent) {
         while (indentStack.length > 0 && indent <= indentStack[indentStack.length - 1]) indentStack.pop();
         const level = indentStack.length;

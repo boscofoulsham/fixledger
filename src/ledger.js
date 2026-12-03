@@ -40,7 +40,7 @@ export function findRoot(start) {
 
 /** @returns {any} */
 export function emptyLedger() {
-  return { version: SCHEMA_VERSION, nextId: 1, items: [], builds: [] };
+  return { version: SCHEMA_VERSION, nextId: 1, items: [], builds: [], imports: [], removed: [] };
 }
 
 /** @param {number} n */
@@ -70,9 +70,13 @@ export function validate(doc) {
     throw new UserError(`ledger.json is version ${doc.version}, but this fixledger only understands version ${SCHEMA_VERSION}. Upgrade fixledger.`);
   }
   if (!Array.isArray(doc.items)) throw new UserError('ledger.json: "items" must be an array');
+  for (const key of ['builds', 'imports', 'removed']) {
+    if (doc[key] !== undefined && !Array.isArray(doc[key])) throw new UserError(`ledger.json: "${key}" must be an array`);
+  }
   const seen = new Set();
+  const isStringArray = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
   for (const it of doc.items) {
-    if (!it || typeof it.id !== 'string' || !/^FB-\d+$/.test(it.id)) throw new UserError(`ledger.json: item with bad id ${JSON.stringify(it?.id)}`);
+    if (!it || typeof it !== 'object' || typeof it.id !== 'string' || !/^FB-\d+$/.test(it.id)) throw new UserError(`ledger.json: item with bad id ${JSON.stringify(it?.id)}`);
     if (seen.has(it.id)) throw new UserError(`ledger.json: duplicate item id ${it.id}`);
     seen.add(it.id);
     if (typeof it.text !== 'string') throw new UserError(`ledger.json: ${it.id} has no text`);
@@ -82,9 +86,18 @@ export function validate(doc) {
     it.tags ??= [];
     it.detail ??= [];
     it.raised ??= 1;
+    if (!Array.isArray(it.history) || !it.history.every((h) => h && typeof h === 'object' && !Array.isArray(h))) throw new UserError(`ledger.json: ${it.id}: "history" must be an array of objects`);
+    if (!isStringArray(it.tags)) throw new UserError(`ledger.json: ${it.id}: "tags" must be an array of strings`);
+    if (!isStringArray(it.detail)) throw new UserError(`ledger.json: ${it.id}: "detail" must be an array of strings`);
+    if (it.aliases !== undefined && !isStringArray(it.aliases)) throw new UserError(`ledger.json: ${it.id}: "aliases" must be an array of strings`);
+    if (typeof it.raised !== 'number' || !Number.isInteger(it.raised) || it.raised < 1) throw new UserError(`ledger.json: ${it.id}: "raised" must be a whole number >= 1`);
+    if (it.check !== undefined && (!it.check || typeof it.check !== 'object' || Array.isArray(it.check))) throw new UserError(`ledger.json: ${it.id}: "check" must be an object`);
+    if (it.triage !== undefined && (!it.triage || !Array.isArray(it.triage.candidates))) throw new UserError(`ledger.json: ${it.id}: "triage" must have a "candidates" array`);
   }
   doc.builds ??= [];
-  const maxId = doc.items.reduce((m, it) => Math.max(m, idNumber(it.id)), 0);
+  doc.imports ??= [];
+  doc.removed ??= [];
+  const maxId = Math.max(0, ...doc.items.map((it) => idNumber(it.id)), ...doc.removed.map((r) => idNumber(String(r?.id))).filter(Number.isFinite));
   if (typeof doc.nextId !== 'number' || doc.nextId <= maxId) doc.nextId = maxId + 1;
   return doc;
 }
@@ -122,12 +135,12 @@ export function loadLedger(root) {
   return validate(doc);
 }
 
-const TOP_ORDER = ['version', 'nextId', 'items', 'builds'];
-const ITEM_ORDER = ['id', 'text', 'detail', 'tags', 'source', 'created', 'status', 'raised', 'suspect', 'check', 'lastCheck', 'verifiedBuild', 'wontfixReason', 'history'];
-const CHECK_ORDER = ['type', 'cmd', 'glob', 'contains', 'notContains', 'ignoreCase', 'all', 'allowNoFiles', 'url', 'expectStatus', 'bodyContains', 'bodyNotContains', 'route', 'state', 'noIssue', 'textVisible', 'report', 'timeout'];
+const TOP_ORDER = ['version', 'nextId', 'items', 'builds', 'imports', 'removed'];
+const ITEM_ORDER = ['id', 'text', 'detail', 'tags', 'aliases', 'source', 'created', 'status', 'raised', 'suspect', 'triage', 'check', 'lastCheck', 'verifiedBuild', 'wontfixReason', 'history'];
+const CHECK_ORDER = ['type', 'cmd', 'glob', 'contains', 'notContains', 'regex', 'ignoreCase', 'all', 'allowNoFiles', 'url', 'expectStatus', 'bodyContains', 'bodyNotContains', 'route', 'state', 'noIssue', 'textVisible', 'report', 'timeout'];
 const HISTORY_ORDER = ['at', 'event', 'build', 'source', 'commit', 'note', 'from', 'to'];
 const LAST_ORDER = ['build', 'outcome', 'detail'];
-const BUILD_ORDER = ['label', 'at', 'verified', 'failing', 'regressed', 'unchecked', 'claimed', 'open', 'wontfix', 'suspect', 'newlyRegressed', 'skipped'];
+const BUILD_ORDER = ['label', 'at', 'verified', 'failing', 'regressed', 'unchecked', 'claimed', 'open', 'wontfix', 'suspect', 'triage', 'newlyRegressed', 'skipped'];
 
 /** @param {any} obj @param {string[]} order */
 function ordered(obj, order) {
@@ -149,6 +162,8 @@ export function serialize(doc) {
       return o;
     });
   const out = ordered({ ...doc, items, builds: (doc.builds ?? []).map((b) => ordered(b, BUILD_ORDER)) }, TOP_ORDER);
+  if (!out.imports?.length) delete out.imports;
+  if (!out.removed?.length) delete out.removed;
   return `${JSON.stringify(out, null, 2)}\n`;
 }
 
@@ -199,9 +214,17 @@ export function saveLedger(root, doc, renderMd) {
 }
 
 // ---------------------------------------------------------------- locking
+//
+// The lock is a file created with O_EXCL (exclusive create). A lock whose owner has died is
+// "stale" and must be taken over without two processes both succeeding. Takeover is serialised by
+// a second exclusive file (`ledger.lock.takeover`): only its holder may remove a stale lock, and it
+// re-checks staleness while holding it. The stale file is first renamed away and its content
+// compared with what was judged stale, so a lock that was replaced in the meantime is never deleted.
 
 const STALE_FOREIGN_HOST_MS = 60 * 60 * 1000;
 const STALE_UNREADABLE_MS = 10 * 60 * 1000;
+const TAKEOVER_STALE_MS = 30 * 1000;
+const DEFAULT_WAIT_MS = 5000;
 
 /** @param {number} pid */
 function pidAlive(pid) {
@@ -210,6 +233,15 @@ function pidAlive(pid) {
     return true;
   } catch (e) {
     return /** @type {NodeJS.ErrnoException} */ (e).code === 'EPERM';
+  }
+}
+
+/** @param {string} file */
+function readSafe(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
   }
 }
 
@@ -233,43 +265,99 @@ export function lockIsStale(lockFile) {
 }
 
 /**
- * Run `fn` holding the ledger lock. Refuses if another live process holds it.
+ * Remove a stale lock safely. Returns true if it removed one.
+ * @param {string} lock
+ */
+function takeOverStale(lock) {
+  const mutex = `${lock}.takeover`;
+  try {
+    fs.writeFileSync(mutex, `${process.pid}\n`, { flag: 'wx' });
+  } catch (e) {
+    if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') throw e;
+    try {
+      if (Date.now() - fs.statSync(mutex).mtimeMs > TAKEOVER_STALE_MS) fs.rmSync(mutex, { force: true });
+    } catch {
+      /* gone already */
+    }
+    return false;
+  }
+  try {
+    const before = readSafe(lock);
+    if (before === null || !lockIsStale(lock)) return false;
+    const grave = `${lock}.stale.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      fs.renameSync(lock, grave);
+    } catch {
+      return false;
+    }
+    const moved = readSafe(grave);
+    if (moved !== before) {
+      // We moved a lock that is not the one we judged stale; put it back if the slot is free.
+      try {
+        fs.linkSync(grave, lock);
+      } catch {
+        /* someone else has a lock now; that one wins */
+      }
+      fs.rmSync(grave, { force: true });
+      return false;
+    }
+    fs.rmSync(grave, { force: true });
+    return true;
+  } finally {
+    fs.rmSync(mutex, { force: true });
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Run `fn` holding the ledger lock. Waits up to `waitMs` for another live process to finish,
+ * then refuses.
  * @template T
  * @param {string} root
  * @param {() => Promise<T>|T} fn
  * @param {(msg: string) => void} [warn]
+ * @param {{waitMs?: number}} [opts]
  * @returns {Promise<T>}
  */
-export async function withLock(root, fn, warn = () => {}) {
+export async function withLock(root, fn, warn = () => {}, opts = {}) {
   const { lock, dir } = ledgerPaths(root);
   fs.mkdirSync(dir, { recursive: true });
-  const body = `${JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString() })}\n`;
+  const token = `${process.pid}-${Math.random().toString(36).slice(2)}`;
+  const body = `${JSON.stringify({ pid: process.pid, host: os.hostname(), at: new Date().toISOString(), token })}\n`;
+  const deadline = Date.now() + (opts.waitMs ?? DEFAULT_WAIT_MS);
   let acquired = false;
-  for (let attempt = 0; attempt < 2 && !acquired; attempt++) {
+  let warned = false;
+  while (!acquired) {
     try {
       fs.writeFileSync(lock, body, { flag: 'wx' });
       acquired = true;
     } catch (e) {
       if (/** @type {NodeJS.ErrnoException} */ (e).code !== 'EEXIST') throw e;
-      if (attempt === 0 && lockIsStale(lock)) {
-        warn('removed a stale ledger lock left by a process that is no longer running');
-        fs.rmSync(lock, { force: true });
+      if (lockIsStale(lock)) {
+        if (takeOverStale(lock) && !warned) {
+          warned = true;
+          warn('removed a stale ledger lock left by a process that is no longer running');
+        }
         continue;
       }
-      let who = '';
-      try {
-        const info = JSON.parse(fs.readFileSync(lock, 'utf8'));
-        who = ` (pid ${info.pid} on ${info.host}, since ${info.at})`;
-      } catch {
-        /* unreadable lock */
+      if (Date.now() >= deadline) {
+        let who = '';
+        try {
+          const info = JSON.parse(fs.readFileSync(lock, 'utf8'));
+          who = ` (pid ${info.pid} on ${info.host}, since ${info.at})`;
+        } catch {
+          /* unreadable lock */
+        }
+        throw new UserError(`the ledger is locked by another fixledger process${who}. Waited ${Math.round((opts.waitMs ?? DEFAULT_WAIT_MS) / 1000)}s. If you are sure nothing is running, delete ${path.relative(process.cwd(), lock) || lock}.`);
       }
-      throw new UserError(`the ledger is locked by another fixledger process${who}. Wait for it to finish; if you are sure nothing is running, delete ${path.relative(process.cwd(), lock) || lock}.`);
+      await sleep(20 + Math.floor(Math.random() * 40));
     }
   }
   const release = () => {
     try {
       const info = JSON.parse(fs.readFileSync(lock, 'utf8'));
-      if (info.pid === process.pid) fs.rmSync(lock, { force: true });
+      if (info.token === token) fs.rmSync(lock, { force: true });
     } catch {
       /* already gone */
     }
@@ -277,15 +365,17 @@ export async function withLock(root, fn, warn = () => {}) {
   const onSignal = (sig) => {
     killActiveChildren();
     release();
-    process.exit(sig === 'SIGINT' ? 130 : 143);
+    process.exit(sig === 'SIGINT' ? 130 : sig === 'SIGHUP' ? 129 : 143);
   };
   process.once('SIGINT', onSignal);
   process.once('SIGTERM', onSignal);
+  process.once('SIGHUP', onSignal);
   try {
     return await fn();
   } finally {
     process.removeListener('SIGINT', onSignal);
     process.removeListener('SIGTERM', onSignal);
+    process.removeListener('SIGHUP', onSignal);
     release();
   }
 }

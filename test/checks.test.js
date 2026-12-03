@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, describe, after } from 'node:test';
-import { checkProblem, describeCheck, expandGlob, globToRegExp, runCheck, stateMatches } from '../src/checks.js';
+import { checkProblem, describeCheck, expandGlob, globToRegExp, redact, runCheck, stateMatches } from '../src/checks.js';
 import { serve, tmpDir, write } from './helpers.js';
 
 const run = (check, root, extra = {}) => runCheck(check, { root, ...extra });
@@ -16,6 +16,17 @@ describe('cmd check', () => {
     const r = await run({ type: 'cmd', cmd: 'echo first; echo "the reason" >&2; exit 3' }, tmpDir());
     assert.equal(r.outcome, 'fail');
     assert.match(r.detail, /exit 3: the reason/);
+  });
+  test('L7: secrets in the failing output line are redacted before they can reach the ledger', async () => {
+    const r = await run({ type: 'cmd', cmd: 'echo "login failed: API_TOKEN=sk-live-abc123 for user" >&2; exit 1' }, tmpDir());
+    assert.equal(r.outcome, 'fail');
+    assert.ok(!r.detail.includes('sk-live-abc123'), r.detail);
+    assert.match(r.detail, /API_TOKEN=\[redacted\]/);
+    assert.equal(redact('Authorization: Bearer abcdefgh12345678'), 'Authorization: [redacted]');
+    assert.equal(redact('sent with Bearer abcdefgh12345678 ok'), 'sent with Bearer [redacted] ok');
+    assert.equal(redact('password: hunter2'), 'password: [redacted]');
+    assert.equal(redact('DB_PASSWORD=hunter2 secret_key="x"'), 'DB_PASSWORD=[redacted] secret_key=[redacted]');
+    assert.equal(redact('expected 3 got 4'), 'expected 3 got 4');
   });
   test('runs in the given root', async () => {
     const dir = tmpDir();
@@ -130,11 +141,33 @@ describe('grep check', () => {
     assert.equal((await g({ glob: 'index.html', contains: 'Recipe', notContains: 'zzz' })).outcome, 'pass');
     assert.equal((await g({ glob: 'index.html', contains: 'Recipe', notContains: 'debug' })).outcome, 'fail');
   });
-  test('regex features: anchors per line, classes, ignore-case', async () => {
-    assert.equal((await g({ glob: 'index.html', contains: '^<div id="debug-banner">' })).outcome, 'pass');
-    assert.equal((await g({ glob: 'index.html', contains: 'recipe box' })).outcome, 'fail');
-    assert.equal((await g({ glob: 'index.html', contains: 'recipe box', ignoreCase: true })).outcome, 'pass');
-    assert.equal((await g({ glob: 'src/a.js', contains: 'label\\s*=\\s*"S\\w+"' })).outcome, 'pass');
+  test('regex features (with regex: true): anchors per line, classes, ignore-case', async () => {
+    assert.equal((await g({ glob: 'index.html', regex: true, contains: '^<div id="debug-banner">' })).outcome, 'pass');
+    assert.equal((await g({ glob: 'index.html', regex: true, contains: 'recipe box' })).outcome, 'fail');
+    assert.equal((await g({ glob: 'index.html', regex: true, contains: 'recipe box', ignoreCase: true })).outcome, 'pass');
+    assert.equal((await g({ glob: 'src/a.js', regex: true, contains: 'label\\s*=\\s*"S\\w+"' })).outcome, 'pass');
+  });
+  test('M3: contains and not-contains are literal text by default', async () => {
+    const d = tmpDir();
+    write(d, { 'ui.html': '<p>Price: $0.00</p>\n<button>Save (draft)</button>\n<i>a+b [x] c|d *</i>\n' });
+    const gg = (o) => run({ type: 'grep', glob: 'ui.html', ...o }, d);
+    for (const text of ['Price: $0.00', 'Save (draft)', 'a+b [x] c|d *', '$', '(draft)']) {
+      assert.equal((await gg({ contains: text })).outcome, 'pass', text);
+    }
+    // metacharacters must not act as a pattern
+    assert.equal((await gg({ contains: 'Price: .0.00' })).outcome, 'fail');
+    assert.equal((await gg({ contains: 'Sav.*draft' })).outcome, 'fail');
+    assert.equal((await gg({ notContains: 'Price: $0.00' })).outcome, 'fail');
+    assert.equal((await gg({ notContains: 'Cancel (draft)' })).outcome, 'pass');
+    // an unbalanced "(" is fine as text and only an error with regex: true
+    assert.equal((await gg({ contains: '(draft' })).outcome, 'pass');
+    assert.equal((await gg({ contains: '(draft', regex: true })).outcome, 'fail');
+    assert.match((await gg({ contains: '(draft', regex: true })).detail, /invalid check/);
+    // ignore-case works for literals
+    assert.equal((await gg({ contains: 'save (DRAFT)', ignoreCase: true })).outcome, 'pass');
+    assert.equal((await gg({ contains: 'save (DRAFT)' })).outcome, 'fail');
+    // and the regex flag still works
+    assert.equal((await gg({ contains: 'Sav.*draft', regex: true })).outcome, 'pass');
   });
   test('a glob that matches nothing FAILS by default (typo safety), even for not-contains', async () => {
     const r = await g({ glob: 'nope/**/*.js', notContains: 'x' });
@@ -288,20 +321,36 @@ describe('screensweep check', () => {
     assert.match(r.detail, /no screensweep report/);
   });
   test('invalid JSON degrades to skip', async () => {
-    assert.equal((await s({ route: '/', noIssue: 'x', report: 'bad.json' })).outcome, 'skip');
-  });
-  test('report without screens[]: issues still checked, coverage noted; text-visible skips', async () => {
-    const r = await s({ route: '/a', noIssue: 'overflow', report: 'other/r.json' });
-    assert.equal(r.outcome, 'fail');
-    const ok = await s({ route: '/b', noIssue: 'overflow', report: 'other/r.json' });
-    assert.equal(ok.outcome, 'pass');
-    assert.match(ok.detail, /coverage is unconfirmed/);
-    assert.equal((await s({ route: '/a', textVisible: 'x', report: 'other/r.json' })).outcome, 'skip');
+    assert.equal((await s({ route: '/', noIssue: 'overflow', report: 'bad.json' })).outcome, 'skip');
   });
   test('report path outside the repo is refused', async () => {
     const r = await s({ route: '/', noIssue: 'x', report: '../../etc/passwd' });
     assert.equal(r.outcome, 'fail');
     assert.match(r.detail, /inside the repo/);
+  });
+  test('M4: a report with no screens never passes --no-issue; a present issue still fails', async () => {
+    const r = await s({ route: '/b', noIssue: 'overflow', report: 'other/r.json' });
+    assert.equal(r.outcome, 'skip');
+    assert.match(r.detail, /lists no screens/);
+    assert.equal((await s({ route: '/a', noIssue: 'overflow', report: 'other/r.json' })).outcome, 'fail');
+    assert.equal((await s({ route: '/a', textVisible: 'x', report: 'other/r.json' })).outcome, 'skip');
+  });
+  test('M4: an empty or unrelated JSON report is a skip, not a pass', async () => {
+    const d = tmpDir();
+    write(d, { '.screensweep/report.json': '{}', 'arr.json': '[]', 'empty.json': '{"screens":[],"issues":[]}' });
+    for (const report of ['.screensweep/report.json', 'arr.json', 'empty.json']) {
+      const r = await run({ type: 'screensweep', route: '/', noIssue: 'overflow', report }, d);
+      assert.equal(r.outcome, 'skip', report);
+    }
+  });
+  test('M4: an unknown or misspelt check id is a skip, never a pass', async () => {
+    const r = await s({ route: '/settings', state: 'light', noIssue: 'overflw' });
+    assert.equal(r.outcome, 'skip');
+    assert.match(r.detail, /not a check id screensweep reports/);
+    assert.equal((await s({ route: '/settings', state: 'light', noIssue: 'overflow' })).outcome, 'pass');
+  });
+  test('M4: a state the report did not sweep is a skip', async () => {
+    assert.equal((await s({ route: '/settings', state: 'tablet', noIssue: 'overflow' })).outcome, 'skip');
   });
 });
 
@@ -312,7 +361,7 @@ describe('check validation and description', () => {
     [{ type: 'grep', glob: '/etc/*', contains: 'x' }, /relative/],
     [{ type: 'grep', glob: '../x', contains: 'x' }, /\.\./],
     [{ type: 'grep', glob: 'a' }, /--contains/],
-    [{ type: 'grep', glob: 'a', contains: '(' }, /invalid regular expression/],
+    [{ type: 'grep', glob: 'a', contains: '(', regex: true }, /invalid regular expression/],
     [{ type: 'http', url: 'ftp://x' }, /http or https/],
     [{ type: 'http', url: 'nope' }, /valid URL/],
     [{ type: 'http', url: 'http://x', expectStatus: 'abc' }, /expect-status/],
@@ -323,14 +372,15 @@ describe('check validation and description', () => {
   ];
   for (const [c, re] of bad) test(`rejects ${JSON.stringify(c)}`, () => assert.match(checkProblem(c) ?? '', re));
   test('runCheck reports an invalid stored check as a failure, not a crash', async () => {
-    const r = await run({ type: 'grep', glob: 'a', contains: '(' }, tmpDir());
+    const r = await run({ type: 'grep', glob: 'a', contains: '(', regex: true }, tmpDir());
     assert.equal(r.outcome, 'fail');
     assert.match(r.detail, /invalid check/);
   });
   test('describeCheck covers every type', () => {
     assert.equal(describeCheck(undefined), 'none');
     assert.match(describeCheck({ type: 'cmd', cmd: 'npm test' }), /^cmd: npm test/);
-    assert.match(describeCheck({ type: 'grep', glob: 'a', contains: 'x', notContains: 'y', ignoreCase: true, all: true }), /contains \/x\/i in every file and not-contains \/y\/i/);
+    assert.match(describeCheck({ type: 'grep', glob: 'a', regex: true, contains: 'x', notContains: 'y', ignoreCase: true, all: true }), /contains \/x\/i in every file and not-contains \/y\/i/);
+    assert.match(describeCheck({ type: 'grep', glob: 'a', contains: 'x y', notContains: 'z' }), /contains "x y" and not-contains "z"/);
     assert.match(describeCheck({ type: 'http', url: 'http://x/', expectStatus: 200, bodyContains: ['a'], bodyNotContains: ['b'] }), /GET http:\/\/x\/ -> status 200, body contains "a", body lacks "b"/);
     assert.match(describeCheck({ type: 'screensweep', route: '/a', state: 'dark', noIssue: 'overflow' }), /\/a:dark -> no "overflow" issue/);
     assert.match(describeCheck({ type: 'screensweep', route: '/a', textVisible: 'Hi' }), /text visible "Hi"/);

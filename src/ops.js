@@ -1,7 +1,8 @@
 // Core operations on a ledger document. No I/O except running checks in verify().
 
-import { runCheck, checkProblem, describeCheck } from './checks.js';
-import { findMatch, DEFAULT_THRESHOLD } from './match.js';
+import { runCheck, checkProblem, describeCheck, redact } from './checks.js';
+import { createHash } from 'node:crypto';
+import { AUTO_THRESHOLD, MAX_CANDIDATES, TRIAGE_THRESHOLD, buildWeights, rankCandidates } from './match.js';
 import { formatId, normaliseId } from './ledger.js';
 import { afterCheck, afterCheckRemoved, afterCheckSet, afterClaim, afterReraise, STATUSES, STATUS_ORDER } from './status.js';
 import { UserError, ordinal } from './util.js';
@@ -34,9 +35,10 @@ function setStatus(item, to, at, event, extra = {}) {
 
 /**
  * @typedef {{
- *   action: 'added'|'re-raised'|'already-imported'|'merged',
+ *   action: 'added'|'re-raised'|'needs-triage'|'already-imported'|'merged',
  *   id: string, text: string, raised?: number, matchedText?: string, score?: number,
- *   status?: string, message: string, wasStatus?: string
+ *   status?: string, message: string, wasStatus?: string,
+ *   candidates?: {id: string, score: number, text: string, blockers: string[]}[]
  * }} AddOutcome
  */
 
@@ -63,59 +65,89 @@ export function reraiseNote(item, wasStatus) {
   }
 }
 
+const MAX_ALIASES = 6;
+
 /**
- * Add parsed items to the ledger, de-duplicating against existing items.
+ * Record that the human raised an existing item again.
+ * @param {any} item @param {{text: string, detail?: string[], source: string, at: string}} m
+ */
+export function applyReraise(item, m) {
+  const wasStatus = item.status;
+  item.raised += 1;
+  item.aliases ??= [];
+  if (m.text !== item.text && !item.aliases.includes(m.text)) item.aliases.push(m.text);
+  if (item.aliases.length > MAX_ALIASES) item.aliases = item.aliases.slice(-MAX_ALIASES);
+  for (const d of m.detail ?? []) if (!item.detail.includes(d)) item.detail.push(d);
+  const next = afterReraise(wasStatus);
+  if (wasStatus === 'verified' || (wasStatus === 'claimed' && item.check)) item.suspect = true;
+  log(item, { at: m.at, event: 're-raised', source: m.source, note: `raised ${ordinal(item.raised)} time: ${m.text}`.slice(0, 300), ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
+  item.status = next;
+  return wasStatus;
+}
+
+/** Stable hash of a parsed list, whitespace- and case-insensitive. */
+export function listHash(parsed) {
+  const body = parsed.map((p) => `${p.text.toLowerCase().replace(/\s+/g, ' ')}\u0001${p.detail.join('\u0002').toLowerCase()}`).join('\n');
+  return createHash('sha256').update(body).digest('hex').slice(0, 20);
+}
+
+/**
+ * Add parsed items to the ledger. Items that match an existing item with high confidence are
+ * recorded as re-raised; items with plausible candidates are added and flagged for triage
+ * (`item.triage`); the rest are added as new. The same list (by content) is never imported twice.
  * Mutates `doc` unless `dryRun`.
  * @param {any} doc
  * @param {import('./parser.js').ParsedItem[]} parsed
- * @param {{source: string, at: string, threshold?: number, dryRun?: boolean, extraTags?: string[]}} opts
- * @returns {AddOutcome[]}
+ * @param {{source: string, at: string, dryRun?: boolean, extraTags?: string[], reimport?: boolean, autoThreshold?: number, triageThreshold?: number}} opts
+ * @returns {{outcomes: AddOutcome[], hash: string, duplicateOf: any|null}}
  */
 export function addItems(doc, parsed, opts) {
-  const threshold = opts.threshold ?? DEFAULT_THRESHOLD;
   const work = opts.dryRun ? structuredClone(doc) : doc;
+  work.imports ??= [];
+  const hash = listHash(parsed);
+  const prior = work.imports.find((i) => i.hash === hash);
+  if (prior && !opts.reimport) {
+    return {
+      hash,
+      duplicateOf: prior,
+      outcomes: parsed.map((p) => ({ action: /** @type {const} */ ('already-imported'), id: '', text: p.text, message: `already imported (this exact list was added as "${prior.source}" at ${prior.at})` })),
+    };
+  }
+  const weights = buildWeights([...work.items.map((i) => i.text), ...parsed.map((p) => p.text)]);
   /** @type {AddOutcome[]} */
   const out = [];
-  /** ids created in this batch -> merging inside a list is not a re-raise */
   const batchIds = new Set();
   for (const p of parsed) {
     const tags = [...new Set([...p.tags, ...(opts.extraTags ?? [])])];
-    const match = findMatch(p.text, work.items, threshold);
-    if (match) {
-      const item = match.item;
-      const sameBatch = batchIds.has(item.id);
-      const alreadyImported = item.source === opts.source || item.history.some((h) => h.event === 're-raised' && h.source === opts.source);
-      if (sameBatch) {
-        out.push({ action: 'merged', id: item.id, text: p.text, matchedText: item.text, score: match.score, message: `${item.id} duplicate within this list, merged` });
-        continue;
-      }
-      if (alreadyImported) {
-        out.push({ action: 'already-imported', id: item.id, text: p.text, matchedText: item.text, score: match.score, message: `${item.id} already imported from ${opts.source}` });
-        continue;
-      }
-      const wasStatus = item.status;
-      item.raised += 1;
-      for (const d of p.detail) if (!item.detail.includes(d)) item.detail.push(d);
-      const next = afterReraise(wasStatus);
-      if (wasStatus === 'verified' || (wasStatus === 'claimed' && item.check)) item.suspect = true;
-      log(item, { at: opts.at, event: 're-raised', source: opts.source, note: `raised ${ordinal(item.raised)} time: ${p.text}`.slice(0, 300), ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
-      item.status = next;
+    const batch = work.items.filter((i) => batchIds.has(i.id));
+    const inBatch = rankCandidates(p.text, batch, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD, limit: 1 })[0];
+    if (inBatch?.auto) {
+      out.push({ action: 'merged', id: inBatch.item.id, text: p.text, matchedText: inBatch.item.text, score: inBatch.score, message: `${inBatch.item.id} duplicate within this list, merged` });
+      continue;
+    }
+    const pool = work.items.filter((i) => !batchIds.has(i.id));
+    const ranked = rankCandidates(p.text, pool, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD });
+    const top = ranked[0];
+    if (top?.auto && top.score >= (opts.autoThreshold ?? AUTO_THRESHOLD)) {
+      const item = top.item;
+      const wasStatus = applyReraise(item, { text: p.text, detail: p.detail, source: opts.source, at: opts.at });
       out.push({
         action: 're-raised',
         id: item.id,
         text: p.text,
-        matchedText: item.text,
-        score: match.score,
+        matchedText: top.via,
+        score: top.score,
         raised: item.raised,
         wasStatus,
-        status: next,
+        status: item.status,
         message: `${item.id} re-raised (${ordinal(item.raised)} time) — ${reraiseNote(item, wasStatus)}`,
       });
       continue;
     }
     const id = formatId(work.nextId++);
     batchIds.add(id);
-    work.items.push({
+    const candidates = ranked.slice(0, MAX_CANDIDATES);
+    const item = {
       id,
       text: p.text,
       detail: [...p.detail],
@@ -124,11 +156,82 @@ export function addItems(doc, parsed, opts) {
       created: opts.at,
       status: 'open',
       raised: 1,
-      history: [{ at: opts.at, event: 'added', source: opts.source, ...(p.checked ? { note: 'pasted as ticked; still unverified' } : {}) }],
-    });
-    out.push({ action: 'added', id, text: p.text, status: 'open', message: `${id} added` });
+      history: [{ at: opts.at, event: 'added', source: opts.source }],
+    };
+    if (candidates.length) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score })) };
+    work.items.push(item);
+    if (candidates.length) {
+      out.push({
+        action: 'needs-triage',
+        id,
+        text: p.text,
+        status: 'open',
+        candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, text: c.item.text, blockers: c.blockers })),
+        message: `${id} added; needs triage: might be a re-raise of ${candidates.map((c) => c.item.id).join(', ')}`,
+      });
+    } else out.push({ action: 'added', id, text: p.text, status: 'open', message: `${id} added` });
   }
-  return out;
+  if (!opts.dryRun) work.imports.push({ hash, at: opts.at, source: opts.source, items: parsed.length });
+  return { outcomes: out, hash, duplicateOf: null };
+}
+
+/**
+ * Items awaiting triage, with their candidates resolved against the current ledger.
+ * @param {any} doc
+ */
+export function pendingTriage(doc) {
+  return doc.items
+    .filter((i) => i.triage)
+    .map((item) => ({
+      item,
+      candidates: item.triage.candidates
+        .map((c) => ({ ...c, target: doc.items.find((x) => x.id === c.id) }))
+        .filter((c) => c.target),
+    }));
+}
+
+/**
+ * Merge a triage item into an existing item as a re-raise.
+ * @param {any} doc @param {string} newIdInput @param {string} targetIdInput @param {string} at
+ */
+export function linkItems(doc, newIdInput, targetIdInput, at) {
+  const item = getItem(doc, newIdInput);
+  const target = getItem(doc, targetIdInput);
+  if (item.id === target.id) throw new UserError('cannot link an item to itself');
+  if (!item.triage) throw new UserError(`${item.id} is not waiting for triage (see "fixledger triage"). Use "fixledger remove" for an item that should not exist.`);
+  if (target.triage) throw new UserError(`${target.id} is itself waiting for triage; decide it first ("fixledger new ${target.id}" or link it)`);
+  if (item.check || item.status !== 'open') throw new UserError(`${item.id} already has a check or a claim; refusing to merge it away. Remove the check first.`);
+  const wasStatus = applyReraise(target, { text: item.text, detail: item.detail, source: item.source, at });
+  doc.items = doc.items.filter((i) => i.id !== item.id);
+  doc.removed ??= [];
+  doc.removed.push({ id: item.id, text: item.text, at, reason: `linked to ${target.id}` });
+  return { target, wasStatus, removed: item };
+}
+
+/**
+ * Confirm a triage item is a distinct request.
+ * @param {any} doc @param {string} idInput @param {string} at
+ */
+export function confirmNew(doc, idInput, at) {
+  const item = getItem(doc, idInput);
+  if (!item.triage) throw new UserError(`${item.id} is not waiting for triage`);
+  delete item.triage;
+  log(item, { at, event: 'triaged', note: 'confirmed as a distinct request' });
+  return item;
+}
+
+/**
+ * Remove items that should never have been items (parse junk). Recorded in `removed`.
+ * @param {any} doc @param {string[]} ids @param {{at: string, reason?: string, dryRun?: boolean}} opts
+ */
+export function removeItems(doc, ids, opts) {
+  const items = ids.map((id) => getItem(doc, id));
+  if (opts.dryRun) return items;
+  const gone = new Set(items.map((i) => i.id));
+  doc.items = doc.items.filter((i) => !gone.has(i.id));
+  doc.removed ??= [];
+  for (const it of items) doc.removed.push({ id: it.id, text: it.text, at: opts.at, reason: opts.reason?.trim() || 'removed by hand' });
+  return items;
 }
 
 // ---------------------------------------------------------------- check / claim / wontfix / reopen
@@ -137,14 +240,16 @@ export function addItems(doc, parsed, opts) {
  * Attach (or replace) a check.
  * @param {any} doc @param {string} idInput @param {any} check @param {string} at
  */
-export function setCheck(doc, idInput, check, at) {
+export function setCheck(doc, idInput, check, at, opts = {}) {
   const problem = checkProblem(check);
   if (problem) throw new UserError(problem);
   const item = getItem(doc, idInput);
   const replaced = Boolean(item.check);
+  if (replaced && !opts.force) {
+    throw new UserError(`${item.id} already has a check (${describeCheck(item.check)}). Replacing it needs --force. A "*" re-raise marker is only cleared by "fixledger check ${item.id} --confirm".`);
+  }
   item.check = check;
   delete item.lastCheck;
-  delete item.suspect;
   const to = afterCheckSet(item.status);
   log(item, { at, event: replaced ? 'check-replaced' : 'check-set', note: describeCheck(check).slice(0, 300), ...(to !== item.status ? { from: item.status, to } : {}) });
   item.status = to;
@@ -224,11 +329,15 @@ export function selectItems(doc, only) {
 export function summarize(doc) {
   const counts = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0]));
   let suspect = 0;
+  let triage = 0;
+  let openNoCheck = 0;
   for (const it of doc.items) {
     counts[it.status] += 1;
     if (it.suspect && it.status !== 'wontfix') suspect += 1;
+    if (it.triage) triage += 1;
+    if (it.status === 'open' && !it.check) openNoCheck += 1;
   }
-  return { ...counts, suspect, total: doc.items.length };
+  return { ...counts, suspect, triage, openNoCheck, total: doc.items.length };
 }
 
 /**
@@ -274,6 +383,7 @@ export async function verify(doc, opts) {
       env: { ...opts.env, FIXLEDGER_ITEM: item.id, FIXLEDGER_BUILD: opts.build },
       log: opts.verbose ? opts.log : undefined,
     });
+    res.detail = redact(res.detail);
     const from = item.status;
     const to = afterCheck(from, res.outcome);
     item.lastCheck = { build: opts.build, outcome: res.outcome, detail: res.detail.slice(0, 300) };
@@ -317,7 +427,7 @@ export async function verify(doc, opts) {
  * Whether a verify run should fail CI.
  * @param {ReturnType<typeof summarize>} summary
  * @param {{skipped: string[]}} run
- * @param {{allowSkips?: boolean}} [opts]
+ * @param {{allowSkips?: boolean, allowUnchecked?: boolean}} [opts]
  */
 export function ciFailures(summary, run, opts = {}) {
   /** @type {string[]} */
@@ -326,6 +436,8 @@ export function ciFailures(summary, run, opts = {}) {
   if (summary.failing) reasons.push(`${summary.failing} failing`);
   if (summary.unchecked) reasons.push(`${summary.unchecked} claimed without a check`);
   if (summary.suspect) reasons.push(`${summary.suspect} verified but re-raised`);
+  if (summary.triage) reasons.push(`${summary.triage} need triage ("fixledger triage")`);
+  if (!opts.allowUnchecked && summary.openNoCheck) reasons.push(`${summary.openNoCheck} open without a check`);
   if (!opts.allowSkips && run.skipped.length) reasons.push(`${run.skipped.length} check(s) could not run (skipped)`);
   return reasons;
 }

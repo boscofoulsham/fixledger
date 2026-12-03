@@ -16,19 +16,30 @@ export const AGENTS_REL = 'AGENTS.md';
 export const MARK_START = '<!-- fixledger:start -->';
 export const MARK_END = '<!-- fixledger:end -->';
 
-export const RULES = `Every fix the user asks for is tracked in .fixledger/ledger.json. Follow these steps:
+export const RULES = `Every fix the user asks for is tracked in .fixledger/ledger.json. The commands below are written as
+\`fixledger ...\`; if it is not installed globally, run \`npx fixledger ...\` instead (same arguments).
 
-1. Before you say anything is done, make sure each item has a check:
+1. When the user pastes a feedback list, save it to a file or pipe it in, for example
+   \`printf '%s\\n' "<pasted text>" | fixledger add --source "user 2026-12-03"\` (or \`fixledger add list.txt\`).
+   Use \`--dry-run\` first if unsure. The same list is never imported twice.
+2. Triage BEFORE you work on anything. Run \`fixledger triage\`. Each pending item may be the user
+   raising an earlier item again. For each one decide:
+   \`fixledger link FB-031 FB-007\` (same request as FB-007: record it as raised again), or
+   \`fixledger new FB-031\` (a different request). Do not start work while \`fixledger triage\` lists items.
+3. Find ids with \`fixledger list\` (\`--status open,failing,regressed\`) and \`fixledger show FB-007\`.
+4. Before you say anything is done, make sure each item has a check:
    \`fixledger check FB-007 --cmd "npm test -- --grep star"\`
-   or \`--grep "src/**/*.tsx" --contains "Save"\`, \`--http URL --expect-status 200\`.
-   Run it with \`--try\` first. A check that already passes before your change proves nothing.
-2. Implement the change.
-3. Only then run \`fixledger claim FB-007 --note "what you changed"\`.
-4. Run \`fixledger verify\` before telling the user you are finished. Report its summary as it is:
+   or \`--grep "src/**/*.tsx" --contains "Save"\` (literal text; add \`--regex\` for a pattern),
+   or \`--http URL --expect-status 200\`. Run it with \`--try\` first. A check that already passes before
+   your change proves nothing.
+5. Implement the change.
+6. Only then run \`fixledger claim FB-007 --note "what you changed"\`.
+7. Run \`fixledger verify\` before telling the user you are finished. Report its summary as it is:
    items that fail, regressed, or are claimed without a check are NOT done.
-5. Never edit .fixledger/ledger.json or LEDGER.md by hand. Use the CLI.
-6. When the user pastes a new feedback list, run \`fixledger add\` (use \`--dry-run\` first) rather than
-   re-implementing items by hand. It flags items the user has raised before.`;
+8. An item marked \`*\` was raised again after it passed, so its check may be too weak. Strengthen it
+   (\`fixledger check FB-007 ... --force\`). Only the user clears the marker (\`check FB-007 --confirm\`);
+   never run \`--confirm\` yourself.
+9. Never edit .fixledger/ledger.json or LEDGER.md by hand. Use the CLI.`;
 
 export const SKILL_MD = `---
 name: fixledger

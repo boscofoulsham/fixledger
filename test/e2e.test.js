@@ -88,9 +88,14 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
     await run(dir, 'add', 'feedback-build-1.txt');
     const r = JSON.parse((await run(dir, 'add', 'feedback-build-2.txt', '--json')).out);
     const byAction = (a) => r.outcomes.filter((o) => o.action === a).map((o) => o.id);
-    assert.deepEqual(byAction('re-raised'), ['FB-004', 'FB-007']);
-    assert.deepEqual(byAction('added'), ['FB-012', 'FB-013', 'FB-014']);
-    const texts = JSON.parse((await run(dir, 'list', '--json')).out).filter((i) => ['FB-012', 'FB-014'].includes(i.id)).map((i) => i.text);
+    // one clear repeat is merged; the favourite-star repeat is worded with a negation, so it goes to triage
+    assert.deepEqual(byAction('re-raised'), ['FB-004']);
+    assert.deepEqual(byAction('added'), ['FB-013']);
+    assert.deepEqual(byAction('needs-triage'), ['FB-012', 'FB-014', 'FB-015']);
+    const star = r.outcomes.find((o) => o.id === 'FB-014');
+    assert.equal(star.candidates[0].id, 'FB-007');
+    assert.ok(star.candidates.length <= 3);
+    const texts = JSON.parse((await run(dir, 'list', '--json')).out).filter((i) => ['FB-012', 'FB-015'].includes(i.id)).map((i) => i.text);
     assert.deepEqual(texts, ['Make the "Add recipe" button smaller on desktop', 'Add a "Share recipe" button']);
   });
 
@@ -119,6 +124,7 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
     await run(dir, 'add', 'feedback-build-2.txt');
     const b2 = await run(dir, 'verify', '--build', 'build-2', '--ci');
     assert.equal(b2.code, 1);
+    assert.match(b2.out, /needs triage +3 +FB-012 FB-014 FB-015/);
     assert.match(b2.out, /FAIL  FB-002.*\(verified -> regressed\)/);
     assert.match(b2.out, /PASS  FB-006.*\(failing -> verified\)/);
     assert.match(b2.out, /newly regressed +1 +FB-002/);
@@ -128,10 +134,19 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
 
     // put the placeholder back and remove the banner: everything with a check verifies, but FB-007 (re-raised, no check) is open
     fs.writeFileSync(path.join(dir, 'index.html'), html.replace('placeholder="Search"', 'placeholder="Search recipes"').replace(/<div id="debug-banner">.*<\/div>\n/, ''));
-    const b3 = await run(dir, 'verify', '--build', 'build-3', '--ci');
+    const b3 = await run(dir, 'verify', '--build', 'build-3', '--ci', '--allow-unchecked');
     assert.match(b3.out, /PASS  FB-002.*\(regressed -> verified\)/);
     assert.match(b3.out, /PASS  FB-004.*\(failing -> verified\)/);
-    assert.equal(b3.code, 0, b3.out);
+    assert.equal(b3.code, 1, 'items still waiting for triage fail CI');
+    assert.match(b3.out, /3 need triage/);
+    assert.equal((await run(dir, 'link', 'FB-014', 'FB-007')).code, 0);
+    assert.equal((await run(dir, 'new', 'FB-012')).code, 0);
+    assert.equal((await run(dir, 'new', 'FB-015')).code, 0);
+    const b4 = await run(dir, 'verify', '--build', 'build-4', '--ci', '--allow-unchecked');
+    assert.equal(b4.code, 0, b4.out);
+    const strict = await run(dir, 'verify', '--build', 'build-4', '--ci');
+    assert.equal(strict.code, 1);
+    assert.match(strict.out, /open without a check/);
   });
 
   test('`fixledger demo` runs the whole story, exits 0, and cleans up', async () => {
@@ -139,9 +154,10 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
     const r = await spawnCli(['demo', '--port', '47392']);
     assert.equal(r.code, 0, r.err + r.out);
     assert.match(r.out, /FB-004 re-raised \(2nd time\) — still failing/);
-    assert.match(r.out, /FB-007 re-raised \(2nd time\) — claimed done with no check/);
+    assert.match(r.out, /\? FB-014  added, needs triage/);
+    assert.match(r.out, /FB-014 merged into FB-007: raised 2nd time/);
     assert.match(r.out, /newly regressed +1 +FB-002/);
-    assert.match(r.out, /CI: failing \(1 regressed; 2 failing\)\. Exit 1\./);
+    assert.match(r.out, /CI: failing \(1 regressed; 2 failing; 5 open without a check\)\. Exit 1\./);
     assert.match(r.out, /Build build-2: 6 verified, 1 regressed \(new: FB-002\), 2 failing, 5 open/);
     const after = fs.readdirSync(fs.realpathSync(process.env.TMPDIR ?? '/tmp')).filter((n) => n.startsWith('fixledger-demo-'));
     assert.deepEqual(after.sort(), before.sort());
@@ -168,3 +184,21 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
     }
   });
 });
+
+describe('README "Real output" is a real run', () => {
+  test('every line of the README block appears, in order, in a fresh `fixledger demo` run', async () => {
+    const readme = fs.readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
+    const block = /## Real output[\s\S]*?```text\n([\s\S]*?)\n```/.exec(readme)[1];
+    const segments = block.split(/\n\.\.\.\n/);
+    assert.equal(segments.length, 2);
+    const r = await spawnCli(['demo', '--port', '0']);
+    assert.equal(r.code, 0, r.err);
+    let from = 0;
+    for (const seg of segments) {
+      const at = r.out.indexOf(seg, from);
+      assert.ok(at >= 0, `README segment is not in the demo output:\n${seg.slice(0, 300)}`);
+      from = at + seg.length;
+    }
+  });
+});
+

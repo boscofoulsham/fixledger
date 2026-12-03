@@ -7,7 +7,8 @@ import { renderLedgerMd, reportJson, reportText, buildLine } from '../src/render
 import { tmpDir, write } from './helpers.js';
 
 const T = '2026-12-03T10:00:00Z';
-const add = (doc, text, source = 'list-1', opts = {}) => addItems(doc, parseFeedback(text).items, { source, at: T, ...opts });
+const addFull = (doc, text, source = 'list-1', opts = {}) => addItems(doc, parseFeedback(text).items, { source, at: T, ...opts });
+const add = (doc, text, source = 'list-1', opts = {}) => addFull(doc, text, source, opts).outcomes;
 const ledger = () => emptyLedger();
 
 describe('add / re-raise', () => {
@@ -50,10 +51,10 @@ describe('add / re-raise', () => {
     ];
     for (const [status, hasCheck, expectStatus, suspect] of cases) {
       const d = ledger();
-      add(d, '- Login button is the wrong colour');
+      add(d, '- Login button colour is wrong');
       d.items[0].status = status;
       if (hasCheck) d.items[0].check = { type: 'cmd', cmd: 'true' };
-      add(d, '- Login button colour is still wrong', 'list-2');
+      add(d, '- The login button color is wrong', 'list-2');
       assert.equal(d.items[0].status, expectStatus, status);
       assert.equal(Boolean(d.items[0].suspect), suspect, `${status} suspect`);
     }
@@ -77,8 +78,9 @@ describe('add / re-raise', () => {
     const d = ledger();
     add(d, '- Make the logo bigger\n- Fix step 3 of onboarding\n- Add a "Print recipe" button');
     const out = add(d, '- Make the logo smaller\n- Fix step 4 of onboarding\n- Add a "Share recipe" button', 'list-2');
-    assert.deepEqual(out.map((o) => o.action), ['added', 'added', 'added']);
+    assert.ok(out.every((o) => o.action === 'added' || o.action === 'needs-triage'), JSON.stringify(out.map((o) => o.action)));
     assert.equal(d.items.length, 6);
+    assert.ok(d.items.every((i) => i.raised === 1));
   });
   test('importing the same list twice is idempotent (no phantom re-raises)', () => {
     const d = ledger();
@@ -112,14 +114,9 @@ describe('add / re-raise', () => {
   test('threshold can be raised to stop merges', () => {
     const d = ledger();
     add(d, '- Fix the login button colour');
-    const out = add(d, '- Fix the login button colour on mobile', 'list-2', { threshold: 0.99 });
-    assert.equal(out[0].action, 'added');
-  });
-  test('ticked checkbox is noted but still open', () => {
-    const d = ledger();
-    add(d, '- [x] already done?');
-    assert.equal(d.items[0].status, 'open');
-    assert.match(d.items[0].history[0].note, /ticked/);
+    const out = add(d, '- Fix the login button colour on mobile', 'list-2', { autoThreshold: 0.99 });
+    assert.equal(out[0].action, 'needs-triage');
+    assert.equal(d.items.length, 2);
   });
 });
 
@@ -138,15 +135,18 @@ describe('check / claim / wontfix / reopen', () => {
     assert.equal(h.note, 'did it');
     assert.equal(h.commit, 'abc1234 (+uncommitted changes)');
   });
-  test('setting a check on an unchecked item upgrades it to claimed and clears suspect', () => {
+  test('setting a check on an unchecked item upgrades it to claimed and keeps suspect', () => {
     const d = base();
     claim(d, 'FB-001', { at: T });
     d.items[0].suspect = true;
     const r = setCheck(d, 'FB-001', { type: 'cmd', cmd: 'true' }, T);
     assert.equal(r.item.status, 'claimed');
-    assert.equal(r.item.suspect, undefined);
+    assert.equal(r.item.suspect, true, 'attaching a check must not clear the re-raise marker (M5)');
     assert.equal(r.replaced, false);
-    assert.equal(setCheck(d, 'FB-001', { type: 'cmd', cmd: 'false' }, T).replaced, true);
+    assert.throws(() => setCheck(d, 'FB-001', { type: 'cmd', cmd: 'false' }, T), /needs --force/);
+    const again = setCheck(d, 'FB-001', { type: 'cmd', cmd: 'false' }, T, { force: true });
+    assert.equal(again.replaced, true);
+    assert.equal(again.item.suspect, true, 'replacing a check with --force still keeps the marker');
   });
   test('invalid check is rejected before touching the item', () => {
     const d = base();
@@ -289,7 +289,7 @@ describe('verify', () => {
   });
   test('check that cannot run counts as a failure', async () => {
     const { root, d } = setup();
-    d.items[1].check = { type: 'grep', glob: 'a.txt', contains: '(' };
+    d.items[1].check = { type: 'grep', glob: 'a.txt', contains: '(', regex: true };
     await go(d, root, 'b1');
     assert.equal(d.items[1].status, 'failing');
     assert.match(d.items[1].lastCheck.detail, /invalid check/);
@@ -329,7 +329,7 @@ describe('summaries and rendering', () => {
     return d;
   };
   test('summarize counts every status', () => {
-    assert.deepEqual(summarize(doc()), { regressed: 1, failing: 1, unchecked: 1, claimed: 1, open: 1, verified: 1, wontfix: 1, suspect: 1, total: 7 });
+    assert.deepEqual(summarize(doc()), { regressed: 1, failing: 1, unchecked: 1, claimed: 1, open: 1, verified: 1, wontfix: 1, suspect: 1, triage: 0, openNoCheck: 1, total: 7 });
   });
   test('LEDGER.md orders by urgency, marks unchecked clearly, and is deterministic', () => {
     const md = renderLedgerMd(doc());

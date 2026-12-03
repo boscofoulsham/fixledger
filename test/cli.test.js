@@ -186,12 +186,13 @@ describe('cli: add / list / show', () => {
     const r = await cli(['add', 'fb.txt', '--json', '--source', 'round-1', '--tag', 'ios', '--tag', 'p1', '--threshold', '0.9'], { cwd: dir });
     const j = json(r);
     assert.equal(j.source, 'round-1');
-    assert.equal(j.threshold, 0.9);
+    assert.equal(j.autoThreshold, 0.9);
     assert.equal(j.counts.added, 3);
     const item = json(await cli(['show', 'FB-001', '--json'], { cwd: dir }));
     assert.deepEqual(item.tags, ['home', 'ios', 'p1']);
     assert.equal(item.source, 'round-1');
     assert.match((await cli(['add', 'fb.txt', '--threshold', '7'], { cwd: dir })).err, /--threshold must be/);
+    assert.match((await cli(['add', 'fb.txt', '--threshold', '0.5'], { cwd: dir })).err, /--threshold must be/);
     assert.match((await cli(['add', 'a', 'b'], { cwd: dir })).err, /one file/);
   });
   test('config matchThreshold is honoured', async () => {
@@ -208,7 +209,7 @@ describe('cli: add / list / show', () => {
     await cli(['verify'], { cwd: dir });
     const r = await cli(['add', 'two.txt'], { cwd: dir });
     assert.match(r.out, /FB-002 re-raised \(2nd time\) — still failing/);
-    assert.match(r.out, /similarity 0\.\d+/);
+    assert.match(r.out, /score 0\.\d+/);
     assert.match(r.out, /FB-004  added/);
     assert.equal(json(await cli(['list', '--json'], { cwd: dir })).length, 4);
   });
@@ -216,7 +217,7 @@ describe('cli: add / list / show', () => {
     const dir = await project({ 'fb.txt': LIST1 });
     await cli(['add', 'fb.txt'], { cwd: dir });
     const r = await cli(['add', 'fb.txt'], { cwd: dir });
-    assert.match(r.out, /3 already imported|0 added, 0 re-raised, 3 already imported/);
+    assert.match(r.out, /Nothing added: this exact list was already imported as "fb\.txt"/);
     assert.equal(json(await cli(['list', '--json'], { cwd: dir })).length, 3);
   });
   test('list filters and errors', async () => {
@@ -254,7 +255,10 @@ describe('cli: check / claim / wontfix / reopen', () => {
     await cli(['add', 'fb.txt'], { cwd: dir });
     const r = await cli(['check', 'FB-001', '--grep', 'index.html', '--contains', '<title>Recipe Box</title>'], { cwd: dir });
     assert.match(r.out, /FB-001: check set: grep: index\.html contains/);
-    assert.match((await cli(['check', 'FB-001', '--cmd', 'true', '--timeout', '5'], { cwd: dir })).out, /check replaced: cmd: true/);
+    const refused = await cli(['check', 'FB-001', '--cmd', 'true', '--timeout', '5'], { cwd: dir });
+    assert.equal(refused.code, 2);
+    assert.match(refused.err, /already has a check.*needs --force/);
+    assert.match((await cli(['check', 'FB-001', '--cmd', 'true', '--timeout', '5', '--force'], { cwd: dir })).out, /check replaced: cmd: true/);
     assert.match((await cli(['show', 'FB-001'], { cwd: dir })).out, /check: cmd: true \(timeout 5s\)/);
     assert.match((await cli(['check', 'FB-001', '--remove'], { cwd: dir })).out, /check removed/);
     assert.match((await cli(['check', 'FB-001', '--remove'], { cwd: dir })).err, /no check/);
@@ -267,7 +271,7 @@ describe('cli: check / claim / wontfix / reopen', () => {
       [['check', 'FB-001', '--cmd', 'a', '--grep', 'b'], /exactly one check type/],
       [['check', '--cmd', 'a'], /needs one item id/],
       [['check', 'FB-001', '--grep', 'a'], /--contains and\/or --not-contains/],
-      [['check', 'FB-001', '--grep', 'a', '--contains', '('], /invalid regular expression/],
+      [['check', 'FB-001', '--grep', 'a', '--contains', '(', '--regex'], /invalid regular expression/],
       [['check', 'FB-001', '--http', 'ftp://x'], /http or https/],
       [['check', 'FB-001', '--http', 'http://x', '--expect-status', 'abc'], /expect-status/],
       [['check', 'FB-001', '--cmd', 'a', '--timeout', '0'], /--timeout must be/],
@@ -346,7 +350,7 @@ describe('cli: check / claim / wontfix / reopen', () => {
     assert.match((await cli(['reopen', 'FB-001'], { cwd: dir })).err, /already open/);
   });
   test('--confirm clears the suspect marker', async () => {
-    const dir = await project({ 'fb.txt': '- Make the header sticky\n', 'two.txt': '- Header is not sticky\n' });
+    const dir = await project({ 'fb.txt': '- Make the header sticky\n', 'two.txt': '- Please make the header sticky again\n' });
     await cli(['add', 'fb.txt'], { cwd: dir });
     await cli(['check', 'FB-001', '--cmd', 'true'], { cwd: dir });
     await cli(['claim', 'FB-001'], { cwd: dir });
@@ -356,6 +360,7 @@ describe('cli: check / claim / wontfix / reopen', () => {
     assert.match((await cli(['verify', '--ci'], { cwd: dir })).out, /re-raised after verification +1/);
     assert.equal((await cli(['verify', '--ci'], { cwd: dir })).code, 1);
     assert.match((await cli(['check', 'FB-001', '--confirm'], { cwd: dir })).out, /marked as reviewed/);
+    await cli(['check', 'FB-001', '--cmd', 'true', '--force'], { cwd: dir });
     assert.equal((await cli(['verify', '--ci'], { cwd: dir })).code, 0);
     assert.match((await cli(['check', 'FB-001', '--confirm'], { cwd: dir })).err, /not marked/);
   });
@@ -376,7 +381,7 @@ describe('cli: verify', () => {
     const r = await cli(['verify', '--build', 'b1'], { cwd: dir });
     assert.equal(r.code, 0, 'without --ci findings do not change the exit code');
     assert.match(r.out, /PASS  FB-001/);
-    assert.match(r.out, /FAIL  FB-003  pattern not found/);
+    assert.match(r.out, /FAIL  FB-003  text not found/);
     assert.match(r.out, /verified +2 +FB-001 FB-002/);
     assert.match(r.out, /still failing +1 +FB-003/);
     assert.match(r.out, /claimed, no check +1 +FB-004/);
@@ -437,7 +442,7 @@ describe('cli: verify', () => {
     await cli(['check', 'FB-001', '--cmd', 'sleep 5'], { cwd: dir });
     const r = await cli(['verify', '--timeout', '0.3'], { cwd: dir });
     assert.match(r.out, /timed out after 0\.3s/);
-    await cli(['check', 'FB-001', '--cmd', 'sleep 5', '--timeout', '0.2'], { cwd: dir });
+    await cli(['check', 'FB-001', '--cmd', 'sleep 5', '--timeout', '0.2', '--force'], { cwd: dir });
     assert.match((await cli(['verify'], { cwd: dir })).out, /timed out after 0\.2s/);
   });
   test('http check against a local server, then the server goes away (regression)', async () => {

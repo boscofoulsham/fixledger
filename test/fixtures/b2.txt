@@ -1,0 +1,27 @@
+Build 2 notes:
+
+Still broken / again:
+1. Welcome text still cut off on small iPhones (SE)
+2. streak counter STILL shows 0 after logging a habit
+3. Dark mode habit cards still white-on-white
+4. Privacy policy link still gives a 404
+5. Completion percentage still over 100% (got 133% on reading)
+
+New stuff:
+6. Make the progress dots smaller, they're too big now
+7. "Get started" button should be blue again, green clashes with the logo
+8. Add a weekly view to the stats page
+9. Move "Log out" higher up in settings
+10. Turn notifications off by default actually - App Store reviewers flagged it
+11. Pull to refresh on the stats page doesn't work either
+12. Tapping a habit three times un-logs it, should be impossible to un-log by accident
+13. Monthly view should start on Sunday for Ostrand users
+14. The app crashes when I rotate to landscape on the home screen
+15. Notification time picker should default to 8am not 9am
+16. typo in onboarding: "Welcom" -> "Welcome"
+17. Version number still says 0.0.1
+18. Haptic feedback when a streak breaks
+19. the + add habit button overlaps the bottom nav still
+20. Chart colours still hard to tell apart for colourblind users
+
+thx!

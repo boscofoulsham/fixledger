@@ -10,6 +10,8 @@ export const CHECK_TYPES = ['cmd', 'grep', 'http', 'screensweep'];
 export const DEFAULT_CMD_TIMEOUT_S = 120;
 export const DEFAULT_HTTP_TIMEOUT_S = 10;
 export const DEFAULT_SCREENSWEEP_REPORT = '.screensweep/report.json';
+// Check ids screensweep 0.1.0 can report (its src/config.js CHECK_IDS).
+export const SCREENSWEEP_CHECK_IDS = ['overflow', 'overlap', 'cutoff', 'tap-target', 'contrast', 'console-error', 'flicker', 'revert', 'dead-loop', 'flow', 'visual-diff', 'judge'];
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_WALK_FILES = 50000;
@@ -46,8 +48,9 @@ export function describeCheck(check) {
       return `cmd: ${check.cmd}`;
     case 'grep': {
       const parts = [];
-      if (check.contains !== undefined) parts.push(`contains /${check.contains}/${check.ignoreCase ? 'i' : ''}${check.all ? ' in every file' : ''}`);
-      if (check.notContains !== undefined) parts.push(`not-contains /${check.notContains}/${check.ignoreCase ? 'i' : ''}`);
+      const q = (v) => (check.regex ? `/${v}/${check.ignoreCase ? 'i' : ''}` : `${JSON.stringify(v)}${check.ignoreCase ? ' (ignoring case)' : ''}`);
+      if (check.contains !== undefined) parts.push(`contains ${q(check.contains)}${check.all ? ' in every file' : ''}`);
+      if (check.notContains !== undefined) parts.push(`not-contains ${q(check.notContains)}`);
       return `grep: ${check.glob} ${parts.join(' and ')}`;
     }
     case 'http': {
@@ -85,10 +88,12 @@ export function checkProblem(c) {
       for (const k of ['contains', 'notContains']) {
         if (c[k] !== undefined) {
           if (typeof c[k] !== 'string' || c[k] === '') return `${k} must be a non-empty regular expression`;
-          try {
-            new RegExp(c[k]);
-          } catch (e) {
-            return `invalid regular expression for ${k}: ${/** @type {Error} */ (e).message}`;
+          if (c.regex) {
+            try {
+              new RegExp(c[k]);
+            } catch (e) {
+              return `invalid regular expression for ${k}: ${/** @type {Error} */ (e).message}`;
+            }
           }
         }
       }
@@ -149,6 +154,11 @@ export async function runCheck(check, ctx) {
 
 // ---------------------------------------------------------------- cmd
 
+/** Hide values that look like secrets before output is stored in the (committed) ledger. */
+export function redact(line) {
+  return line.replace(/\b([\w.-]*(?:token|secret|passw(?:or)?d|api[_-]?key|apikey|auth|credential|private[_-]?key)[\w.-]*)(\s*[=:]\s*)(?:(?:Bearer|Basic)\s+)?\S+/gi, '$1$2[redacted]').replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g, '$1 [redacted]');
+}
+
 /** @returns {Promise<CheckResult>} */
 function runCmd(check, ctx) {
   const timeoutS = check.timeout ?? ctx.timeoutS ?? DEFAULT_CMD_TIMEOUT_S;
@@ -188,7 +198,7 @@ function runCmd(check, ctx) {
       activeChildren.delete(child);
       if (timedOut) return finish({ outcome: 'fail', detail: `timed out after ${timeoutS}s` });
       if (code === 0) return finish({ outcome: 'pass', detail: 'exit 0' });
-      const lastLine = tail.trim().split('\n').filter(Boolean).pop() ?? '';
+      const lastLine = redact(tail.trim().split('\n').filter(Boolean).pop() ?? '');
       const why = signal ? `killed by ${signal}` : `exit ${code}`;
       return finish({ outcome: 'fail', detail: lastLine ? `${why}: ${lastLine.slice(0, 200)}` : why });
     });
@@ -291,9 +301,20 @@ function runGrep(check, ctx) {
     if (check.allowNoFiles && check.contains === undefined) return { outcome: 'pass', detail: `no files match ${check.glob} (allowed)` };
     return { outcome: 'fail', detail: `no files match ${check.glob}` };
   }
-  const flags = `m${check.ignoreCase ? 'i' : ''}`;
-  const containsRe = check.contains !== undefined ? new RegExp(check.contains, flags) : null;
-  const notRe = check.notContains !== undefined ? new RegExp(check.notContains, flags) : null;
+  const ci = Boolean(check.ignoreCase);
+  const flags = `m${ci ? 'i' : ''}`;
+  // Literal by default: UI text such as "Price: $0.00" or "Save (draft)" must match as written.
+  /** @param {string} pattern @returns {(text: string) => number} index of the first match or -1 */
+  const finder = (pattern) => {
+    if (check.regex) {
+      const re = new RegExp(pattern, flags);
+      return (text) => text.search(re);
+    }
+    const needle = ci ? pattern.toLowerCase() : pattern;
+    return (text) => (ci ? text.toLowerCase() : text).indexOf(needle);
+  };
+  const findContains = check.contains !== undefined ? finder(check.contains) : null;
+  const findNot = check.notContains !== undefined ? finder(check.notContains) : null;
   let readable = 0;
   let skipped = 0;
   const withMatch = [];
@@ -317,24 +338,24 @@ function runGrep(check, ctx) {
     }
     readable += 1;
     const text = buf.toString('utf8');
-    if (notRe) {
-      const m = notRe.exec(text);
-      if (m) {
-        const line = text.slice(0, m.index).split('\n').length;
-        return { outcome: 'fail', detail: `forbidden pattern found at ${rel}:${line}` };
+    if (findNot) {
+      const at = findNot(text);
+      if (at >= 0) {
+        const line = text.slice(0, at).split('\n').length;
+        return { outcome: 'fail', detail: `forbidden text found at ${rel}:${line}` };
       }
     }
-    if (containsRe) (containsRe.test(text) ? withMatch : withoutMatch).push(rel);
+    if (findContains) (findContains(text) >= 0 ? withMatch : withoutMatch).push(rel);
   }
   if (readable === 0) return { outcome: 'fail', detail: `${files.length} file(s) matched ${check.glob} but none could be searched (binary, too large or unreadable)` };
   const note = skipped ? ` (${skipped} skipped: binary/large)` : '';
-  if (containsRe) {
-    if (check.all && withoutMatch.length > 0) return { outcome: 'fail', detail: `pattern missing from ${withoutMatch[0]}${withoutMatch.length > 1 ? ` and ${withoutMatch.length - 1} more` : ''}` };
-    if (!check.all && withMatch.length === 0) return { outcome: 'fail', detail: `pattern not found in ${readable} file(s)${note}` };
+  if (findContains) {
+    if (check.all && withoutMatch.length > 0) return { outcome: 'fail', detail: `text missing from ${withoutMatch[0]}${withoutMatch.length > 1 ? ` and ${withoutMatch.length - 1} more` : ''}` };
+    if (!check.all && withMatch.length === 0) return { outcome: 'fail', detail: `text not found in ${readable} file(s)${note}` };
   }
   const bits = [];
-  if (containsRe) bits.push(`found in ${withMatch.length}/${readable} file(s)`);
-  if (notRe) bits.push(`absent from ${readable} file(s)`);
+  if (findContains) bits.push(`found in ${withMatch.length}/${readable} file(s)`);
+  if (findNot) bits.push(`absent from ${readable} file(s)`);
   return { outcome: 'pass', detail: bits.join(', ') + note };
 }
 
@@ -452,26 +473,28 @@ function runScreensweep(check, ctx) {
     return { outcome: 'skip', detail: `${rel} is not valid JSON: ${/** @type {Error} */ (e).message}` };
   }
   if (!report || typeof report !== 'object') return { outcome: 'skip', detail: `${rel} has an unexpected shape` };
+  const noScreens = arr(report.screens).length === 0;
   const screens = arr(report.screens).filter((s) => sameRoute(check.route, pick(s, ['route', 'path', 'screen'])) && stateMatches(check.state ?? '', pick(s, ['state', 'stateId'])));
-  const hasScreenList = arr(report.screens).length > 0;
-  if (hasScreenList && screens.length === 0) {
-    return { outcome: 'skip', detail: `report does not cover ${check.route}${check.state ? `:${check.state}` : ''}` };
-  }
   if (check.noIssue !== undefined) {
     const hits = arr(report.issues).filter((i) => {
       const id = pick(i, ['check', 'checkId', 'id', 'type']);
       return String(id) === check.noIssue && sameRoute(check.route, pick(i, ['route', 'path', 'screen'])) && stateMatches(check.state ?? '', pick(i, ['state', 'stateId']));
     });
     if (hits.length > 0) {
-      const first = hits[0];
-      const msg = pick(first, ['message', 'summary']) ?? '';
+      const msg = pick(hits[0], ['message', 'summary']) ?? '';
       return { outcome: 'fail', detail: `${hits.length} "${check.noIssue}" issue(s) on ${check.route}${msg ? `: ${String(msg).slice(0, 120)}` : ''}` };
     }
-    const cov = hasScreenList ? '' : ' (report lists no screens, so coverage is unconfirmed)';
-    return { outcome: 'pass', detail: `no "${check.noIssue}" issue on ${check.route}${cov}` };
+    // From here the answer would be "pass", which is only honest if the report covers the screen
+    // and the check id is one the report could have produced.
+    if (noScreens) return { outcome: 'skip', detail: `${rel} lists no screens, so it cannot confirm that ${check.route} was swept (empty or not a screensweep report)` };
+    if (screens.length === 0) return { outcome: 'skip', detail: `report does not cover ${check.route}${check.state ? `:${check.state}` : ''}` };
+    const known = SCREENSWEEP_CHECK_IDS.includes(check.noIssue) || arr(report.issues).some((i) => String(pick(i, ['check', 'checkId', 'id', 'type'])) === check.noIssue);
+    if (!known) return { outcome: 'skip', detail: `"${check.noIssue}" is not a check id screensweep reports (misspelt?). Known: ${SCREENSWEEP_CHECK_IDS.join(', ')}` };
+    return { outcome: 'pass', detail: `no "${check.noIssue}" issue on ${check.route}` };
   }
   // text visible
-  if (!hasScreenList) return { outcome: 'skip', detail: 'report has no screens[], cannot confirm visible text' };
+  if (noScreens) return { outcome: 'skip', detail: `${rel} lists no screens, so it cannot confirm visible text` };
+  if (screens.length === 0) return { outcome: 'skip', detail: `report does not cover ${check.route}${check.state ? `:${check.state}` : ''}` };
   const want = String(check.textVisible);
   let anyText = false;
   for (const s of screens) {

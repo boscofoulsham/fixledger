@@ -1,0 +1,23 @@
+Bike share app, round 1
+
+## Map
+- The map doesn't centre on my location when I open the app
+- Add a dark map style
+- Station names are cut off in the search results
+
+## Riding
+- Unlock button is hidden behind the bottom sheet on small phones
+- Battery level for each bike should be shown on the list
+- Let me pause a ride for up to 10 minutes
+- The QR scanner is too slow to focus in low light
+- Notifications arrive twice when a ride ends
+
+## Account
+- Payment fails with a card that has a 3D Secure prompt
+- Ride history is sorted oldest first, should be newest first
+- Support for Orb Watch
+- The "Report a fault" form loses what I typed when I rotate the phone
+- Currency symbol is missing on the receipt screen
+- Language picker does not remember my choice
+- Add an option to export rides as CSV
+- Profile photo upload crashes on large images
