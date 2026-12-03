@@ -2,7 +2,7 @@
 
 import { runCheck, checkProblem, describeCheck, redact } from './checks.js';
 import { createHash } from 'node:crypto';
-import { AUTO_THRESHOLD, MAX_CANDIDATES, TRIAGE_THRESHOLD, buildWeights, rankCandidates } from './match.js';
+import { AUTO_THRESHOLD, CandidateIndex, MAX_CANDIDATES, TRIAGE_THRESHOLD, buildWeights, rankCandidates } from './match.js';
 import { formatId, normaliseId } from './ledger.js';
 import { afterCheck, afterCheckRemoved, afterCheckSet, afterClaim, afterReraise, STATUSES, STATUS_ORDER } from './status.js';
 import { UserError, ordinal } from './util.js';
@@ -66,6 +66,8 @@ export function reraiseNote(item, wasStatus) {
 }
 
 const MAX_ALIASES = 6;
+/** Once a ledger holds more than twice this many items, one new item is compared with the best-sharing 80 only. */
+const NEAR_LIMIT = 80;
 
 /**
  * Record that the human raised an existing item again.
@@ -114,23 +116,26 @@ export function addItems(doc, parsed, opts) {
     };
   }
   const weights = buildWeights([...work.items.map((i) => i.text), ...parsed.map((p) => p.text)]);
+  const index = new CandidateIndex(work.items);
   /** @type {AddOutcome[]} */
   const out = [];
   const batchIds = new Set();
   for (const p of parsed) {
     const tags = [...new Set([...p.tags, ...(opts.extraTags ?? [])])];
-    const batch = work.items.filter((i) => batchIds.has(i.id));
+    const near = index.query(p.text, NEAR_LIMIT);
+    const batch = near.filter((i) => batchIds.has(i.id));
     const inBatch = rankCandidates(p.text, batch, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD, limit: 1 })[0];
     if (inBatch?.auto) {
       out.push({ action: 'merged', id: inBatch.item.id, text: p.text, matchedText: inBatch.item.text, score: inBatch.score, message: `${inBatch.item.id} duplicate within this list, merged` });
       continue;
     }
-    const pool = work.items.filter((i) => !batchIds.has(i.id));
-    const ranked = rankCandidates(p.text, pool, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD });
+    const pool = near.filter((i) => !batchIds.has(i.id));
+    const ranked = rankCandidates(p.text, pool, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD, index });
     const top = ranked[0];
     if (top?.auto && top.score >= (opts.autoThreshold ?? AUTO_THRESHOLD)) {
       const item = top.item;
       const wasStatus = applyReraise(item, { text: p.text, detail: p.detail, source: opts.source, at: opts.at });
+      index.add(item);
       out.push({
         action: 're-raised',
         id: item.id,
@@ -158,21 +163,41 @@ export function addItems(doc, parsed, opts) {
       raised: 1,
       history: [{ at: opts.at, event: 'added', source: opts.source }],
     };
-    if (candidates.length) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score })) };
+    if (candidates.length) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, why: why(c) })) };
     work.items.push(item);
+    index.add(item);
     if (candidates.length) {
       out.push({
         action: 'needs-triage',
         id,
         text: p.text,
         status: 'open',
-        candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, text: c.item.text, blockers: c.blockers })),
+        candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, text: c.item.text, blockers: c.blockers, shared: c.shared, why: why(c) })),
         message: `${id} added; needs triage: might be a re-raise of ${candidates.map((c) => c.item.id).join(', ')}`,
       });
     } else out.push({ action: 'added', id, text: p.text, status: 'open', message: `${id} added` });
   }
   if (!opts.dryRun) work.imports.push({ hash, at: opts.at, source: opts.source, items: parsed.length });
   return { outcomes: out, hash, duplicateOf: null };
+}
+
+/** One-line reason shown next to a candidate. */
+export function why(c) {
+  const flags = c.blockers.filter((b) => /^possible/.test(b));
+  if (flags.length) return flags.join('; ');
+  if (c.shared?.length && c.score < TRIAGE_THRESHOLD + 0.12) return `shares only: ${c.shared.slice(0, 3).join(', ')}`;
+  return c.blockers.join('; ');
+}
+
+/**
+ * More candidates for an item than the 3 stored (for items whose right target was not listed).
+ * @param {any} doc @param {any} item @param {number} [limit]
+ */
+export function moreCandidates(doc, item, limit = 10) {
+  const others = doc.items.filter((i) => i.id !== item.id && !i.triage);
+  const index = new CandidateIndex(doc.items);
+  const weights = buildWeights(doc.items.map((i) => i.text));
+  return rankCandidates(item.text, others, { weights, tags: item.tags, minScore: TRIAGE_THRESHOLD, limit, index }).map((c) => ({ id: c.item.id, score: c.score, text: c.item.text, status: c.item.status, why: why(c) }));
 }
 
 /**
@@ -191,17 +216,24 @@ export function pendingTriage(doc) {
 }
 
 /**
- * Merge a triage item into an existing item as a re-raise.
+ * Merge an item into another as a re-raise. Works on any item, so a duplicate spotted later (one
+ * that was added without a "?") can be merged too. Safeguards: the target must not be waiting for
+ * triage; the item being merged away must be a plain open item without a check unless `force`.
  * @param {any} doc @param {string} newIdInput @param {string} targetIdInput @param {string} at
+ * @param {{force?: boolean}} [opts]
  */
-export function linkItems(doc, newIdInput, targetIdInput, at) {
+export function linkItems(doc, newIdInput, targetIdInput, at, opts = {}) {
   const item = getItem(doc, newIdInput);
   const target = getItem(doc, targetIdInput);
   if (item.id === target.id) throw new UserError('cannot link an item to itself');
-  if (!item.triage) throw new UserError(`${item.id} is not waiting for triage (see "fixledger triage"). Use "fixledger remove" for an item that should not exist.`);
   if (target.triage) throw new UserError(`${target.id} is itself waiting for triage; decide it first ("fixledger new ${target.id}" or link it)`);
-  if (item.check || item.status !== 'open') throw new UserError(`${item.id} already has a check or a claim; refusing to merge it away. Remove the check first.`);
+  if (!opts.force && (item.check || (item.status !== 'open' && !item.triage) || item.status === 'wontfix')) {
+    throw new UserError(`${item.id} is ${item.status}${item.check ? ' and has a check' : ''}; merging it into ${target.id} would drop that. Remove the check or reopen it first, or pass --force if you are sure.`);
+  }
+  const extra = Math.max(0, (item.raised ?? 1) - 1);
   const wasStatus = applyReraise(target, { text: item.text, detail: item.detail, source: item.source, at });
+  target.raised += extra;
+  for (const a of item.aliases ?? []) if (a !== target.text && !target.aliases.includes(a)) target.aliases.push(a);
   doc.items = doc.items.filter((i) => i.id !== item.id);
   doc.removed ??= [];
   doc.removed.push({ id: item.id, text: item.text, at, reason: `linked to ${target.id}` });
@@ -341,7 +373,7 @@ export function summarize(doc) {
 }
 
 /**
- * @typedef {{id: string, outcome: 'pass'|'fail'|'skip'|'none', detail: string, from: string, to: string, check?: string}} VerifyResult
+ * @typedef {{id: string, outcome: 'pass'|'fail'|'skip'|'none', detail: string, output?: string, from: string, to: string, check?: string}} VerifyResult
  */
 
 /**
@@ -385,7 +417,13 @@ export async function verify(doc, opts) {
     });
     res.detail = redact(res.detail);
     const from = item.status;
-    const to = afterCheck(from, res.outcome);
+    let to = afterCheck(from, res.outcome);
+    // A human raised this item again after it passed: a passing check alone does not undo that. It
+    // needs a new claim (after a fix) before it counts as verified again.
+    if (from === 'open' && item.suspect && res.outcome === 'pass') {
+      to = 'open';
+      res.detail = `${res.detail} (still open: raised again, needs a new claim)`;
+    }
     item.lastCheck = { build: opts.build, outcome: res.outcome, detail: res.detail.slice(0, 300) };
     if (res.outcome === 'pass') item.verifiedBuild = opts.build;
     if (to !== from) {
@@ -393,7 +431,7 @@ export async function verify(doc, opts) {
     }
     if (from === 'verified' && to === 'regressed') newlyRegressed.push(item.id);
     if (res.outcome === 'skip') skipped.push(item.id);
-    const r = { id: item.id, outcome: res.outcome, detail: res.detail, from, to, check: describeCheck(item.check) };
+    const r = { id: item.id, outcome: res.outcome, detail: res.detail, output: res.output, from, to, check: describeCheck(item.check) };
     results.push(r);
     opts.onResult?.(r);
   }

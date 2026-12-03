@@ -119,12 +119,11 @@ describe('H2: two-tier matching, triage, link, new', () => {
     const dir = await setup();
     await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: second });
     assert.match((await cli(['link', 'FB-004'], { cwd: dir })).err, /two ids/);
-    assert.match((await cli(['link', 'FB-001', 'FB-002'], { cwd: dir })).err, /not waiting for triage/);
     assert.match((await cli(['link', 'FB-004', 'FB-004'], { cwd: dir })).err, /itself/);
     assert.match((await cli(['link', 'FB-004', 'FB-005'], { cwd: dir })).err, /itself waiting for triage/);
     assert.match((await cli(['link', 'FB-004', 'FB-099'], { cwd: dir })).err, /no item FB-099/);
     await cli(['check', 'FB-004', '--cmd', 'true'], { cwd: dir });
-    assert.match((await cli(['link', 'FB-004', 'FB-001'], { cwd: dir })).err, /already has a check/);
+    assert.match((await cli(['link', 'FB-004', 'FB-001'], { cwd: dir })).err, /has a check; merging it/);
   });
   test('verify --ci fails while anything needs triage, and says so', async () => {
     const dir = await setup();
@@ -267,7 +266,13 @@ describe('L1: a closed pipe is not an error', () => {
 describe('L2: agent instructions carry what an agent needs', () => {
   test('npx form, piping a pasted list, finding ids, literal vs regex, --source', () => {
     assert.match(RULES, /npx fixledger/);
-    assert.match(RULES, /printf '%s\\n' .*\| fixledger add --source/);
+    assert.doesNotMatch(RULES, /printf/);
+    assert.match(RULES, /NEVER pass the pasted text through a shell/);
+    assert.match(RULES, /\.fixledger\/inbox\/<date>\.txt/);
+    assert.match(RULES, /cat <<'FIXLEDGER_EOF' \| fixledger add -/);
+    assert.match(RULES, /fixledger remove FB-031/);
+    assert.match(RULES, /triage --more/);
+    assert.doesNotMatch(RULES, /user 20\d\d-\d\d-\d\d/);
     assert.match(RULES, /fixledger list.*--status open,failing,regressed/);
     assert.match(RULES, /fixledger show FB-007/);
     assert.match(RULES, /literal text; add `--regex` for a pattern/);

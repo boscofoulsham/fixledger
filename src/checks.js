@@ -17,7 +17,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_WALK_FILES = 50000;
 
 /**
- * @typedef {{outcome: 'pass'|'fail'|'skip', detail: string}} CheckResult
+ * @typedef {{outcome: 'pass'|'fail'|'skip', detail: string, output?: string}} CheckResult
  * @typedef {{root: string, timeoutS?: number, env?: NodeJS.ProcessEnv, log?: (line: string) => void}} CheckContext
  */
 
@@ -61,7 +61,7 @@ export function describeCheck(check) {
     }
     case 'screensweep': {
       const where = check.state ? `${check.route}:${check.state}` : check.route;
-      const what = check.noIssue ? `no "${check.noIssue}" issue` : `text visible ${JSON.stringify(check.textVisible)}`;
+      const what = check.noIssue ? `no "${check.noIssue}" issue` : `text visible ${JSON.stringify(check.textVisible)}${check.anyState ? ' in any state' : ' in every state'}`;
       return `screensweep: ${where} -> ${what}`;
     }
     default:
@@ -115,6 +115,7 @@ export function checkProblem(c) {
     case 'screensweep':
       if (typeof c.route !== 'string' || !c.route.startsWith('/')) return 'screensweep route must start with "/"';
       if ((c.noIssue === undefined) === (c.textVisible === undefined)) return 'screensweep check needs exactly one of --no-issue or --text-visible';
+      if (c.anyState && c.textVisible === undefined) return '--any-state only applies to --text-visible';
       return null;
     default:
       return `unknown check type ${JSON.stringify(c.type)}`;
@@ -156,7 +157,23 @@ export async function runCheck(check, ctx) {
 
 /** Hide values that look like secrets before output is stored in the (committed) ledger. */
 export function redact(line) {
-  return line.replace(/\b([\w.-]*(?:token|secret|passw(?:or)?d|api[_-]?key|apikey|auth|credential|private[_-]?key)[\w.-]*)(\s*[=:]\s*)(?:(?:Bearer|Basic)\s+)?\S+/gi, '$1$2[redacted]').replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g, '$1 [redacted]');
+  return line
+    .replace(/\b([\w.-]*(?:token|secret|passw(?:or)?d|passwd|pwd|api[_-]?key|apikey|auth|credential|private[_-]?key|[_-]key|access[_-]?key)[\w.-]*)(\s*[=:]\s*)(?:(?:Bearer|Basic)\s+)?["']?[^\s"']+["']?/gi, '$1$2[redacted]')
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g, '$1 [redacted]')
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)[^\s@/]+@/gi, '$1[redacted]@');
+}
+
+/**
+ * The line of a failed command's output most likely to say why: the last line that looks like an
+ * error, else the last line. Test runners end with a summary, so the last line alone misleads.
+ * @param {string[]} lines
+ */
+export function errorLine(lines) {
+  const recent = lines.slice(-60);
+  for (let i = recent.length - 1; i >= 0; i--) {
+    if (/\b(?:error|fail(?:ed|ure|ing)?|not ok|assert\w*|exception|cannot|can't|could not|no such|not found|missing|expected|unexpected|enoent|denied|undefined|typeerror|syntaxerror)\b/i.test(recent[i]) && !/^\s*#\s*(?:fail|pass|cancelled|skipped|todo|tests|suites|duration_ms)\b/i.test(recent[i])) return recent[i].trim();
+  }
+  return (recent.at(-1) ?? '').trim();
 }
 
 /** @returns {Promise<CheckResult>} */
@@ -198,9 +215,11 @@ function runCmd(check, ctx) {
       activeChildren.delete(child);
       if (timedOut) return finish({ outcome: 'fail', detail: `timed out after ${timeoutS}s` });
       if (code === 0) return finish({ outcome: 'pass', detail: 'exit 0' });
-      const lastLine = redact(tail.trim().split('\n').filter(Boolean).pop() ?? '');
+      const lines = redact(tail).split('\n').map((l) => l.trimEnd()).filter((l) => l.trim());
       const why = signal ? `killed by ${signal}` : `exit ${code}`;
-      return finish({ outcome: 'fail', detail: lastLine ? `${why}: ${lastLine.slice(0, 200)}` : why });
+      const hint = errorLine(lines);
+      const output = lines.slice(-12).join('\n').slice(-1500);
+      return finish({ outcome: 'fail', detail: hint ? `${why}: ${hint.slice(0, 200)}` : why, output });
     });
   });
 }
@@ -496,13 +515,17 @@ function runScreensweep(check, ctx) {
   if (noScreens) return { outcome: 'skip', detail: `${rel} lists no screens, so it cannot confirm visible text` };
   if (screens.length === 0) return { outcome: 'skip', detail: `report does not cover ${check.route}${check.state ? `:${check.state}` : ''}` };
   const want = String(check.textVisible);
-  let anyText = false;
-  for (const s of screens) {
-    const raw = pick(s, ['texts', 'visibleText', 'text']);
-    if (raw === undefined) continue;
-    anyText = true;
-    if ([].concat(raw).some((t) => String(t).includes(want))) return { outcome: 'pass', detail: `text ${JSON.stringify(want)} visible on ${check.route}` };
+  const withText = screens.filter((sc) => pick(sc, ['visibleText', 'texts', 'text']) !== undefined);
+  if (withText.length === 0) return { outcome: 'skip', detail: `${rel} records no page text (visibleText) for ${check.route}${check.state ? `:${check.state}` : ''}; use --no-issue instead` };
+  const has = (sc) => [].concat(pick(sc, ['visibleText', 'texts', 'text'])).some((t) => String(t).includes(want));
+  const label = (sc) => String(pick(sc, ['state', 'stateId']) ?? '(no state)');
+  const seen = withText.filter(has);
+  if (check.anyState) {
+    return seen.length > 0
+      ? { outcome: 'pass', detail: `text ${JSON.stringify(want)} visible on ${check.route} in ${seen.length} of ${withText.length} state(s) (--any-state)` }
+      : { outcome: 'fail', detail: `text ${JSON.stringify(want)} not visible on ${check.route} in any of ${withText.length} state(s)` };
   }
-  if (!anyText) return { outcome: 'skip', detail: 'this report does not record page text (screensweep reports do not); use --no-issue instead' };
-  return { outcome: 'fail', detail: `text ${JSON.stringify(want)} not visible on ${check.route}` };
+  if (seen.length === withText.length) return { outcome: 'pass', detail: `text ${JSON.stringify(want)} visible on ${check.route} in all ${withText.length} state(s)` };
+  const missing = withText.filter((sc) => !has(sc)).map(label);
+  return { outcome: 'fail', detail: `text ${JSON.stringify(want)} missing on ${check.route} in ${missing.length} of ${withText.length} state(s), e.g. ${missing.slice(0, 3).join(', ')}` };
 }

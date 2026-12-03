@@ -112,6 +112,16 @@ const ANTONYM_PAIRS = [
   ['png', 'heic'], ['png', 'jpg'], ['jpg', 'heic'], ['english', 'french'], ['english', 'german'], ['french', 'german'],
 ];
 
+// Words and phrases that turn a request round ("stop autoplaying X" reverses "autoplay X"). When
+// exactly one of two otherwise similar texts has one, the texts are probably opposite requests.
+const REVERSAL = new RegExp(
+  '\\b(?:stop(?:s|ped|ping)?|remov(?:e|es|ed|ing)|delet(?:e|es|ed|ing)|skip(?:s|ped|ping)?|kill(?:s|ed|ing)?|' +
+    'disabl(?:e|es|ed|ing)|hid(?:e|es|ing)|hidden|without|fewer|less|prevent(?:s|ed|ing)?|exclud(?:e|es|ed|ing)|forget|' +
+    'get rid of|got rid of|no longer|no more|turn(?:ed|ing)? off|switch(?:ed|ing)? off|instead of|opt(?:ed|ing)? out|' +
+    'drop(?:s|ped|ping)?|ditch(?:ed|ing)?|eliminat(?:e|es|ed|ing)|non-?[a-z]+|never)\\b',
+  'g',
+);
+
 const PLATFORM = {
   ios: 'ios', android: 'android', ipad: 'ipad', tablet: 'tablet', desktop: 'desktop', web: 'web',
   mac: 'mac', windows: 'windows', linux: 'linux', mobile: 'mobile', watch: 'watch', tv: 'tv',
@@ -178,7 +188,7 @@ export function quotedPhrases(text) {
 /**
  * @typedef {{
  *   raw: string[], tokens: string[], set: Set<string>, numbers: Set<string>, quotes: string[],
- *   neg: Map<string, string[]>, platforms: Set<string>, norm: string, scopeWords: Set<string>
+ *   neg: Map<string, string[]>, platforms: Set<string>, norm: string, scopeWords: Set<string>, reversals: Set<string>
  * }} Profile
  */
 
@@ -264,7 +274,8 @@ function normaliseUncached(text) {
     if (p) platforms.add(p);
   }
   const scopeWords = new Set(words.filter((w) => SCOPE.has(w)));
-  return { raw, tokens, set: new Set(tokens), numbers, quotes: quotedPhrases(text), neg, platforms, norm: tokens.join(' '), scopeWords };
+  const reversals = new Set(folded.match(REVERSAL) ?? []);
+  return { raw, tokens, set: new Set(tokens), numbers, quotes: quotedPhrases(text), neg, platforms, norm: tokens.join(' '), scopeWords, reversals };
 }
 
 /** Optimal-string-alignment edit distance (insert, delete, substitute, transpose), capped. */
@@ -289,11 +300,19 @@ export function editDistance(a, b, cap = 3) {
 /** @param {string} a @param {string} b @returns {number} 1, FUZZY_WEIGHT, or 0 */
 function tokenMatch(a, b) {
   if (a === b) return 1;
-  if (/\d/.test(a) || /\d/.test(b)) return 0;
   const m = Math.min(a.length, b.length);
-  if (m >= 5 && editDistance(a, b, 2) <= (m >= 9 ? 2 : 1)) return FUZZY_WEIGHT;
-  return 0;
+  if (m < 5 || Math.abs(a.length - b.length) > 2 || /\d/.test(a) || /\d/.test(b)) return 0;
+  const key = a < b ? `${a}|${b}` : `${b}|${a}`;
+  let v = FUZZY_CACHE.get(key);
+  if (v === undefined) {
+    v = editDistance(a, b, 2) <= (m >= 9 ? 2 : 1) ? FUZZY_WEIGHT : 0;
+    if (FUZZY_CACHE.size > 200000) FUZZY_CACHE.clear();
+    FUZZY_CACHE.set(key, v);
+  }
+  return v;
 }
+/** @type {Map<string, number>} */
+const FUZZY_CACHE = new Map();
 
 /**
  * Word weights from rarity in a corpus of texts. Without a corpus (or a tiny one) all words weigh 1.
@@ -334,13 +353,20 @@ function negationConflict(A, B) {
   const check = (X, Y) => {
     for (const [word, scope] of X.neg) {
       if (Y.neg.has(word)) continue;
-      if (word === 'nothing' || word === 'without') continue;
+      if (word === 'nothing') continue;
       if (Y.neg.size > 0 && X.neg.size > 0) continue;
       if (scope.some((s) => Y.set.has(s) && !X.neg.has(s))) return word;
     }
     return null;
   };
   return check(A, B) ?? check(B, A);
+}
+
+/** Extra words that do not make a request narrower: platforms, numbers, short words, generic openers. */
+const PLATFORM_STEMS = new Set(Object.keys(PLATFORM).flatMap((k) => [k, stem(k)]));
+const LOCATION_WORDS = new Set(['top', 'bottom', 'left', 'right', 'middle', 'corner', 'page', 'screen', 'app']);
+function allowedExtra(t) {
+  return LOCATION_WORDS.has(t) || t.length <= 2 || /^\d/.test(t) || WEAK.has(t) || FILLER.has(t) || NEGATION.has(t) || t in PLATFORM || PLATFORM_STEMS.has(t);
 }
 
 /** @returns {string|null} */
@@ -438,12 +464,25 @@ export function compare(textA, textB, opts = {}) {
   if (disjoint(na, nb)) blockers.push('different numbers');
   if (disjoint(A.quotes, B.quotes)) blockers.push('different quoted text');
   if (orderConflict(A, B)) blockers.push('different word order');
+  if ((A.reversals.size > 0) !== (B.reversals.size > 0)) {
+    const w = [...(A.reversals.size ? A.reversals : B.reversals)][0];
+    blockers.push(`possible opposite ("${w}")`);
+  }
+  // A text that adds a meaningful word to the other ("list" vs "list item", "search bar" vs "search
+  // bar shortcut") may be a narrower or broader request, not the same one.
+  const onlyA0 = A.set.size - aMatched;
+  const onlyB0 = B.set.size - usedB.size;
+  if ((onlyA0 === 0 || onlyB0 === 0) && A.norm !== B.norm) {
+    const [smallP, bigP] = onlyA0 === 0 ? [A, B] : [B, A];
+    const extras = bigP.tokens.filter((t) => !smallP.set.has(t) && !smallP.raw.some((r) => tokenMatch(t, r) > 0) && !allowedExtra(t));
+    if (extras.length) blockers.push(`possible narrower or broader request (extra: "${extras.slice(0, 3).join(' ')}")`);
+  }
   const scopeDiff = [...A.scopeWords].filter((x) => !B.scopeWords.has(x)).concat([...B.scopeWords].filter((x) => !A.scopeWords.has(x)));
   if (scopeDiff.length) blockers.push(`scope word ("${scopeDiff[0]}")`);
 
   // Only blockers that say "this is probably a different request" lower the rank; differing
   // numbers/quotes/scope words stop AUTO but leave the candidate where it ranks.
-  const hard = blockers.some((b) => /^(opposite|negation|different platforms|different word order)/.test(b));
+  const hard = blockers.some((b) => /^(opposite|different platforms|different word order)/.test(b));
   const score = Math.round((hard ? raw * BLOCKER_PENALTY : raw) * 1000) / 1000;
   const onlyA = A.set.size - aMatched;
   const onlyB = B.set.size - usedB.size;
@@ -461,16 +500,94 @@ export function compare(textA, textB, opts = {}) {
 }
 
 /**
+ * Inverted index over item wordings (text and aliases): which items share a word with a text, and how
+ * many items use each word. Lets matching skip items that cannot be candidates.
+ */
+export class CandidateIndex {
+  /** @param {{id: string, text: string, aliases?: string[]}[]} [items] */
+  constructor(items = []) {
+    /** @type {Map<string, Set<string>>} */
+    this.byToken = new Map();
+    /** @type {Map<number, Set<string>>} tokens of five or more letters, by length (for typos) */
+    this.byLen = new Map();
+    /** @type {Map<string, any>} */
+    this.items = new Map();
+    for (const i of items) this.add(i);
+  }
+
+  /** Add an item, or refresh it after its aliases changed. */
+  add(item) {
+    this.items.set(item.id, item);
+    for (const ph of [item.text, ...(item.aliases ?? [])]) {
+      for (const t of normalise(ph).set) {
+        let ids = this.byToken.get(t);
+        if (!ids) {
+          ids = new Set();
+          this.byToken.set(t, ids);
+          if (t.length >= 5) {
+            let b = this.byLen.get(t.length);
+            if (!b) this.byLen.set(t.length, (b = new Set()));
+            b.add(t);
+          }
+        }
+        ids.add(item.id);
+      }
+    }
+  }
+
+  /** Number of items that use the word. */
+  df(token) {
+    return this.byToken.get(token)?.size ?? 0;
+  }
+
+  get size() {
+    return this.items.size;
+  }
+
+  /**
+   * Items that share a word (exactly or within a typo) with the text. In a large ledger the list is
+   * cut to the `limit` items sharing the most (and rarest) words, so a long paste costs time in
+   * proportion to its length rather than to its length times the ledger size.
+   * @param {string} text @param {number} [limit]
+   */
+  query(text, limit = 0) {
+    const n = this.items.size;
+    const big = limit > 0 && n > limit * 2;
+    /** @type {Map<string, number>} */
+    const hits = new Map();
+    for (const t of normalise(text).set) {
+      const exact = this.byToken.get(t);
+      const w = big && exact ? Math.log(1 + n / exact.size) : 1;
+      if (big && (WEAK.has(t) || FILLER.has(t) || (exact && exact.size > n * 0.3))) continue;
+      for (const id of exact ?? []) hits.set(id, (hits.get(id) ?? 0) + w);
+      if (t.length >= 5) {
+        for (let len = t.length - 2; len <= t.length + 2; len++) {
+          for (const v of this.byLen.get(len) ?? []) if (v !== t && tokenMatch(t, v) > 0) for (const id of this.byToken.get(v) ?? []) hits.set(id, (hits.get(id) ?? 0) + w * 0.7);
+        }
+      }
+    }
+    let ids = [...hits.keys()];
+    if (big && ids.length > limit) ids = ids.sort((a, b) => hits.get(b) - hits.get(a) || (a < b ? -1 : 1)).slice(0, limit);
+    return ids.map((id) => this.items.get(id)).filter(Boolean);
+  }
+}
+
+/**
  * Rank existing items as candidates for `text`.
  * Each item may carry `aliases` (earlier phrasings of the same request); the best phrasing counts.
+ * With `opts.index`, an item that shares a rare word with the text (a word used by few items) is
+ * always a candidate, however low its score, so that a paraphrase is never added without a question.
  * @template {{id: string, text: string, aliases?: string[], tags?: string[]}} T
  * @param {string} text
  * @param {T[]} items
- * @param {{weights?: (t: string) => number, tags?: string[], minScore?: number, limit?: number}} [opts]
- * @returns {{item: T, score: number, auto: boolean, blockers: string[], via: string}[]}
+ * @param {{weights?: (t: string) => number, tags?: string[], minScore?: number, limit?: number, index?: CandidateIndex}} [opts]
+ * @returns {{item: T, score: number, auto: boolean, blockers: string[], via: string, shared: string[]}[]}
  */
 export function rankCandidates(text, items, opts = {}) {
   const min = opts.minScore ?? TRIAGE_THRESHOLD;
+  const index = opts.index;
+  const dfMax = index ? Math.max(3, Math.ceil(0.04 * index.size)) : 0;
+  const mine = normalise(text).set;
   const out = [];
   for (const item of items) {
     let best = null;
@@ -478,7 +595,16 @@ export function rankCandidates(text, items, opts = {}) {
       const c = compare(text, phrasing, { weights: opts.weights, tagsA: opts.tags, tagsB: item.tags });
       if (!best || c.score > best.c.score || (c.auto && !best.c.auto)) best = { c, phrasing };
     }
-    if (best && best.c.score >= min) out.push({ item, score: best.c.score, auto: best.c.auto, blockers: best.c.blockers, via: best.phrasing });
+    if (!best) continue;
+    let { score } = best.c;
+    /** @type {string[]} */
+    const shared = [];
+    if (index && score < min + 0.1) {
+      const theirs = new Set([item.text, ...(item.aliases ?? [])].flatMap((ph) => [...normalise(ph).set]));
+      for (const t of mine) if (theirs.has(t) && !WEAK.has(t) && !FILLER.has(t) && t.length >= 4 && !/^\d/.test(t) && !(t in PLATFORM) && index.df(t) <= dfMax) shared.push(t);
+      if (shared.length && score < min + 0.02 * shared.length) score = Math.round((min + 0.02 * Math.min(shared.length, 5)) * 1000) / 1000;
+    }
+    if (score >= min) out.push({ item, score, auto: best.c.auto, blockers: best.c.blockers, via: best.phrasing, shared });
   }
   out.sort((x, y) => y.score - x.score || x.item.id.localeCompare(y.item.id, 'en', { numeric: true }));
   return opts.limit ? out.slice(0, opts.limit) : out;

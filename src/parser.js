@@ -42,7 +42,7 @@ const GREETING_ONLY =
   /^(?:hi|hello|hey|hiya|dear|yo|morning|evening|afternoon|good (?:morning|afternoon|evening))(?:\s+(?:there|all|team|everyone|folks|[A-Za-z]{2,15}))?\s*[,!.:;-]*$/i;
 const SIGNOFF =
   /^(?:thanks|thank you|thx|cheers|ta|many thanks|regards|kind regards|best regards|best wishes|best|sincerely|warm regards|speak soon|talk soon)(?:\s+(?:so much|a lot|a ton|again|in advance|all|everyone|team|claude|mate))*\s*(?:[,!.:;-]+\s*[A-Za-z]{2,15})?\s*[,!.:;-]*$/i;
-const CLOSING = /^(?:please\s+)?let me know\b/i;
+const CLOSING = /^(?:please\s+)?(?:let me know|ping me|message me|dm me|shout|get in touch|reach out)\b/i;
 const INTRO_HERE = new RegExp(
   `^(?:here(?:'s|’s| is| are)|below (?:is|are)|these are)\\s+(?:(?:my|the|our|some|a|all|another|more|few|list|of|from|for|on|build|round|batch|\\d+)\\s+)*${FEEDBACK_WORDS}\\b.*$`,
   'i',
@@ -55,8 +55,26 @@ const INTRO_ASK =
   /^(?:please|pls|can you|could you)\s+(?:fix|do|change|handle|look at|address)\s+(?:the following|these|those|all of these|everything below|the below)\b.*$/i;
 
 const INTRO_FEW = /^(?:a )?(?:few|couple of|some|more|another) (?:things|bits|issues|bugs|notes|thoughts|points|tweaks|bits and pieces)\b/i;
-const CHATTER = /^(?:ok(?:ay)?|so|right|alright|anyway|well|hmm+)\b[\s,.!:-]*(?:.*\b(?:round|build|batch|notes?|feedback|list|stuff|things|issues|bugs|tweaks|version)\b.*)$/i;
+const CHATTER = /^(?:ok(?:ay)?|so|right|alright|anyway|well|hmm+)\b[\s,.!:-]*(?:.*\b(?:round|build|batch|notes?|feedback|list|stuff|things|issues|bugs|tweaks|version|dump|goes|thoughts|rant)\b.*)$/i;
 const INTRO_ROUND = /^(?:(?:[^.!?]{0,40}[,:–—-]\s*)?(?:round|build|batch|iteration|pass)\s*#?\d+|(?:round|build|batch|iteration|pass)\s*#?\d+\s*(?:feedback|notes?|list))\s*[.!:]*$/i;
+// "<App> build 2 notes", "round 3 - tested on iphone + kestrel 7", "Round 2. Mostly good, but ...:"
+const TITLE_BUILD = /^(?:[a-z0-9' ,]{0,30}\s)?(?:build|round|batch|iteration|pass)\s*#?\d+\s*(?:notes?|feedback|list|thoughts|bugs|review)?\s*(?:[-–—:(,.].*)?$/i;
+const TITLE_ROUND_SENTENCE = /^(?:round|build|batch)\s*#?\d+\s*[.:!]/i;
+const NOTES_BELOW = /\b(?:notes?|list|feedback|things|bugs|batch|stuff)\s+(?:below|follows?|here)\s*[.:!]*$|\bin no particular order\s*[.:!]*$|^(?:yo|hey|hi|hello)\b[\s,!:-]*here(?:'?s| is| are)\b.*\b(?:batch|lot|list|set|round|feedback|notes)\b/i;
+// Closing remarks: they start with a thanks/praise/apology word and contain only closing vocabulary.
+const CLOSER_START = new Set('thanks thank thx ta cheers sorry nice great good awesome brilliant love loving looking well cool many kind best speak talk that thats lovely super'.split(' '));
+const CLOSER_WORDS = new Set(
+  ('thanks thank thx ta cheers sorry nice great good awesome brilliant love loving looking well cool many kind best speak talk that thats lovely super ' +
+    'so much a lot ton again in advance all everyone team claude mate for now more next week soon later tomorrow the help your time x xx xxx it is its work progress overall far ' +
+    'job done essay long bye you to see ya hope this helps its it thats whew phew million from me today').split(' '),
+);
+// Praise or apology lines that carry no request.
+const PRAISE = /\b(?:looks?|looking|is|are|seems?|feels?)\s+(?:great|good|nice|awesome|brilliant|lovely|amazing|perfect|fantastic)\b/i;
+const APOLOGY = /^(?:sorry|apologies|excuse)\b.*\b(?:typos?|typing|brevity|rant(?:ing)?|essay|long|mess|phone|dictat\w*|rambl\w*|scruffy)\b/i;
+const HOPE_TRIED = /^(?:hope|hoping|trust)\b|\b(?:tried|tested|tried out|had a go with|played with|been using)\b.*\b(?:build|version|release|update|app|beta)\b/i;
+// Short "<thing> fixed" notes (no negation): "favicon fixed 👍"
+const SHORT_CONFIRM = /^[\p{L}\p{N}' /-]{1,40}\b(?:(?:fixed|done|resolved|sorted)(?:\s+(?:now|again))?|(?:works?|working|fine|good)\s+(?:now|again))$/iu;
+const NEGATED = /\b(?:not|no|never|isnt|isn't|doesnt|doesn't|dont|don't|cant|can't|wont|won't|still|stopped|stops?|n't|but|except|only|should|needs?)\b/i;
 const INTRO_TITLE2 = /^(?:build|round|v)?\s*\S*\s*(?:feedback|notes?|review|bugs?|issues|changes|list|testing)\b\s*[-–—:(]/i;
 const CONFIRM =
   /\b(?:works?|working|fixed|resolved|sorted|good|fine|great|perfect|better)\s+(?:now|again)\b|\b(?:is|are|looks?|seems?)\s+(?:fine|good|great|perfect|fixed|working)\s+now\b|^(?:fixed|done|works)\b[\s!.:,-]*$/i;
@@ -72,6 +90,17 @@ export function noiseReason(line, afterSignoff = false) {
   if (t.length > 200) return null; // long lines are never filler (and are not worth regex time)
   const words = t.split(/\s+/).length;
   if (CONFIRM.test(t)) return 'confirmation';
+  const plain = t.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').replace(/[!.,:;]+\s*$/g, '').trim();
+  const plainWords = plain.split(/\s+/).filter(Boolean);
+  const bare2 = plain.replace(/[,\s]*(?:thanks|thank you|thx|ta|cheers)$/i, '').trim();
+  const bareWords = bare2.split(/\s+/).filter(Boolean);
+  if (bareWords.length <= 6 && bareWords.length >= 2 && SHORT_CONFIRM.test(bare2) && !NEGATED.test(bare2) && !CLOSING.test(t)) return 'confirmation';
+  if (/[✅✔👍🎉🙌]\uFE0F?\s*$/u.test(t) && !NEGATED.test(t) && words <= 14) return 'confirmation';
+  if (words <= 12 && PRAISE.test(plain) && !NEGATED.test(plain)) return 'sign-off';
+  if (words <= 16 && APOLOGY.test(plain)) return 'chatter';
+  if (words <= 14 && (TITLE_BUILD.test(plain) || NOTES_BELOW.test(plain))) return 'intro';
+  if (words <= 30 && TITLE_ROUND_SENTENCE.test(plain)) return 'intro';
+  if (words <= 12 && CLOSER_START.has((plainWords[0] ?? '').toLowerCase().replace(/[^a-z]/g, '')) && plainWords.every((w) => CLOSER_WORDS.has(w.toLowerCase().replace(/[^a-z]/g, '')) || w.toLowerCase().replace(/[^a-z']/g, '') === "that's")) return 'sign-off';
   if (words <= 16 && (INTRO_FEW.test(t) || /(?:👇|⬇️|⬇)\s*$/u.test(t))) return 'intro';
   if (words <= 16 && CHATTER.test(t)) return 'chatter';
   if (words <= 14 && INTRO_TITLE2.test(t)) return 'intro';
@@ -296,6 +325,7 @@ export function parseFeedback(input) {
     if (gm && body.length > gm[0].length) body = clean(body.slice(gm[0].length));
     const reason = noiseReason(s, prev === 'sign-off') ?? (body !== s ? noiseReason(body) : null);
     if (reason) return skip(n, s, reason);
+    if (gm && body !== s && body.split(/\s+/).length <= 30 && HOPE_TRIED.test(body)) return skip(n, s, 'intro');
 
     // Short plain line ending in ":" is a heading that tags what follows.
     if (body.endsWith(':') && body.split(/\s+/).length <= 8 && body.length <= 60) {

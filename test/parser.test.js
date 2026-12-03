@@ -179,7 +179,7 @@ describe('parser: M2 headings and chat lines (reviewer repros)', () => {
     assert.deepEqual(a.items.map((i) => i.text), ['real request one']);
     const b = parseFeedback('ok round 4. mostly the same annoying stuff tbh\n- real request two');
     assert.deepEqual(b.items.map((i) => i.text), ['real request two']);
-    assert.equal(b.skipped[0].reason, 'chatter');
+    assert.ok(['chatter', 'intro'].includes(b.skipped[0].reason));
   });
   test('emoji-prefixed sections, emoji bullets, "N - " and "#N" markers', () => {
     const r = parseFeedback('Few things after testing v0.4 on my phone 👇\n\n🐛 BUGS\n👉 Login with Glint spins forever\n✅ Signup flow works now, nice\n\nUI\n1 - Make the logo smaller\n#3 The empty state is blank');

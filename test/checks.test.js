@@ -313,7 +313,7 @@ describe('screensweep check', () => {
     assert.equal((await r({ route: '/settings', noIssue: 'tap-target' })).outcome, 'pass');
     const t = await r({ route: '/settings', textVisible: 'Save' });
     assert.equal(t.outcome, 'skip');
-    assert.match(t.detail, /does not record page text/);
+    assert.match(t.detail, /records no page text/);
   });
   test('missing report degrades to skip', async () => {
     const r = await run({ type: 'screensweep', route: '/', noIssue: 'overflow' }, tmpDir());

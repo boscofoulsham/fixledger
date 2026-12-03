@@ -14,3 +14,8 @@ First release.
 - Statuses: open, claimed, verified, regressed, failing, unchecked, wontfix. `verify` re-runs every check on every build.
 - Ledger in `.fixledger/ledger.json` with a generated `LEDGER.md`; atomic writes; lock file with race-free stale-lock takeover and a 5 second wait; SIGHUP, SIGINT and SIGTERM release the lock and kill the running check (exit 129, 130, 143); secrets in stored command output are redacted.
 - `verify --ci`, `--json`, `--dry-run`; refuses ledgers outside the current git repo without `--allow-outside` (as do the commands that change the ledger).
+- Matching: reversals ("stop", "remove", "without", "fewer", ...) and narrower or broader wordings ("list" vs "list item") never merge automatically and are labelled "possible opposite" or "possible narrower or broader request" in triage; a shared distinctive keyword always yields a labelled candidate ("shares only: ..."); `link` works on any item (`--force` for items with a check or status); `triage --more` lists up to 10 candidates.
+- Parser: title lines ("<App> build 2 notes"), sign-offs and "fixed 👍" confirmations are skipped (confirmations are reported); inverted index so very large pastes are fast.
+- Agent instructions never pass pasted text through a shell: a file written with the agent's file tool, or a quoted heredoc. No date is baked in.
+- screensweep: `--text-visible` needs the text in every matching state (`--any-state` for one); tested against real `screensweep demo` reports; `visibleText` is read.
+- `check --try` and `verify -v` print the output tail of a failing command; a re-raised open item is not re-verified without a new claim; redaction also covers `AWS_SECRET_ACCESS_KEY=` and `scheme://user:pass@host`.

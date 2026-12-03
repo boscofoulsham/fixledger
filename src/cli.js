@@ -13,7 +13,7 @@ import { runDemo } from './demo.js';
 import { gitDirty, gitHead, gitTopLevel } from './git.js';
 import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, saveLedger, withLock, atomicWrite } from './ledger.js';
 import { AUTO_THRESHOLD, TRIAGE_THRESHOLD } from './match.js';
-import { addItems, ciFailures, claim, confirmNew, getItem, linkItems, pendingTriage, reraiseNote, removeCheck, removeItems, reopen, setCheck, verify, wontfix } from './ops.js';
+import { addItems, ciFailures, claim, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, reraiseNote, removeCheck, removeItems, reopen, setCheck, verify, wontfix } from './ops.js';
 import { parseFeedback } from './parser.js';
 import { renderLedgerMd, reportJson, reportText, statusText } from './render.js';
 import { STATUSES } from './status.js';
@@ -90,19 +90,26 @@ The same list (by content, not by label) is never imported twice; use --reimport
   --dry-run           show the parse and the matches, write nothing
   --json              machine-readable output
 `,
-  triage: `Usage: fixledger triage [--json]
+  triage: `Usage: fixledger triage [--more] [--json]
 
 Lists items added with a "?" because they may be an earlier item raised again, with the top 3
 candidates and their scores. Decide each one:
 
   fixledger link FB-031 FB-007   same request: FB-031 is merged into FB-007 (raised one more time)
   fixledger new FB-031           different request: keep it as its own item
+  fixledger remove FB-031        not a request at all (greeting, title line, "X works now", sign-off)
+
+Candidates marked "possible opposite" or "possible narrower or broader request" have almost the same
+words but may mean the opposite ("stop autoplaying X" vs "autoplay X") or a different scope ("list"
+vs "list item"): read them before linking. If the right item is not among the 3 shown, --more shows
+up to 10, and "fixledger list" shows everything.
 
 Exit code is 0; the list is empty when nothing is pending.
 `,
-  link: `Usage: fixledger link FB-new FB-existing
+  link: `Usage: fixledger link FB-new FB-existing [--force]
 
-FB-new (waiting for triage) is the same request as FB-existing. FB-new is removed and FB-existing
+FB-new is the same request as FB-existing. FB-new can be waiting for triage or any plain open item
+without a check (a duplicate you spot later). --force merges an item that has a check or a claim. FB-new is removed and FB-existing
 is recorded as raised again, with the new wording kept as an alias. If FB-existing was verified or
 claimed with a check it is marked "*" (the check may be too weak).
 `,
@@ -145,7 +152,8 @@ Attach (or replace) the check that proves an item is fixed. Exactly one type:
       --body-not-contains <text>  (repeatable)
   --screensweep <route[:state]>   read screensweep's report.json
       --no-issue <checkId>        no issue with this check id on that route/state
-      --text-visible <text>       the text appears on that route/state
+      --text-visible <text>       the text appears on that route in EVERY swept state (or the one you name)
+      --any-state                 with --text-visible: one state showing it is enough
       --report <path>             default ${'.screensweep/report.json'}
 
 Other options:
@@ -463,7 +471,7 @@ async function cmdAdd(args, ctx) {
     if (o.action === 'added') ctx.out(`  ${ctx.paint('green', '+')} ${o.id}  ${dry ? 'would add' : 'added'}      ${shown}${tags}`);
     else if (o.action === 'needs-triage') {
       ctx.out(`  ${ctx.paint('yellow', '?')} ${o.id}  ${dry ? 'would add' : 'added'}, needs triage  ${shown}${tags}`);
-      for (const c of o.candidates) ctx.out(ctx.paint('grey', `      maybe ${c.id} (score ${c.score}): "${truncate(c.text, 70)}"${c.blockers.length ? ` [differs: ${c.blockers.join(', ')}]` : ''}`));
+      for (const c of o.candidates) ctx.out(ctx.paint('grey', `      maybe ${c.id} (score ${c.score}): "${truncate(c.text, 70)}"${c.why ? ` [${c.why}]` : ''}`));
     } else if (o.action === 're-raised') {
       ctx.out(`  ${ctx.paint('yellow', '!')} ${ctx.paint('yellow', dry ? `${o.message} (dry run)` : o.message)}`);
       ctx.out(ctx.paint('grey', `      "${truncate(p.text, 70)}" matches "${truncate(o.matchedText ?? '', 70)}" (score ${o.score})`));
@@ -473,6 +481,7 @@ async function cmdAdd(args, ctx) {
   if (counts['needs-triage']) parts.push(`${counts['needs-triage']} of the new ones need triage`);
   if (counts.merged) parts.push(`${counts.merged} merged within the list`);
   ctx.out(`${parts.join(', ')}.${parsed.skipped.length ? ` Skipped ${plural(parsed.skipped.length, 'non-item line')}.` : ''}`);
+  for (const k of parsed.skipped.filter((x) => x.reason.startsWith('confirmation')).slice(0, 10)) ctx.out(ctx.paint('grey', `  noted as confirmed working (not an item): "${truncate(k.text, 70)}"`));
   if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage" and decide each "?" item before working on any of them.'));
   if (dry && parsed.skipped.length) {
     for (const s of parsed.skipped) ctx.out(ctx.paint('grey', `  skipped line ${s.line} (${s.reason}): ${truncate(s.text, 70)}`));
@@ -483,13 +492,19 @@ async function cmdAdd(args, ctx) {
 // ---------------------------------------------------------------- triage / link / new / remove
 
 async function cmdTriage(args, ctx) {
-  const { values } = parse('triage', args, { json: { type: 'boolean' } }, false);
+  const { values } = parse('triage', args, { json: { type: 'boolean' }, more: { type: 'boolean' } }, false);
   const e = early('triage', values, ctx);
   if (e !== null) return e;
   const { root } = locate(values, ctx);
-  const pending = pendingTriage(loadLedger(root));
+  const doc = loadLedger(root);
+  const pending = pendingTriage(doc).map((p) => ({
+    item: p.item,
+    candidates: values.more
+      ? moreCandidates(doc, p.item).map((c) => ({ ...c, target: doc.items.find((x) => x.id === c.id) }))
+      : p.candidates.map((c) => ({ ...c, text: c.target.text, status: c.target.status })),
+  }));
   if (values.json) {
-    ctx.out(JSON.stringify(pending.map((p) => ({ id: p.item.id, text: p.item.text, candidates: p.candidates.map((c) => ({ id: c.id, score: c.score, text: c.target.text, status: c.target.status })) })), null, 2));
+    ctx.out(JSON.stringify(pending.map((p) => ({ id: p.item.id, text: p.item.text, candidates: p.candidates.map((c) => ({ id: c.id, score: c.score, text: c.text ?? c.target.text, status: c.status ?? c.target.status, why: c.why ?? '' })) })), null, 2));
     return 0;
   }
   if (pending.length === 0) {
@@ -500,22 +515,28 @@ async function cmdTriage(args, ctx) {
   for (const { item, candidates } of pending) {
     ctx.out('');
     ctx.out(`${ctx.paint('yellow', '?')} ${item.id}  ${truncate(item.text.replace(/\s+/g, ' '), 100)}`);
-    for (const c of candidates) ctx.out(`    ${c.id} (score ${c.score}, ${c.target.status})  ${truncate(c.target.text.replace(/\s+/g, ' '), 90)}`);
+    for (const c of candidates) {
+      const text = c.text ?? c.target.text;
+      const status = c.status ?? c.target.status;
+      ctx.out(`    ${c.id} (score ${c.score}, ${status})  ${truncate(text.replace(/\s+/g, ' '), 90)}${c.why ? ctx.paint('grey', `  [${c.why}]`) : ''}`);
+    }
     const first = candidates[0];
     ctx.out(ctx.paint('grey', `    same request:      fixledger link ${item.id} ${first ? first.id : 'FB-xxx'}`));
     ctx.out(ctx.paint('grey', `    different request: fixledger new ${item.id}`));
+    ctx.out(ctx.paint('grey', `    not a request (greeting, title, "X works now", sign-off): fixledger remove ${item.id} --reason "..."`));
+    if (!values.more) ctx.out(ctx.paint('grey', '    right item not listed? fixledger triage --more, or fixledger list, before choosing "new"'));
   }
   return 0;
 }
 
 async function cmdLink(args, ctx) {
-  const { values, positionals } = parse('link', args, { ...WRITE_OPTS });
+  const { values, positionals } = parse('link', args, { ...WRITE_OPTS, force: { type: 'boolean' } });
   const e = early('link', values, ctx);
   if (e !== null) return e;
   if (positionals.length !== 2) throw new UserError('link needs two ids: fixledger link FB-031 FB-007 (the new item, then the existing one)');
   const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
-  const { target, wasStatus, removed } = await mutate(root, ctx, (doc) => linkItems(doc, positionals[0], positionals[1], at));
+  const { target, wasStatus, removed } = await mutate(root, ctx, (doc) => linkItems(doc, positionals[0], positionals[1], at, { force: Boolean(values.force) }));
   ctx.out(`${removed.id} merged into ${target.id}: raised ${ordinal(target.raised)} time (${reraiseNote(target, wasStatus)}).`);
   return 0;
 }
@@ -646,6 +667,7 @@ export function checkFromFlags(v) {
       if (i !== -1 && target.slice(i + 1)) c.state = target.slice(i + 1);
       if (v['no-issue'] !== undefined) c.noIssue = v['no-issue'];
       if (v['text-visible'] !== undefined) c.textVisible = v['text-visible'];
+      if (v['any-state']) c.anyState = true;
       if (v.report !== undefined) c.report = v.report;
     }
   }
@@ -672,6 +694,7 @@ async function cmdCheck(args, ctx) {
     screensweep: { type: 'string' },
     'no-issue': { type: 'string' },
     'text-visible': { type: 'string' },
+    'any-state': { type: 'boolean' },
     report: { type: 'string' },
     timeout: { type: 'string' },
     try: { type: 'boolean' },
@@ -708,8 +731,12 @@ async function cmdCheck(args, ctx) {
     const problem = checkProblem(check);
     if (problem) throw new UserError(problem);
     const res = await runCheck(check, { root, log: (l) => ctx.err(l) });
-    if (values.json) ctx.out(JSON.stringify({ id: tryId, outcome: res.outcome, detail: res.detail }));
+    if (values.json) ctx.out(JSON.stringify({ id: tryId, outcome: res.outcome, detail: res.detail, output: res.output }));
     else ctx.out(`${tryId}: ${res.outcome === 'pass' ? ctx.paint('green', 'PASS') : res.outcome === 'skip' ? ctx.paint('yellow', 'SKIP') : ctx.paint('red', 'FAIL')}: ${res.detail} (not saved)`);
+    if (!values.json && res.output && res.outcome === 'fail') {
+      ctx.out('output (last lines):');
+      for (const l of res.output.split('\n')) ctx.out(`  | ${truncate(l, 160)}`);
+    }
     return res.outcome === 'pass' ? 0 : 1;
   }
   const { item, replaced } = await mutate(root, ctx, (doc) => setCheck(doc, idArg, check, at, { force: Boolean(values.force) }));
@@ -851,6 +878,7 @@ async function cmdVerify(args, ctx) {
         const move = r.from !== r.to ? ctx.paint('grey', `  (${r.from} -> ${r.to})`) : '';
         const text = r.outcome === 'none' ? (r.check ?? r.detail) : r.detail;
         say(`  ${tag}  ${r.id}  ${truncate(text, 100)}${move}`);
+        if (values.verbose && r.output && r.outcome === 'fail') for (const l of r.output.split('\n')) say(ctx.paint('grey', `        | ${truncate(l, 140)}`));
       },
     });
     return run;

@@ -90,8 +90,8 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
     const byAction = (a) => r.outcomes.filter((o) => o.action === a).map((o) => o.id);
     // one clear repeat is merged; the favourite-star repeat is worded with a negation, so it goes to triage
     assert.deepEqual(byAction('re-raised'), ['FB-004']);
-    assert.deepEqual(byAction('added'), ['FB-013']);
-    assert.deepEqual(byAction('needs-triage'), ['FB-012', 'FB-014', 'FB-015']);
+    assert.deepEqual(byAction('added'), []);
+    assert.deepEqual(byAction('needs-triage'), ['FB-012', 'FB-013', 'FB-014', 'FB-015']);
     const star = r.outcomes.find((o) => o.id === 'FB-014');
     assert.equal(star.candidates[0].id, 'FB-007');
     assert.ok(star.candidates.length <= 3);
@@ -124,7 +124,7 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
     await run(dir, 'add', 'feedback-build-2.txt');
     const b2 = await run(dir, 'verify', '--build', 'build-2', '--ci');
     assert.equal(b2.code, 1);
-    assert.match(b2.out, /needs triage +3 +FB-012 FB-014 FB-015/);
+    assert.match(b2.out, /needs triage +4 +FB-012 FB-013 FB-014 FB-015/);
     assert.match(b2.out, /FAIL  FB-002.*\(verified -> regressed\)/);
     assert.match(b2.out, /PASS  FB-006.*\(failing -> verified\)/);
     assert.match(b2.out, /newly regressed +1 +FB-002/);
@@ -138,9 +138,10 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
     assert.match(b3.out, /PASS  FB-002.*\(regressed -> verified\)/);
     assert.match(b3.out, /PASS  FB-004.*\(failing -> verified\)/);
     assert.equal(b3.code, 1, 'items still waiting for triage fail CI');
-    assert.match(b3.out, /3 need triage/);
+    assert.match(b3.out, /4 need triage/);
     assert.equal((await run(dir, 'link', 'FB-014', 'FB-007')).code, 0);
     assert.equal((await run(dir, 'new', 'FB-012')).code, 0);
+    assert.equal((await run(dir, 'new', 'FB-013')).code, 0);
     assert.equal((await run(dir, 'new', 'FB-015')).code, 0);
     const b4 = await run(dir, 'verify', '--build', 'build-4', '--ci', '--allow-unchecked');
     assert.equal(b4.code, 0, b4.out);

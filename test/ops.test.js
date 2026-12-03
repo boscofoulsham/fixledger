@@ -309,6 +309,12 @@ describe('verify', () => {
     await go(d, root, 'b1');
     add(d, '- has alpha', 'list-2');
     assert.equal(d.items[0].suspect, true);
+    // L4: a passing check alone does not undo the human's re-raise; it needs a new claim
+    const early = await go(d, root, 'b1b');
+    assert.equal(d.items[0].status, 'open');
+    assert.match(d.items[0].lastCheck.detail, /needs a new claim/);
+    assert.equal(early.summary.verified, 0);
+    claim(d, 'FB-001', { at: T });
     const run = await go(d, root, 'b2');
     assert.equal(d.items[0].status, 'verified');
     assert.ok(ciFailures(run.summary, run).some((r) => /re-raised/.test(r)));
