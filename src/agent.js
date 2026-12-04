@@ -54,8 +54,9 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    ("works now", praise, a struck-through line) only when it has no sign of a problem: any negation, "now",
    "still", "again", "twice", "wrong", "broken", "bug", "error", "crash", "missing", a count with "x" or "times", a
    question mark or a request verb makes it a request or a flagged item instead. In a form or tracker export every free-text column of a
-   row is its own item (the question is kept as its detail); metadata fields (Device:, OS:, Build:), Slack thread lines and quoted
-   email are skipped with a reason. A confirmation is written to the
+   row is its own item (the question is kept as its detail); metadata fields (Device:, OS:, Build:), Slack thread lines are skipped
+   with a reason; a quoted email is skipped only when its text is already earlier in the paste or in the ledger, and any other quoted
+   line is kept as a flagged item. A confirmation is written to the
    history of the item it matches, with the line as typed, and no status changes; \`remove\` refuses an item that has
    detail lines (sub-items) unless you pass \`--force\`: read them first, because they can be requests. A numbered section
    is a tag only when each line under it is a full request; a heading that says something (a verb, a number: "Checkout takes 40 seconds") is an item, and a line that reads as a request is never turned into a tag.

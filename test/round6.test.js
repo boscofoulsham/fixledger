@@ -198,7 +198,7 @@ describe('invariant: every request line ends up as an item, an alias, a recorded
           } else if (o.action === 'merged') {
             const it = doc.items.find((x) => x.id === o.id);
             assert.ok(it.history.some((h) => h.event === 'repeated' && h.note.includes(parsed.items[i].text.slice(0, 40))), `${name}: ${parsed.items[i].text}`);
-          } else assert.equal(o.action, 'confirmed');
+          } else assert.ok(['confirmed', 'quoted-skipped'].includes(o.action), o.action);
         });
         assert.equal(added, accounted, name);
       }

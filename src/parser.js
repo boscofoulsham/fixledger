@@ -1080,7 +1080,7 @@ export function looksLikeHeader(s) {
   return tok.length === 1 && /^@?[\p{L}][\p{L}\p{N}]*[._@-][\p{L}\p{N}._-]+$/u.test(t);
 }
 // the flags that mean the gate (or a confirmation heading) kept a line because it says something
-const GATED_FLAG = /but also mentions a problem|more than a sign-off|problem or a request|reads like a problem|sign of a problem|^looks like .+ but has |^from the list owner|reads as content|request or a problem with thanks|^under ".*" — confirmation or still a problem/;
+const GATED_FLAG = /^quoted in an email|but also mentions a problem|more than a sign-off|problem or a request|reads like a problem|sign of a problem|^looks like .+ but has |^from the list owner|reads as content|request or a problem with thanks|^under ".*" — confirmation or still a problem/;
 
 // A line that ends a confirmation block: a heading or a status word, whatever the heading says, or someone else speaking.
 const BLOCK_END_WORD = /^(?:not|no|nope|never|still|again|outstanding|open|remaining|remains|problems?|issues?|bugs?|broken|todo|to-do|to do|new|other|others|pending|unfixed|unresolved|wip|blocked|failing|failed|can'?t|cannot|won'?t|doesn'?t|don'?t|isn'?t|wasn'?t|but|however|though|also|plus|next|later|regressions?|questions?|ideas?|requests?|wishlist|suggestions?)\b|^(?:[❌✗✘⚠❗🐛🔴⛔🚫❓⏳🚧]|\p{Extended_Pictographic}(?=.*\b(?:not|no|still|broken|fail)))/iu;
@@ -1210,8 +1210,6 @@ export function parseFeedback(input, opts = {}) {
     }
     if (!EMAIL_FIELD.test(t)) seenContent = true;
   }
-  const quotedRuns = prepped.map((p, i) => p.quoted && p.s && (/^\s*(?:>\s?){2,}/.test(prepped[i].raw) || Boolean(prepped[i - 1]?.quoted || prepped[i + 1]?.quoted)));
-  const emailPaste = quoteStart >= 0 || emailHeader.some(Boolean);
   prepped.forEach((p, i) => {
     const c = p.s;
     if (!c) return;
@@ -1303,6 +1301,31 @@ export function parseFeedback(input, opts = {}) {
     if (CONFIRM_START.test(text) && /[:：]\s*$/.test(s)) confirm = { title: text, blank, weak: false, sender: curSender, content: 0, plain: false };
   };
 
+  // First occurrence of every line's text (marker, case and closing punctuation folded), to tell a quote that repeats a line from earlier
+  const fold = (t) => t.length > 400 ? '' : clean(stripMarker(t).rest).toLowerCase().replace(/[\s.,;:!?]+$/, '');
+  /** @type {Map<string, number>} */
+  const firstSeen = new Map();
+  prepped.forEach((p, i) => {
+    const k = p.s ? fold(p.s) : '';
+    if (k && !firstSeen.has(k)) firstSeen.set(k, i);
+  });
+  /**
+   * A line of quoted email (after "On ... wrote:", an Outlook header block, or ">"). Fail closed: it is skipped only when the same
+   * text is already earlier in this paste (`add` also skips it when the same text is already in the ledger); any other quoted line
+   * may be a complaint nobody has recorded, so it is kept as a flagged item.
+   */
+  const quotedLine = (n, s, idx, rawLine) => {
+    const qt = clean(stripMarker(s).rest);
+    if (!/[\p{L}\p{N}]/u.test(qt)) return skip(n, s, 'no text');
+    if (fold(qt) && (firstSeen.get(fold(qt)) ?? idx) < idx) return skip(n, s, 'quoted email content (the same text is earlier in this paste)');
+    current = null;
+    last = null;
+    rootIndent = -1;
+    indentStack = [];
+    items.push({ text: qt, detail: [], tags: tagsNow(), checked: null, line: n, unsure: 'quoted in an email — request?', original: rawLine.trim(), gated: true, quoted: true });
+    contentSince = true;
+    return undefined;
+  };
   const processLine = (rawLine, idx) => {
     const n = idx + 1;
     curN = n;
@@ -1335,7 +1358,7 @@ export function parseFeedback(input, opts = {}) {
     curSender = P.sender || '';
     // the quoted region ends where a new message starts after a blank line (another sender, a heading, a title)
     if (quoteStart >= 0 && idx >= quoteStart && !quoteEnded && idx > 0 && !prepped[idx - 1].s && (P.sender || P.header || P.headerOne || P.stampedName || MD_HEADING.test(s) || isTitleShape(s) || tableHeader(P.raw.trim()))) quoteEnded = true;
-    if (quoteStart >= 0 && idx >= quoteStart && !quoteEnded) return skip(n, s, 'quoted email content (an earlier message, not a request)');
+    if (quoteStart >= 0 && idx >= quoteStart && !quoteEnded) return quotedLine(n, s, idx, rawLine);
     if (emailHeader[idx]) return skip(n, s, 'email header line (not a request)');
     if (confirm && endsConfirmation(s, P, confirm, M)) confirm = null;
     if (P.system) return skip(n, s, 'chat system line');
@@ -1376,17 +1399,7 @@ export function parseFeedback(input, opts = {}) {
 
     // Quoted email text (">"): earlier messages, probably not requests, but never dropped: flagged.
     if (P.quoted) {
-      const { rest } = stripMarker(s);
-      const qt = clean(rest);
-      if (!/[\p{L}\p{N}]/u.test(qt)) return skip(n, s, 'no text');
-      if (emailPaste || quotedRuns[idx]) return skip(n, s, 'quoted email content (an earlier message, not a request)');
-      current = null;
-      last = null;
-      rootIndent = -1;
-      indentStack = [];
-      items.push({ text: qt, detail: [], tags: tagsNow(), checked: null, line: n, unsure: 'quoted text from an earlier email: a request?', original: rawLine.trim() });
-      contentSince = true;
-      return undefined;
+      return quotedLine(n, s, idx, rawLine);
     }
 
     const next = nextMarker(lines, idx);

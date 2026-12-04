@@ -267,22 +267,49 @@ describe('M1: metadata, thread lines, quoted email, group notices and status hea
     const p = parseFeedback('Greta Voss  10:15 AM\nBooking history is empty after I reinstall\n3 replies\nLast reply 2 hours ago\nView thread\n1 reply\nReply in thread\n');
     assert.deepEqual(texts(p), ['Booking history is empty after I reinstall']);
   });
-  test('quoted email: after "On ... wrote:", after a mid-paste Outlook header block, and ">" lines in an email', () => {
-    const a = parseFeedback('Hi Cecily,\n1. Scanning crashes\n2. Notes get cut off\nCheers,\nInes\n\nOn Mon, 7 Dec 2026 at 09:14, Cecily Hart <cecily@example.com> wrote:\nHi Ines, build 1 is attached.\nPlease reply with anything you spot.\n');
-    assert.deepEqual(texts(a), ['Scanning crashes', 'Notes get cut off']);
-    assert.ok(a.skipped.some((k) => /^quoted email content/.test(k.reason) && /Please reply/.test(k.text)));
-    const o = parseFeedback('From: Pim <pim@example.com>\nSent: Thursday, 3 December 2026 08:12\nTo: Ferrylog <b@example.com>\nSubject: RE: build 2\n\nHad a go. Mostly better but:\n1. The QR ticket still does not show offline\n2. Gate scanner cannot read the ticket\n\nFrom: Freya Lund <freya@example.com>\nSent: Wednesday, 2 December 2026 17:30\nTo: Ferrylog testers\nSubject: Ferrylog build 2 is ready\n\nFixed in this build: the date picker.\nPlease reply with anything you spot.\n');
+  test('quoted email is skipped only when its text is already earlier in the paste or in the ledger; any other quoted line is a flagged item', () => {
+    const a = parseFeedback('Hi Cecily,\n1. Scanning crashes\n2. Notes get cut off\nCheers,\nInes\n\nOn Mon, 7 Dec 2026 at 09:14, Cecily Hart <cecily@example.com> wrote:\nHi Ines, build 1 is attached.\nScanning crashes\nPlease reply with anything you spot.\n');
+    assert.deepEqual(texts(a), ['Scanning crashes', 'Notes get cut off', 'Hi Ines, build 1 is attached.', 'Please reply with anything you spot.']);
+    assert.deepEqual(a.items.filter((i) => /^quoted in an email/.test(i.unsure ?? '')).map((i) => i.text), ['Hi Ines, build 1 is attached.', 'Please reply with anything you spot.']);
+    assert.ok(a.skipped.some((k) => /^quoted email content \(the same text is earlier in this paste\)/.test(k.reason) && k.text === 'Scanning crashes'));
+    const o = parseFeedback('From: Pim <pim@example.com>\nSent: Thursday, 3 December 2026 08:12\nTo: Ferrylog <b@example.com>\nSubject: RE: build 2\n\nHad a go. Mostly better but:\n1. The QR ticket still does not show offline\n2. Gate scanner cannot read the ticket\n\nFrom: Freya Lund <freya@example.com>\nSent: Wednesday, 2 December 2026 17:30\nTo: Ferrylog testers\nSubject: Ferrylog build 2 is ready\n\nFixed in this build: the date picker.\nThe QR ticket still does not show offline\nPlease reply with anything you spot.\n');
     assert.ok(texts(o).includes('The QR ticket still does not show offline'));
-    assert.ok(!texts(o).some((t) => /Please reply|Fixed in this build/.test(t)));
+    assert.ok(texts(o).includes('Fixed in this build: the date picker.'));
+    assert.equal(o.items.filter((i) => i.text === 'The QR ticket still does not show offline').length, 1, 'the repeated quote is skipped');
     assert.equal(o.skipped.filter((k) => /^email header line/.test(k.reason)).length, 8);
-    const g = parseFeedback('- Login is slow\n> Hi, build 3 is up.\n> Please test the share sheet.\n- Dark mode resets\n');
-    assert.deepEqual(texts(g), ['Login is slow', 'Dark mode resets']);
-    // a single ">" line in a paste that is not an email is still kept, flagged
-    assert.equal(parseFeedback('- Login is slow\n> add a rota swap button\n- Dark mode resets\n').items.length, 3);
+    const g = parseFeedback('- Login is slow\n> Hi, build 3 is up.\n> Login is slow\n> Please test the share sheet.\n- Dark mode resets\n');
+    assert.deepEqual(texts(g), ['Login is slow', 'Hi, build 3 is up.', 'Please test the share sheet.', 'Dark mode resets']);
+  });
+  test('two emails pasted back to back: the second one is not lost', () => {
+    const p = parseFeedback('From: Pim <pim@example.com>\nSent: Thursday, 3 December 2026 08:12\nTo: Beta <b@example.com>\nSubject: Build 2\n\nThe QR ticket does not show offline\nSeat map is unreadable in dark mode\n\nFrom: Rosa <rosa@example.com>\nSent: Thursday, 3 December 2026 09:40\nTo: Beta <b@example.com>\nSubject: Build 2\n\nReturn date picker lets me pick a date before the outward trip\nPrices show in euros even though I set pounds\n');
+    for (const t of ['Return date picker lets me pick a date before the outward trip', 'Prices show in euros even though I set pounds', 'The QR ticket does not show offline']) assert.ok(texts(p).includes(t), t);
+    assert.ok(p.items.filter((i) => /^quoted in an email/.test(i.unsure ?? '')).length >= 2);
+  });
+  test('a forwarded email with new complaints keeps every complaint', () => {
+    const p = parseFeedback('FYI, a tester sent this:\n\n---------- Forwarded message ---------\nFrom: Dagny <d@example.com>\nSent: Thursday, 3 December 2026 08:12\nTo: Beta <b@example.com>\nSubject: Build 3\n\nCan\'t change the passenger name after booking\nPush notification for the delay arrived 20 minutes after we sailed\n');
+    for (const t of ["Can't change the passenger name after booking", 'Push notification for the delay arrived 20 minutes after we sailed']) {
+      const i = p.items.find((x) => x.text === t);
+      assert.ok(i, t);
+      assert.ok(i.unsure);
+    }
+  });
+  test('a reply whose quote repeats earlier lines: the repeats are skipped, the rest is kept', () => {
+    const p = parseFeedback('The QR ticket still does not show offline\nTimetable is blank on Sundays\n\nOn Thu, 3 Dec 2026 at 08:12, Pim <p@example.com> wrote:\n> The QR ticket still does not show offline\n> Gate scanner cannot read the ticket\n');
+    assert.deepEqual(texts(p), ['The QR ticket still does not show offline', 'Timetable is blank on Sundays', 'Gate scanner cannot read the ticket']);
+    assert.equal(p.skipped.filter((k) => /same text is earlier/.test(k.reason)).length, 1);
+  });
+  test('through add: a quoted line that is already in the ledger is skipped with a record; one that is not is a flagged item', () => {
+    const doc = ledgerWith(['The QR ticket does not show offline']);
+    const paste = 'Timetable is blank on Sundays\n\nOn Thu, 3 Dec 2026 at 08:12, Pim <p@example.com> wrote:\nThe QR ticket does not show offline.\nGate scanner cannot read the ticket\n';
+    const { outcomes } = addItems(doc, parseFeedback(paste).items, { source: 'b', at: T, rawText: paste });
+    assert.deepEqual(outcomes.map((o) => o.action), ['added', 'quoted-skipped', 'needs-triage']);
+    assert.ok(doc.items.some((i) => i.text === 'Gate scanner cannot read the ticket' && i.triage?.unsure));
+    assert.ok(!doc.items.some((i) => i.id !== 'FB-001' && i.text.startsWith('The QR ticket')));
   });
   test('a new message after a blank line ends the quoted region', () => {
     const p = parseFeedback('On Mon, 7 Dec 2026 at 09:14, Cecily Hart <c@example.com> wrote:\nHi Ines.\n\n[04/12/2026, 12:20:31] Greta: Lane booking forgets my time\n');
-    assert.deepEqual(texts(p), ['Lane booking forgets my time']);
+    assert.deepEqual(texts(p), ['Hi Ines.', 'Lane booking forgets my time']);
+    assert.ok(!p.items.find((i) => i.text.startsWith('Lane')).unsure);
   });
   test('WhatsApp notices sent under the group name (iOS and Android) are skipped; without the invisible mark they are items', () => {
     const LRM = '‎';
@@ -311,6 +338,8 @@ describe('M1: metadata, thread lines, quoted email, group notices and status hea
   test('the README describes it', () => {
     assert.match(README, /TestFlight and crash-report fields/);
     assert.match(README, /Last reply 2 hours ago/);
+    assert.match(README, /skipped only when the same text is already earlier in the paste or in the ledger/);
+    assert.match(RULES, /quoted email is skipped only when/);
     assert.match(README, /also when the group's own name is shown as the sender/);
   });
 });
@@ -391,7 +420,7 @@ describe('measured on the review-10 data and on the blind set', () => {
   });
 });
 
-for (const [apps, dir, label, owners] of [[APPS_R10, DIR_R10, 'review-10 lists'], [APPS_R10_EDGE, DIR_R10_EDGE, 'review-10 edge lists'], [APPS_BLIND10, DIR_BLIND10, 'blind set 5']]) {
+for (const [apps, dir, label] of [[APPS_R10, DIR_R10, 'review-10 lists'], [APPS_R10_EDGE, DIR_R10_EDGE, 'review-10 edge lists'], [APPS_BLIND10, DIR_BLIND10, 'blind set 5']]) {
   test(`${label}: every input line is findable in ledger.json as typed, also after the worst triage decisions`, () => {
     for (const app of apps) {
       const cfg = path.join(dir, `${app}.config.json`);

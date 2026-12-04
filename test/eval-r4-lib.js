@@ -121,6 +121,11 @@ export function evaluateR4(o = {}) {
             if (out.action === 'needs-triage') decisions.push(['new', out.id]);
             continue;
           }
+          // a quoted email line that repeats a ledger item is skipped with a record (a request there is lost)
+          if (out.action === 'quoted-skipped') {
+            if (isRequest) t.lost.push(`${name}:${n} ${L.content.trim()} (quoted, skipped)`);
+            continue;
+          }
           // a line under a bare "Done" heading that matched a ledger item is a confirmation, not an item (a request there is lost)
           if (out.action === 'confirmed') {
             if (isRequest) t.lost.push(`${name}:${n} ${L.content.trim()} (confirmed)`);

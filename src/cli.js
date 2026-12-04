@@ -550,7 +550,7 @@ async function cmdAdd(args, ctx) {
   const result = dry ? run(loadLedger(root)) : await mutate(root, ctx, run);
   const { outcomes, duplicateOf } = result;
 
-  const counts = { added: 0, 're-raised': 0, 'needs-triage': 0, merged: 0, 'already-imported': 0, confirmed: 0 };
+  const counts = { added: 0, 're-raised': 0, 'needs-triage': 0, merged: 0, 'already-imported': 0, confirmed: 0, 'quoted-skipped': 0 };
   for (const o of outcomes) counts[o.action] += 1;
   if (values.json) {
     ctx.out(JSON.stringify({ dryRun: dry, source, autoThreshold: threshold, outcomes, skipped: parsed.skipped, confirmed: [...(result.confirmed ?? []), ...outcomes.filter((o) => o.action === 'confirmed').map((o) => ({ text: o.text, match: { id: o.id, status: o.status, score: o.score } }))], counts, duplicateOf }, null, 2));
@@ -595,7 +595,7 @@ async function cmdAdd(args, ctx) {
     ...(result.confirmed ?? []).map((c) => ({ text: c.text, line: c.line, match: c.match, closed: c.closed })),
     ...outcomes.filter((o) => o.action === 'confirmed').map((o) => ({ text: o.text, line: undefined, match: { id: o.id, status: o.status } })),
   ];
-  const skippedN = parsed.skipped.length + counts.confirmed;
+  const skippedN = parsed.skipped.length + counts.confirmed + counts['quoted-skipped'];
   ctx.out(`${parts.join(', ')}.${skippedN ? ` Skipped ${plural(skippedN, 'non-item line')}.` : ''}`);
   // What was left out is listed, so a request that was mistaken for chatter can be seen and added by hand.
   for (const c of confirmedAll) {

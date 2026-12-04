@@ -72,7 +72,7 @@ function setStatus(item, to, at, event, extra = {}) {
 
 /**
  * @typedef {{
- *   action: 'added'|'re-raised'|'needs-triage'|'already-imported'|'merged'|'confirmed',
+ *   action: 'added'|'re-raised'|'needs-triage'|'already-imported'|'merged'|'confirmed'|'quoted-skipped',
  *   id: string, text: string, raised?: number, matchedText?: string, score?: number,
  *   status?: string, message: string, wasStatus?: string,
  *   candidates?: {id: string, score: number, text: string, blockers: string[]}[]
@@ -226,6 +226,17 @@ export function addItems(doc, parsed, opts) {
   for (const p of parsed) {
     const tags = [...new Set([...p.tags, ...(opts.extraTags ?? [])])];
     const near = index.query(p.text, NEAR_LIMIT);
+    // A line quoted in an email is skipped only when the same text is already in the ledger (the parser checks the paste itself);
+    // otherwise it stays a flagged item, because it may be a complaint nobody has recorded.
+    if (p.quoted) {
+      const wants = confirmKeys(p.text);
+      const item = wants.length ? work.items.find((i) => !batchIds.has(i.id) && [i.text, ...(i.aliases ?? [])].some((t) => wants.includes(confirmKey(t)))) : null;
+      if (item) {
+        unmatchedConfirmations.push({ line: p.line, text: p.raw ?? p.original ?? p.text, reason: `quoted email content (the same text is already in the ledger as ${item.id})` });
+        out.push({ action: 'quoted-skipped', id: item.id, text: p.text, status: item.status, message: `quoted email text, the same as ${item.id}: skipped` });
+        continue;
+      }
+    }
     // A line under "Fixed:", "Done" or a tick heading is a confirmation only when it is the same sentence as an item that is
     // already tracked (or one of its aliases; case and a trailing "." or emoji do not matter) and nothing else is in it. It
     // never changes a status. Every other line stays an ordinary item, flagged: it may be a problem that is still open.
