@@ -34,7 +34,7 @@ Commands:
   triage                    list items that may be an earlier item raised again
   link FB-031 FB-007        FB-031 is the same request as FB-007: record it as raised again
   new FB-031                FB-031 is a different request: clear its triage flag
-  split FB-007 "line"       undo a wrong merge: that wording becomes its own item again
+  split FB-007 --event 3    undo a wrong merge: that repeat becomes its own item again
   supersede FB-050 FB-026   FB-050 asks for the opposite of FB-026: close FB-026 as superseded
   withdraw FB-007 --quote   the user withdrew FB-007: close it with their own words as the reason
   remove FB-031...          delete items that should not exist (parse junk); --dry-run first
@@ -76,17 +76,23 @@ Safe to re-run: an existing ledger is never touched.
 
 Parses a pasted feedback list (file, "-" or piped stdin) into items. Handles bullets (- * \u2022),
 numbering (1. 1) a.), checkboxes, plain lines, nested sub-bullets (kept as detail), headings
-(become tags), chat and tracker pastes, and skips greetings, sign-offs and metadata lines. Lines under a
-"Fixed:" or "Done" heading, struck-through lines and "works now" lines are never items: they are listed
-as confirmed working, with the item they match (nothing changes). Every skipped line is listed with its
-reason, so a request mistaken for chatter can be added by hand.
+(become tags), chat and tracker pastes, and skips greetings, sign-offs, chat system lines and metadata
+lines. Nothing is dropped without a trace: every pasted line becomes an item (possibly flagged "?"), a
+repeat, a confirmation note on the item it is about, or an entry under "Lines that did not become items"
+in LEDGER.md (and the "imports" list of ledger.json).
 
 Each new item is compared with the existing items in two tiers:
-  - the same sentence (same words in the same order, ignoring case, punctuation and emoji) is
-    recorded as "re-raised"; nothing else is merged automatically;
-  - a plausible repeat is added as a new item marked "?" with its top 3 candidates. Run
-    "fixledger triage", then "fixledger link" or "fixledger new" for each. verify --ci fails
-    while any item needs triage.
+  - the same sentence is recorded as "re-raised": the same characters after trimming the line and a
+    leading list marker (- * \u2022 1.), under the same heading. Case, punctuation, accents, symbols and
+    emoji all count, so "the ? icon" and "the ! icon" are different sentences;
+  - a plausible repeat, or an exact match under another heading, is added as a new item marked "?" with its
+    top 3 candidates. Run "fixledger triage", then "fixledger link" or "fixledger new" for each.
+    verify --ci fails while any item needs triage.
+A line that does not clearly read as a request or a problem (a name, a title, a reply, a short remark) is
+added flagged "?" too: it is "is this a request?", never an unflagged item. A line is taken as a confirmation
+("works now", praise) only when it has no sign of a problem in it (no "now", "still", "again", "twice",
+"wrong", "broken", negation, question mark, request verb, count with "x" or "times"); a confirmation is
+written to the history of the item it matches, with the line as typed, and changes no status.
 A paste that is byte-identical to one already imported the same day is not imported again (a double
 paste); anything else, including the same items under "Still broken:" or on a later day, is processed.
 Use --reimport to import an identical paste anyway.
@@ -96,6 +102,7 @@ Use --reimport to import an identical paste anyway.
   --threshold <0.75-1>  kept for old scripts: automatic merging is exact identity only, so it changes nothing
                       (default ${AUTO_THRESHOLD}, or matchThreshold in .fixledger/config.json)
   --reimport          import a paste even though a byte-identical one was imported today
+  --owner <name>      the list owner's name (or "owner" in config.json): chat lines sent by them are not requests
   --dry-run           show the parse and the matches, write nothing
   --json              machine-readable output
 `,
@@ -147,10 +154,18 @@ without a check (a duplicate you spot later). --force merges an item that has a 
 is recorded as raised again, with the new wording kept as an alias. If FB-existing was verified or
 claimed with a check it is marked "*" (the check may be too weak).
 `,
-  split: `Usage: fixledger split FB-007 "the wording" [--dry-run]
+  split: `Usage: fixledger split FB-007 --event 3
+       fixledger split FB-007 "the wording"
 
-Undo a wrong merge. The wording was recorded as a repeat of FB-007 (by add, or by link) but is a different\nrequest: it becomes an item of its own, FB-007's raised count and alias go back, and a status change the merge
-caused (verified to regressed (reported)) is undone. Adding that wording again will not merge it again.
+Undo a wrong merge. The wording was recorded as a repeat of FB-007 (by add, or by link) but is a different
+request. --event takes the number "fixledger show FB-007" prints next to that repeat (the form to use for
+anything that was pasted: nothing typed back is ever interpreted by a shell). What happens:
+  - the wording becomes an item of its own (FB-0xx), open, tagged only with the headings it was raised under;
+  - FB-007 goes back exactly to what it was before that repeat (verified stays verified, with its check),
+    its raised count and wording are put back, unless a later claim or repeat changed it, and a check that now
+    fails still shows as failing;
+  - the two are marked as different requests: neither's wording is merged into the other automatically, they
+    only appear as candidates for triage.
 `,
   new: `Usage: fixledger new FB-031
 
@@ -322,8 +337,9 @@ export function decodeInput(buf, name) {
   let nuls = 0;
   let oddNuls = 0;
   for (let i = 0; i < sample.length; i++) if (sample[i] === 0) { nuls++; if (i % 2 === 1) oddNuls++; }
-  // UTF-16 without a BOM: ASCII text has a zero byte in every second position
+  // UTF-16 without a BOM: ASCII text has a zero byte in every second position (odd for little endian, even for big endian)
   if (nuls >= sample.length / 4 && oddNuls >= nuls * 0.9) return buf.toString('utf16le');
+  if (nuls >= sample.length / 4 && nuls - oddNuls >= nuls * 0.9) return Buffer.from(buf.subarray(0, buf.length - (buf.length % 2))).swap16().toString('utf16le');
   const text = buf.toString('utf8');
   const bad = (text.match(/\uFFFD/g) ?? []).length;
   if (nuls > 0 || bad > Math.max(8, text.length / 20)) throw new UserError(`${name} looks like a binary file, not text (${nuls > 0 ? 'it contains NUL bytes' : 'it is not valid UTF-8'}). Save the feedback as plain text and try again.`);
@@ -486,6 +502,7 @@ async function cmdAdd(args, ctx) {
     tag: { type: 'string', multiple: true },
     threshold: { type: 'string' },
     reimport: { type: 'boolean' },
+    owner: { type: 'string' },
     'dry-run': { type: 'boolean' },
     json: { type: 'boolean' },
   });
@@ -506,13 +523,15 @@ async function cmdAdd(args, ctx) {
     defaultSource = `paste ${at.slice(0, 10)}`;
   }
   const threshold = values.threshold !== undefined ? parseNumber('threshold', values.threshold, { min: AUTO_THRESHOLD, max: 1 }) : Math.max(config.matchThreshold ?? AUTO_THRESHOLD, AUTO_THRESHOLD);
-  const parsed = parseFeedback(text);
+  const owner = (values.owner ?? config.owner)?.toString().trim() || undefined;
+  const parsed = parseFeedback(text, { owner });
   if (parsed.items.length === 0 && !parsed.skipped.some((x) => x.confirmed)) throw new UserError(`no feedback items found in ${file && file !== '-' ? file : 'the input'}${parsed.skipped.length ? ` (${parsed.skipped.length} line(s) looked like greetings, headings or separators)` : ''}`);
+  const undecoded = (text.match(/\uFFFD/g) ?? []).length;
   const dry = Boolean(values['dry-run']);
   const explicit = values.source?.trim();
   let source = explicit || defaultSource;
-  const confirmedLines = parsed.skipped.filter((x) => x.confirmed).map((x) => ({ line: x.line, text: x.subject ?? x.text }));
-  const opts = { source, at, autoThreshold: threshold, triageThreshold: TRIAGE_THRESHOLD, dryRun: dry, extraTags: values.tag, reimport: Boolean(values.reimport), rawText: text, confirmed: confirmedLines };
+  const confirmedLines = parsed.skipped.filter((x) => x.confirmed).map((x) => ({ line: x.line, text: x.subject ?? x.text, raw: x.raw }));
+  const opts = { source, at, autoThreshold: threshold, triageThreshold: TRIAGE_THRESHOLD, dryRun: dry, extraTags: values.tag, reimport: Boolean(values.reimport), rawText: text, confirmed: confirmedLines, trace: { lineCount: parsed.lineCount, skipped: parsed.skipped, headings: parsed.headings } };
 
   const run = (doc) => {
     if (!explicit) opts.source = source = uniqueSource(doc, defaultSource);
@@ -531,6 +550,7 @@ async function cmdAdd(args, ctx) {
     ctx.out(ctx.paint('yellow', `Nothing added: this paste is byte-identical to "${duplicateOf.source}", already imported today (${plural(duplicateOf.items, 'item')}). If it was sent again, run it with --reimport to record each item as raised again.`));
     return 0;
   }
+  if (undecoded) ctx.out(ctx.paint('yellow', `warning: ${plural(undecoded, 'character')} could not be read as UTF-8 and show as the replacement character (a Windows-1252 file turns £ and € into the same mark). Save the paste as UTF-8 and add it again if the text matters.`));
   if (dry) ctx.out(ctx.paint('bold', `Dry run: nothing written. Source "${source}".`));
   parsed.items.forEach((p, i) => {
     const o = outcomes[i];
@@ -712,21 +732,24 @@ async function cmdLink(args, ctx) {
   if (positionals.length !== 2) throw new UserError('link needs two ids: fixledger link FB-031 FB-007 (the new item, then the existing one)');
   const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
-  const { target, wasStatus, removed, willRegress } = await mutate(root, ctx, (doc) => linkItems(doc, positionals[0], positionals[1], at, { force: Boolean(values.force) }));
+  const { target, wasStatus, removed, willRegress, eventNo } = await mutate(root, ctx, (doc) => linkItems(doc, positionals[0], positionals[1], at, { force: Boolean(values.force) }));
   ctx.out(`${removed.id} merged into ${target.id}: raised ${ordinal(target.raised)} time (${reraiseNote(target, wasStatus)}).`);
-  if (willRegress) ctx.out(ctx.paint('yellow', `warning: ${target.id} was verified, so this marks it "regressed (reported)": the user is saying it is broken again. If ${removed.id} was praise or a different request, undo it with: fixledger split ${target.id} "${removed.text.replace(/"/g, '\\"')}"`));
+  if (willRegress) ctx.out(ctx.paint('yellow', `warning: ${target.id} was verified, so this marks it "regressed (reported)": the user is saying it is broken again. If ${removed.id} was praise or a different request, undo it with: fixledger split ${target.id} --event ${eventNo}`));
   return 0;
 }
 
 async function cmdSplit(args, ctx) {
-  const { values, positionals } = parse('split', args, { ...WRITE_OPTS });
+  const { values, positionals } = parse('split', args, { ...WRITE_OPTS, event: { type: 'string' } });
   const e = early('split', values, ctx);
   if (e !== null) return e;
-  if (positionals.length !== 2) throw new UserError('split needs an item id and the wording: fixledger split FB-007 "The - button does nothing"');
+  const byEvent = values.event !== undefined;
+  if (positionals.length !== (byEvent ? 1 : 2)) throw new UserError('split needs an item id and the repeat to split off: fixledger split FB-007 --event 3 (the number "fixledger show FB-007" prints), or fixledger split FB-007 "the wording"');
+  const eventNo = byEvent ? Number(String(values.event).replace(/^#/, '')) : undefined;
+  if (byEvent && !(Number.isInteger(eventNo) && eventNo > 0)) throw new UserError(`--event needs the number of a repeat, like 3 (got "${values.event}")`);
   const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
-  const { item, fresh } = await mutate(root, ctx, (doc) => splitItem(doc, positionals[0], positionals[1], at));
-  ctx.out(`${fresh.id} created from the wording merged into ${item.id}: "${fresh.text}". ${item.id} is now ${item.status}, raised ${ordinal(item.raised)} time. Adding that wording again will not merge it into ${item.id}.`);
+  const { item, fresh } = await mutate(root, ctx, (doc) => splitItem(doc, positionals[0], positionals[1], at, { event: eventNo }));
+  ctx.out(`${fresh.id} created from the wording merged into ${item.id}: "${fresh.text}". ${item.id} is now ${item.status}, raised ${ordinal(item.raised)} time. ${item.id} and ${fresh.id} are now marked as different requests: neither is merged into the other automatically.`);
   return 0;
 }
 
@@ -844,7 +867,7 @@ async function cmdShow(args, ctx) {
   ctx.out('history:');
   for (const h of item.history) {
     const move = h.from ? ` (${h.from} -> ${h.to})` : '';
-    ctx.out(`  ${h.at}  ${h.event}${h.build ? ` [${h.build}]` : ''}${move}${h.commit ? ` @${h.commit.slice(0, 12)}` : ''}${h.note ? `: ${truncate(h.note, 100)}` : ''}`);
+    ctx.out(`  ${h.at}  ${h.no ? `#${h.no} ` : ''}${h.event}${h.build ? ` [${h.build}]` : ''}${move}${h.commit ? ` @${h.commit.slice(0, 12)}` : ''}${h.note ? `: ${truncate(h.note, 100)}` : ''}`);
   }
   return 0;
 }

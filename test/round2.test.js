@@ -72,7 +72,8 @@ describe('H1: reversals and narrowings never merge automatically', () => {
     assert.equal(c.auto, false);
     assert.ok(c.score >= 0.75);
     assert.equal(compare('please remove the debug banner at the top!', 'Remove the debug banner at the top').auto, false);
-    assert.equal(compare('remove the debug banner at the top!', 'Remove the debug banner at the top').auto, true);
+    assert.equal(compare('remove the debug banner at the top!', 'Remove the debug banner at the top').auto, false);
+    assert.equal(compare('- Remove the debug banner at the top', 'Remove the debug banner at the top').auto, true);
   });
   test('CLI repro: a verified "autoplay" item is not re-raised by "Stop autoplaying", which becomes a labelled candidate', async () => {
     const dir = await project();
@@ -171,7 +172,7 @@ describe('M1: a repeat is not silent, and `link` works on any item', () => {
   });
   test('link refuses to drop a check or a verified status unless --force, and never targets a pending item', async () => {
     const dir = await project();
-    await cli(['add', '-'], { cwd: dir, input: '- Alpha request one\n- Beta request two\n' });
+    await cli(['add', '-'], { cwd: dir, input: '- Alpha request is broken\n- Beta request is broken\n' });
     await cli(['check', 'FB-002', '--cmd', 'true'], { cwd: dir });
     const refused = await cli(['link', 'FB-002', 'FB-001'], { cwd: dir });
     assert.equal(refused.code, 2);
@@ -336,7 +337,7 @@ describe('L3, L4, L8: output, re-raised open items, redaction', () => {
     await cli(['check', 'FB-001', '--cmd', 'true'], { cwd: dir });
     await cli(['claim', 'FB-001'], { cwd: dir });
     await cli(['verify'], { cwd: dir });
-    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- remove the debug banner at the top\n' });
+    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: 'Still broken:\n- Remove the debug banner at the top\n' });
     let it = (await items(dir))[0];
     assert.equal(it.status, 'regressed');
     assert.equal(it.reported, true);

@@ -111,6 +111,7 @@ export function loadConfig(root) {
     if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new Error('not an object');
     if (cfg.matchThreshold !== undefined && !(cfg.matchThreshold > 0 && cfg.matchThreshold <= 1)) throw new Error('matchThreshold must be in (0, 1]');
     if (cfg.timeoutSeconds !== undefined && !(cfg.timeoutSeconds > 0)) throw new Error('timeoutSeconds must be positive');
+    if (cfg.owner !== undefined && (typeof cfg.owner !== 'string' || !cfg.owner.trim())) throw new Error('owner must be a non-empty string');
     return cfg;
   } catch (e) {
     throw new UserError(`.fixledger/config.json: ${/** @type {Error} */ (e).message}`);

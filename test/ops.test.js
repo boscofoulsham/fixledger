@@ -7,7 +7,7 @@ import { renderLedgerMd, reportJson, reportText, buildLine } from '../src/render
 import { tmpDir, write } from './helpers.js';
 
 const T = '2026-12-03T10:00:00Z';
-const addFull = (doc, text, source = 'list-1', opts = {}) => addItems(doc, parseFeedback(text).items, { source, at: T, ...opts });
+const addFull = (doc, text, source = 'list-1', opts = {}) => addItems(doc, parseFeedback(text).items, { source, at: T, rawText: text, ...opts });
 const add = (doc, text, source = 'list-1', opts = {}) => addFull(doc, text, source, opts).outcomes;
 const ledger = () => emptyLedger();
 
@@ -31,12 +31,16 @@ describe('add / re-raise', () => {
     const d = ledger();
     add(d, '- Remove the debug banner at the top');
     d.items[0].status = 'failing';
-    const [o] = add(d, '- remove the debug banner at the top!', 'list-2');
+    // the same sentence after a "Still broken:" line is a repeat; the same words with different punctuation are not
+    const [near] = add(d, '- remove the debug banner at the top!', 'list-1b');
+    assert.equal(near.action, 'needs-triage');
+    d.items.pop();
+    const [o] = add(d, 'Still broken:\n- Remove the debug banner at the top', 'list-2');
     assert.equal(o.action, 're-raised');
     assert.equal(o.message, 'FB-001 re-raised (2nd time) — still failing');
     assert.equal(d.items.length, 1);
     assert.equal(d.items[0].raised, 2);
-    const [o3] = add(d, 'Remove the debug banner at the top.', 'list-3');
+    const [o3] = add(d, 'Remove the debug banner at the top', 'list-3');
     assert.match(o3.message, /\(3rd time\)/);
     // a looser wording is a triage candidate, not a re-raise
     const [o4] = add(d, "Please remove the debug banner, it's still there", 'list-4');
@@ -58,7 +62,7 @@ describe('add / re-raise', () => {
       add(d, '- Login button colour is wrong');
       d.items[0].status = status;
       if (hasCheck) d.items[0].check = { type: 'cmd', cmd: 'true' };
-      add(d, '- login button colour is wrong.', 'list-2');
+      add(d, 'Still broken:\n- Login button colour is wrong', 'list-2');
       assert.equal(d.items[0].status, expectStatus, status);
       assert.equal(Boolean(d.items[0].suspect), suspect, `${status} suspect`);
     }
@@ -67,7 +71,7 @@ describe('add / re-raise', () => {
     const d = ledger();
     add(d, '- Support Internet Explorer');
     wontfix(d, 'FB-001', 'out of scope', T);
-    const [o] = add(d, '- support internet explorer', 'list-2');
+    const [o] = add(d, 'Still broken:\n- Support Internet Explorer', 'list-2');
     assert.equal(o.action, 're-raised');
     assert.equal(d.items[0].status, 'wontfix');
     assert.match(o.message, /wontfix \(out of scope\).*reopen FB-001/);
@@ -88,29 +92,32 @@ describe('add / re-raise', () => {
   });
   test('importing the same list twice is idempotent (no phantom re-raises)', () => {
     const d = ledger();
-    add(d, '- one thing\n- another thing');
-    const again = add(d, '- one thing\n- another thing');
+    add(d, '- The save button does nothing\n- The footer overlaps the text');
+    const again = add(d, '- The save button does nothing\n- The footer overlaps the text');
     assert.deepEqual(again.map((o) => o.action), ['already-imported', 'already-imported']);
     assert.equal(d.items.length, 2);
     assert.equal(d.items[0].raised, 1);
     // a re-raise from list-2 imported twice is also idempotent
-    add(d, '- one thing', 'list-2');
-    const twice = add(d, '- one thing', 'list-2');
+    add(d, '- The save button does nothing', 'list-2');
+    const twice = add(d, '- The save button does nothing', 'list-2');
     assert.equal(twice[0].action, 'already-imported');
     assert.equal(d.items[0].raised, 2);
   });
   test('duplicates inside one pasted list are merged and are not re-raises', () => {
     const d = ledger();
-    const out = add(d, '- Fix the footer overlap\n- fix the footer overlap.');
+    const out = add(d, '- Fix the footer overlap\n* Fix the footer overlap');
     assert.deepEqual(out.map((o) => o.action), ['added', 'merged']);
     assert.equal(d.items.length, 1);
     assert.equal(d.items[0].raised, 1);
+    // different punctuation is a different sentence: both are kept, the second as a candidate
+    const e = ledger();
+    assert.deepEqual(add(e, '- Fix the footer overlap\n- fix the footer overlap.').map((o) => o.action), ['added', 'needs-triage']);
   });
   test('dry run changes nothing but reports the same outcomes', () => {
     const d = ledger();
-    add(d, '- one thing');
+    add(d, '- The save button does nothing');
     const snapshot = JSON.stringify(d);
-    const out = add(d, '- one thing\n- brand new', 'list-2', { dryRun: true });
+    const out = add(d, '- The save button does nothing\n- Add a brand new settings page', 'list-2', { dryRun: true });
     assert.deepEqual(out.map((o) => o.action), ['re-raised', 'added']);
     assert.equal(out[1].id, 'FB-002');
     assert.equal(JSON.stringify(d), snapshot);
@@ -198,7 +205,7 @@ describe('verify', () => {
     const root = tmpDir();
     write(root, { 'a.txt': 'alpha\n', ...files });
     const d = ledger();
-    add(d, '- has alpha\n- has beta\n- no check at all\n- gone item');
+    add(d, '- The page should say alpha\n- The page should say beta\n- There is no check at all here\n- That item is gone from the page');
     setCheck(d, 'FB-001', { type: 'grep', glob: 'a.txt', contains: 'alpha' }, T);
     setCheck(d, 'FB-002', { type: 'grep', glob: 'a.txt', contains: 'beta' }, T);
     return { root, d };
@@ -313,7 +320,7 @@ describe('verify', () => {
     const { root, d } = setup();
     claim(d, 'FB-001', { at: T });
     await go(d, root, 'b1');
-    add(d, '- has alpha', 'list-2');
+    add(d, 'Still broken:\n- The page should say alpha', 'list-2');
     // round 3 M2: the user's report makes it "regressed (reported)", not a suspect check yet
     assert.equal(d.items[0].status, 'regressed');
     assert.equal(d.items[0].reported, true);
@@ -335,7 +342,7 @@ describe('verify', () => {
 describe('summaries and rendering', () => {
   const doc = () => {
     const d = ledger();
-    add(d, '## Home\n- a one\n- b two\n- c three\n- d four\n- e five\n- f six\n- g seven');
+    add(d, '## Home\n- Logo is a one off\n- Button b should be two lines\n- Menu c should show three items\n- Screen d shows four tabs\n- Page e should be five wide\n- Footer f is six px high\n- Header g should be seven px');
     const st = ['regressed', 'failing', 'unchecked', 'claimed', 'open', 'verified', 'wontfix'];
     d.items.forEach((it, i) => (it.status = st[i]));
     d.items[6].wontfixReason = 'out of scope';

@@ -16,7 +16,7 @@ describe('H1: "already imported" is decided by content, never by the source labe
   test('a different list under the same --source label is imported and its repeats are counted', async () => {
     const dir = await project();
     await cli(['add', '-', '--source', 'chat'], { cwd: dir, input: '- Remove the debug banner at the top\n- Make the header sticky\n' });
-    const r = await cli(['add', '-', '--source', 'chat'], { cwd: dir, input: '- remove the debug banner at the top.\n- Add a footer\n' });
+    const r = await cli(['add', '-', '--source', 'chat'], { cwd: dir, input: '- Remove the debug banner at the top\n- Add a footer\n' });
     assert.match(r.out, /FB-001 re-raised \(2nd time\)/);
     assert.match(r.out, /FB-003  added/);
     const list = await items(dir);
@@ -31,18 +31,22 @@ describe('H1: "already imported" is decided by content, never by the source labe
     assert.equal((await items(dir)).length, 2);
     assert.equal((await items(dir))[0].raised, 1);
   });
-  test('a paste that differs at all (case, spacing, a heading) is processed, and its repeats are counted', async () => {
+  test('a paste that differs at all (a heading) is processed, and its repeats are counted', async () => {
     const dir = await project();
-    await cli(['add', '-', '--source', 'one'], { cwd: dir, input: '- alpha request\n- beta request\n' });
-    const r = await cli(['add', '-', '--source', 'two'], { cwd: dir, input: '- Alpha request\n- beta   request\n' });
+    await cli(['add', '-', '--source', 'one'], { cwd: dir, input: '- The alpha page is broken\n- The beta page is broken\n' });
+    const r = await cli(['add', '-', '--source', 'two'], { cwd: dir, input: 'Still broken:\n- The alpha page is broken\n- The beta page is broken\n' });
     assert.match(r.out, /FB-001 re-raised \(2nd time\)/);
     assert.equal((await items(dir)).length, 2);
+    assert.equal((await items(dir))[0].raised, 2);
+    // different case or spacing is a different sentence: a candidate, not a repeat
+    const c = await cli(['add', '-', '--source', 'three'], { cwd: dir, input: '- The Alpha page is broken\n' });
+    assert.match(c.out, /0 re-raised/);
     assert.equal((await items(dir))[0].raised, 2);
   });
   test('--reimport adds the same list again on purpose', async () => {
     const dir = await project();
-    await cli(['add', '-'], { cwd: dir, input: '- alpha request\n' });
-    const r = await cli(['add', '-', '--reimport'], { cwd: dir, input: '- alpha request\n' });
+    await cli(['add', '-'], { cwd: dir, input: '- The alpha page is broken\n' });
+    const r = await cli(['add', '-', '--reimport'], { cwd: dir, input: '- The alpha page is broken\n' });
     assert.match(r.out, /re-raised/);
     assert.equal((await items(dir))[0].raised, 2);
   });
@@ -57,9 +61,9 @@ describe('H1: "already imported" is decided by content, never by the source labe
     assert.match(sources[1], /\(2\)$/);
   });
   test('a file name reused for different content is still imported', async () => {
-    const dir = await project({ 'fb.txt': '- one thing\n' });
+    const dir = await project({ 'fb.txt': '- The first thing is broken\n' });
     await cli(['add', 'fb.txt'], { cwd: dir });
-    write(dir, { 'fb.txt': '- one thing\n- another thing entirely\n' });
+    write(dir, { 'fb.txt': '- The first thing is broken\n- Another thing is broken entirely\n' });
     const r = await cli(['add', 'fb.txt'], { cwd: dir });
     assert.match(r.out, /FB-001 re-raised/);
     assert.equal((await items(dir)).length, 2);
@@ -206,7 +210,7 @@ describe('M5: only a human clears the re-raise marker', () => {
     await cli(['add', '-', '--source', 'b1'], { cwd: dir, input: '- Make the header sticky\n' });
     await cli(['check', 'FB-001', '--grep', 'a.txt', '--contains', 'ok'], { cwd: dir });
     await cli(['verify'], { cwd: dir });
-    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- make the header sticky!\n' });
+    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: 'Still broken:\n- Make the header sticky\n' });
     await cli(['verify'], { cwd: dir }); // its check still passes, so the user and the check disagree: open*
     return dir;
   };
@@ -233,7 +237,7 @@ describe('M5: only a human clears the re-raise marker', () => {
 describe('M7: verify --ci fails when nothing is proven', () => {
   test('an open item without a check fails CI; --allow-unchecked lets it through', async () => {
     const dir = await project({ 'a.txt': 'ok' });
-    await cli(['add', '-'], { cwd: dir, input: '- a request nobody has checked\n- second request here\n' });
+    await cli(['add', '-'], { cwd: dir, input: '- a request nobody has checked\n- The second request is still open\n' });
     await cli(['check', 'FB-001', '--grep', 'a.txt', '--contains', 'ok'], { cwd: dir });
     const r = await cli(['verify', '--ci'], { cwd: dir });
     assert.equal(r.code, 1);

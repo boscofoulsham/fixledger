@@ -50,11 +50,12 @@ describe('H1: a symbol, an emoji, a digit or a currency is part of the sentence'
       assert.equal(compare(a, b).auto, false);
     });
   }
-  test('only case, spacing, plain punctuation, quotes and accents are folded', () => {
-    assert.equal(identityKey("  Don't   Crash!! "), identityKey('dont crash'));
-    assert.equal(identityKey('Résumé fails.'), identityKey('resume fails'));
-    assert.equal(identityKey('The - button'), identityKey('The − button'));
+  test('nothing is folded since round 7: only the line trim and a leading list marker', () => {
+    assert.notEqual(identityKey("  Don't   Crash!! "), identityKey('dont crash'));
+    assert.notEqual(identityKey('Résumé fails.'), identityKey('resume fails'));
+    assert.notEqual(identityKey('The - button'), identityKey('The − button'));
     assert.notEqual(identityKey('1.5 seconds'), identityKey('15 seconds'));
+    assert.equal(identityKey('  * The − button  '), identityKey('1. The − button'));
   });
   test('the reviewer repro: verified items stay verified, and each new line is an item with a label', async () => {
     const dir = await verified(['The + button for walk-ins does nothing', '👍 button on the match post does not register', 'Discount button should take 10% off']);
@@ -87,17 +88,18 @@ describe('H1: split undoes a wrong merge, and re-adding does not merge it again'
   });
   test('an exact wording that was merged wrongly is not merged again after a split', async () => {
     const dir = await verified(['Login button does nothing']);
-    await cli(['add', '-'], { cwd: dir, input: '- login button does nothing\n' });
+    await cli(['add', '-'], { cwd: dir, input: 'Still broken:\n- Login button does nothing\n' });
     assert.equal((await items(dir))[0].raised, 2);
-    const s = await cli(['split', 'FB-001', 'login button does nothing'], { cwd: dir });
+    const s = await cli(['split', 'FB-001', 'Login button does nothing'], { cwd: dir });
     assert.equal(s.code, 0, s.err);
     const list = await items(dir);
     assert.equal(list.length, 2);
     assert.equal(list[0].status, 'verified');
     assert.equal(list[0].raised, 1);
-    const again = await cli(['add', '-', '--json'], { cwd: dir, input: '- LOGIN button does nothing!\n' });
+    // the two are marked as different requests: the same wording is no longer merged automatically into either
+    const again = await cli(['add', '-', '--json'], { cwd: dir, input: 'Round 3:\n- Login button does nothing\n' });
     const out = json(again);
-    assert.equal(out.outcomes[0].id, 'FB-002', again.out);
+    assert.equal(out.outcomes[0].action, 'needs-triage', again.out);
     const after = await items(dir);
     assert.equal(after[0].status, 'verified');
     assert.equal(after[0].raised, 1);
@@ -146,9 +148,14 @@ describe('H2: the same line under another heading, or with another leading emoji
   });
   test('across builds: a generic heading ("Still broken:") is not a different section', async () => {
     const dir = await project();
-    await cli(['add', '-'], { cwd: dir, input: '## Settings\n- Login button does nothing\n' });
+    await cli(['add', '-'], { cwd: dir, input: '- Login button does nothing\n' });
     const r = await cli(['add', '-', '--json'], { cwd: dir, input: 'Still broken:\n- Login button does nothing\n' });
     assert.equal(json(r).outcomes[0].action, 're-raised', r.out);
+    // fail-closed (round 7): an item under a place heading is not merged by a line under no place
+    const other = await project();
+    await cli(['add', '-'], { cwd: other, input: '## Settings\n- Login button does nothing\n' });
+    const r2 = await cli(['add', '-', '--json'], { cwd: other, input: 'Still broken:\n- Login button does nothing\n' });
+    assert.equal(json(r2).outcomes[0].action, 'needs-triage', r2.out);
   });
   test('a leading emoji is kept, and two lines that differ by it are two items (L1)', async () => {
     const p = parseFeedback('[08/12/2026, 20:35:55] Dev: 👎 should ask why you cannot make it\n[08/12/2026, 20:36:55] Dev: 👍 button on the match post does nothing\n');
@@ -248,7 +255,7 @@ describe('M1: chat, title and label lines that are not requests', () => {
 describe('M2: praise about a verified item is a confirmation, never "likely a repeat"', () => {
   test('"dark mode 😍😍" and "paid ✅ ... 🙌🙌" are listed as confirmed working and change nothing', async () => {
     const dir = await verified(['Add dark mode to the app', 'The subs list should show who has paid ✅ / not paid ❌']);
-    const r = await cli(['add', '-'], { cwd: dir, input: '- dark mode 😍😍\n- paid ✅ / not paid ❌ on the subs list 🙌🙌\n- price on the class list 👌\n' });
+    const r = await cli(['add', '-'], { cwd: dir, input: '- dark mode 😍😍\n- subs list showing who has paid ✅ 🙌🙌\n- price on the class list 👌\n' });
     assert.doesNotMatch(r.out, /likely a repeat/);
     assert.match(r.out, /confirmed working \(not an item; FB-001, verified, status unchanged\)/);
     assert.match(r.out, /confirmed working \(not an item; FB-002, verified, status unchanged\)/);

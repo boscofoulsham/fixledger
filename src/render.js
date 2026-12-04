@@ -60,6 +60,7 @@ export function renderLedgerMd(doc) {
       if (it.reported) lines.push('  - reported broken by the user after it was verified; run "fixledger verify" to see whether its check fails too');
       if (it.aliases?.length) lines.push(`  - also phrased as: ${it.aliases.map((a) => `"${oneLine(a)}"`).join('; ')}`);
       for (const d of it.detail ?? []) lines.push(`  - ${oneLine(d)}`);
+      for (const h of it.history ?? []) if (h.event === 'confirmed') lines.push(`  - confirmed working by the user, status unchanged: ${oneLine(String(h.note ?? ''))}`);
       const meta = [`source: ${it.source}`];
       if (it.tags?.length) meta.push(`tags: ${it.tags.join(', ')}`);
       meta.push(`check: ${it.check ? oneLine(describeCheck(it.check)) : 'none'}`);
@@ -72,6 +73,16 @@ export function renderLedgerMd(doc) {
   if (doc.builds.length) {
     lines.push('## Builds', '');
     for (const b of doc.builds) lines.push(`- ${buildLine(b)}`);
+    lines.push('');
+  }
+  const left = (doc.imports ?? []).filter((i) => i.skipped?.length || i.headings?.length);
+  if (left.length) {
+    lines.push('## Lines that did not become items', '', 'Every pasted line is accounted for: as an item, a repeat, a confirmation note on an item, or one of these.', '');
+    for (const imp of left) {
+      lines.push(`- ${imp.source} (${imp.lines ?? '?'} lines)`);
+      for (const h of imp.headings ?? []) lines.push(`  - line ${h.line}, heading: ${oneLine(h.text)}`);
+      for (const k of imp.skipped ?? []) lines.push(`  - line ${k.line}, ${k.reason}: ${oneLine(k.text)}`);
+    }
     lines.push('');
   }
   return `${lines.join('\n').replace(/\n+$/, '')}\n`;

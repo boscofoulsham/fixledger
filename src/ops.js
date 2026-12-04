@@ -2,6 +2,7 @@
 
 import { runCheck, checkProblem, describeCheck, redact } from './checks.js';
 import { createHash } from 'node:crypto';
+import { problemSignal } from './parser.js';
 import { AUTO_THRESHOLD, CandidateIndex, MAX_CANDIDATES, TRIAGE_THRESHOLD, buildWeights, identityKey, normalise, rankCandidates } from './match.js';
 import { formatId, normaliseId } from './ledger.js';
 import { afterCheck, afterCheckRemoved, afterCheckSet, afterClaim, afterReraise, STATUSES, STATUS_ORDER } from './status.js';
@@ -22,6 +23,11 @@ export function getItem(doc, idInput) {
 /** @param {any} item @param {HistoryEntry} entry */
 function log(item, entry) {
   item.history.push(entry);
+}
+
+/** Next number for a merged-wording event of an item: `split <id> --event <n>` refers to it, so no pasted text is ever typed back. @param {any} item */
+function nextNo(item) {
+  return Math.max(0, ...item.history.map((h) => h.no ?? 0)) + 1;
 }
 
 /** @param {any} item @param {string} to @param {string} at @param {string} event @param {Partial<HistoryEntry>} [extra] */
@@ -75,10 +81,12 @@ const BATCH_CANDIDATE_SCORE = 0.65;
 
 /**
  * Record that the human raised an existing item again.
- * @param {any} item @param {{text: string, detail?: string[], source: string, at: string}} m
+ * @param {any} item @param {{text: string, detail?: string[], tags?: string[], raw?: string, source: string, at: string}} m
  */
 export function applyReraise(item, m) {
   const wasStatus = item.status;
+  // What the item looked like before this repeat, so `split` can put it back exactly (even after `verify` ran).
+  const was = { status: item.status, ...(item.reported ? { reported: true } : {}), ...(item.suspect ? { suspect: true } : {}) };
   item.raised += 1;
   item.aliases ??= [];
   if (m.text !== item.text && !item.aliases.includes(m.text)) item.aliases.push(m.text);
@@ -90,7 +98,7 @@ export function applyReraise(item, m) {
   const next = reported ? 'regressed' : afterReraise(wasStatus);
   if (reported) item.reported = true;
   else if (wasStatus === 'verified' || (wasStatus === 'claimed' && item.check)) item.suspect = true;
-  log(item, { at: m.at, event: 're-raised', source: m.source, note: `${reported ? 'reported broken, ' : ''}raised ${ordinal(item.raised)} time: ${m.text}`.slice(0, 300), ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
+  log(item, { at: m.at, event: 're-raised', no: nextNo(item), source: m.source, note: `${reported ? 'reported broken, ' : ''}raised ${ordinal(item.raised)} time: ${m.text}`.slice(0, 300), ...(m.tags?.length ? { tags: m.tags } : {}), ...(m.raw ? { raw: m.raw.slice(0, 300) } : {}), was, ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
   item.status = next;
   return wasStatus;
 }
@@ -117,11 +125,13 @@ export function sectionTags(tags) {
   });
 }
 
-/** Do two tag sets name different places? Only when both name one and they share none. @param {string[]|undefined} a @param {string[]|undefined} b */
+/**
+ * Do two tag sets have a different section context? Fail-closed: the places they name (generic headings such as
+ * "Still broken" left out) must be the same set, so "none" against "android" differs too.
+ * @param {string[]|undefined} a @param {string[]|undefined} b
+ */
 export function sectionsDiffer(a, b) {
-  const x = sectionTags(a);
-  const y = sectionTags(b);
-  return x.length > 0 && y.length > 0 && !x.some((t) => y.includes(t));
+  return sectionTags(a).sort().join() !== sectionTags(b).sort().join();
 }
 
 /**
@@ -129,19 +139,20 @@ export function sectionsDiffer(a, b) {
  * @param {any} item @param {string} text
  */
 function splitOff(item, text) {
-  return (item.notSame ?? []).includes(identityKey(text));
+  const key = identityKey(text);
+  return key !== identityKey(item.text) && (item.notSame ?? []).includes(key);
 }
 
 /**
- * Add parsed items to the ledger. Items identical to an existing item (same words in the same order, after
- * case, punctuation and emoji are folded) are recorded as re-raised; everything with a plausible candidate is
+ * Add parsed items to the ledger. Items identical to an existing item (byte-identical after trimming the line
+ * and a leading list marker, under the same section headings; nothing is folded) are recorded as re-raised; everything with a plausible candidate is
  * added and flagged for triage (`item.triage`); the rest are added as new. A paste that is byte-identical to one
  * imported earlier the same day is not imported again (a double paste); anything else is processed, so "Still
  * broken:" above the same items, or the same message on a later day, records the repeat.
  * Mutates `doc` unless `dryRun`.
  * @param {any} doc
  * @param {import('./parser.js').ParsedItem[]} parsed
- * @param {{source: string, at: string, dryRun?: boolean, extraTags?: string[], reimport?: boolean, rawText?: string, confirmed?: {line: number, text: string}[], autoThreshold?: number, triageThreshold?: number}} opts
+ * @param {{source: string, at: string, trace?: {lineCount: number, skipped: any[], headings: {line: number, text: string}[]}, dryRun?: boolean, extraTags?: string[], reimport?: boolean, rawText?: string, confirmed?: {line: number, text: string}[], autoThreshold?: number, triageThreshold?: number}} opts
  * @returns {{outcomes: AddOutcome[], hash: string, duplicateOf: any|null, confirmed?: {line: number, text: string, match: {id: string, status: string, score: number}|null}[]}}
  */
 export function addItems(doc, parsed, opts) {
@@ -157,6 +168,16 @@ export function addItems(doc, parsed, opts) {
     };
   }
   const confirmed = matchConfirmations(work, opts.confirmed ?? []);
+  // Every confirmation the person typed is written into the history of the item it matches, with the line as typed;
+  // one that matches nothing is kept in the import record (below), so no line disappears.
+  /** @type {{line: number, text: string, reason: string}[]} */
+  const unmatchedConfirmations = [];
+  confirmed.forEach((c, k) => {
+    const item = c.match ? work.items.find((i) => i.id === c.match.id) : null;
+    const typed = opts.confirmed?.[k]?.raw ?? c.text;
+    if (item) noteConfirmation(item, { at: opts.at, source: opts.source, line: c.line, raw: typed, why: 'confirmation line' });
+    else unmatchedConfirmations.push({ line: c.line, text: typed, reason: 'confirmation that matches no item' });
+  });
   const weights = buildWeights([...work.items.map((i) => i.text), ...parsed.map((p) => p.text)]);
   const index = new CandidateIndex(work.items);
   // How many texts (ledger and this paste together) use each word; an earlier item of the same list counts as a
@@ -172,17 +193,19 @@ export function addItems(doc, parsed, opts) {
     const near = index.query(p.text, NEAR_LIMIT);
     // A line under a bare "Done" or "Sorted" heading confirms an item that is already tracked; it never changes a status.
     // If it matches nothing it stays an ordinary, flagged item: it may be a request.
-    if (p.confirmUnder) {
+    if (p.confirmUnder && !problemSignal(p.text, { allowNow: true })) {
       const hit = rankCandidates(confirmSubject(p.text), near.filter((i) => !batchIds.has(i.id)), { weights, minScore: 0.5, limit: 1 })[0];
       if (hit) {
+        noteConfirmation(hit.item, { at: opts.at, source: opts.source, line: p.line, raw: p.raw ?? p.original ?? p.text, why: `under "${p.confirmUnder}"` });
         out.push({ action: 'confirmed', id: hit.item.id, text: p.text, score: hit.score, status: hit.item.status, message: `${hit.item.id} confirmed working by the user (under "${p.confirmUnder}"); no status change` });
         continue;
       }
     }
     // A line of praise about something that is verified ("dark mode 😍😍", "paid ✅") is a confirmation, never a repeat.
-    if (p.unsure && /^(?:looks like a confirmation|ends with a tick)/.test(p.unsure)) {
+    if (p.unsure && /^(?:looks like a confirmation|ends with a tick)/.test(p.unsure) && !problemSignal(p.text)) {
       const hit = rankCandidates(confirmSubject(p.text), near.filter((i) => !batchIds.has(i.id)), { weights, minScore: 0.5, limit: 1 })[0];
       if (hit && ['verified', 'claimed'].includes(hit.item.status)) {
+        noteConfirmation(hit.item, { at: opts.at, source: opts.source, line: p.line, raw: p.raw ?? p.original ?? p.text, why: 'a line of praise' });
         out.push({ action: 'confirmed', id: hit.item.id, text: p.text, score: hit.score, status: hit.item.status, message: `${hit.item.id} confirmed working by the user (a line of praise); no status change` });
         continue;
       }
@@ -192,9 +215,9 @@ export function addItems(doc, parsed, opts) {
     // Inside one list the same line is merged only under the same heading: "Login button does nothing" under
     // "iPhone" and under "Android" are two requests.
     const sameText = inBatch?.auto && !p.unsure ? inBatch : null;
-    const sectionClash = sameText ? [...sectionTags(sameText.item.tags)].sort().join() !== [...sectionTags(tags)].sort().join() : false;
+    const sectionClash = sameText ? sectionsDiffer(sameText.item.tags, tags) : false;
     if (sameText && !sectionClash && !splitOff(sameText.item, p.text)) {
-      log(sameText.item, { at: opts.at, event: 'repeated', source: opts.source, note: `same line again in the same list (line ${p.line}): ${p.text}`.slice(0, 300) });
+      log(sameText.item, { at: opts.at, event: 'repeated', no: nextNo(sameText.item), ...(tags.length ? { tags } : {}), ...(p.raw ? { raw: p.raw.slice(0, 300) } : {}), source: opts.source, note: `same line again in the same list (line ${p.line}): ${p.text}`.slice(0, 300) });
       out.push({ action: 'merged', id: sameText.item.id, text: p.text, matchedText: sameText.item.text, score: sameText.score, message: `${sameText.item.id} duplicate within this list, merged` });
       continue;
     }
@@ -217,7 +240,7 @@ export function addItems(doc, parsed, opts) {
       const c = ranked[k];
       if (!c.auto) continue;
       const clash = sectionsDiffer(c.item.tags, tags);
-      if (clash) ranked[k] = { ...c, auto: false, blockers: [...c.blockers, `same text, different section (${sectionTags(c.item.tags).join(', ')} vs ${sectionTags(tags).join(', ')}): same request?`] };
+      if (clash) ranked[k] = { ...c, auto: false, blockers: [...c.blockers, `same text, different section (${sectionTags(c.item.tags).join(', ') || 'none'} vs ${sectionTags(tags).join(', ') || 'none'}): same request?`] };
       else if (splitOff(c.item, p.text)) ranked[k] = { ...c, auto: false, blockers: [...c.blockers, 'you split this wording off earlier: a different request?'] };
     }
     if (sameText && sectionClash && !ranked.some((c) => c.item.id === sameText.item.id)) {
@@ -226,10 +249,18 @@ export function addItems(doc, parsed, opts) {
       const k = ranked.findIndex((c) => c.item.id === sameText.item.id);
       ranked[k] = { ...ranked[k], auto: false, blockers: [...ranked[k].blockers.filter((b) => !/^same text/.test(b)), `same text, different section (${sectionTags(sameText.item.tags).join(', ') || 'none'} vs ${sectionTags(tags).join(', ') || 'none'}): same request?`] };
     }
+    // The same sentence on two different items (two requests a person told apart, or twins) is not decided here.
+    const autos = ranked.filter((c) => c.auto);
+    if (autos.length > 1) {
+      for (const c of autos) {
+        const k = ranked.indexOf(c);
+        ranked[k] = { ...c, auto: false, blockers: [...c.blockers, `the same wording as ${autos.filter((x) => x !== c).map((x) => x.item.id).join(', ')} too: which one?`] };
+      }
+    }
     const top = ranked.find((c) => c.auto) ?? ranked[0];
     if (!p.unsure && top?.auto && top.score >= (opts.autoThreshold ?? AUTO_THRESHOLD)) {
       const item = top.item;
-      const wasStatus = applyReraise(item, { text: p.text, detail: p.detail, source: opts.source, at: opts.at });
+      const wasStatus = applyReraise(item, { text: p.text, detail: p.detail, tags, raw: p.raw, source: opts.source, at: opts.at });
       index.add(item);
       out.push({
         action: 're-raised',
@@ -257,14 +288,14 @@ export function addItems(doc, parsed, opts) {
       created: opts.at,
       status: 'open',
       raised: 1,
-      history: [{ at: opts.at, event: 'added', source: opts.source }],
+      history: [{ at: opts.at, event: 'added', source: opts.source, ...(p.line ? { line: p.line } : {}), ...(p.raw ? { raw: p.raw.slice(0, 300) } : {}) }],
     };
     if (candidates.length || p.unsure) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, why: whyOf(c) })), ...(p.unsure ? { unsure: p.unsure, original: p.original ?? p.text } : {}) };
     work.items.push(item);
     index.add(item);
     if (candidates.length || p.unsure) {
       const lead = candidates[0];
-      const likely = !p.unsure && lead && lead.score >= LIKELY_SCORE && lead.blockers.every((b) => /^negation/.test(b)) ? { id: lead.item.id, score: lead.score, raised: (lead.item.raised ?? 1) + 1, status: lead.item.status } : undefined;
+      const likely = !p.unsure && lead && lead.score >= LIKELY_SCORE && lead.blockers.every((b) => /^(negation|differs only in case or punctuation)/.test(b)) ? { id: lead.item.id, score: lead.score, raised: (lead.item.raised ?? 1) + 1, status: lead.item.status } : undefined;
       out.push({
         action: 'needs-triage',
         ...(p.unsure ? { unsure: p.unsure } : {}),
@@ -277,8 +308,27 @@ export function addItems(doc, parsed, opts) {
       });
     } else out.push({ action: 'added', id, text: p.text, status: 'open', message: `${id} added` });
   }
-  if (!opts.dryRun) work.imports.push({ hash, at: opts.at, source: opts.source, items: parsed.length });
+  const t = opts.trace;
+  if (!opts.dryRun) {
+    work.imports.push({
+      hash,
+      at: opts.at,
+      source: opts.source,
+      items: parsed.length,
+      ...(t ? { lines: t.lineCount } : {}),
+      ...(t?.headings?.length ? { headings: t.headings.map((h) => ({ line: h.line, text: h.text.slice(0, 200) })) } : {}),
+      ...(t || unmatchedConfirmations.length ? { skipped: [...(t?.skipped ?? []).filter((k) => !k.confirmed).map((k) => ({ line: k.line, text: (k.raw ?? k.text).slice(0, 200), reason: k.reason })), ...unmatchedConfirmations.map((k) => ({ ...k, text: k.text.slice(0, 200) }))] } : {}),
+    });
+  }
   return { outcomes: out, hash, duplicateOf: null, confirmed };
+}
+
+/**
+ * Record a confirmation the person typed on the item it is about. It never changes the status.
+ * @param {any} item @param {{at: string, source: string, line?: number, raw: string, why: string}} m
+ */
+function noteConfirmation(item, m) {
+  log(item, { at: m.at, event: 'confirmed', source: m.source, note: `${m.why}${m.line ? ` (line ${m.line})` : ''}: ${m.raw}`.slice(0, 300) });
 }
 
 /** The thing a confirmation line is about: "login works now" -> "login". */
@@ -361,13 +411,13 @@ export function linkItems(doc, newIdInput, targetIdInput, at, opts = {}) {
   }
   const extra = Math.max(0, (item.raised ?? 1) - 1);
   const willRegress = target.status === 'verified' && Boolean(target.check);
-  const wasStatus = applyReraise(target, { text: item.text, detail: item.detail, source: item.source, at });
+  const wasStatus = applyReraise(target, { text: item.text, detail: item.detail, tags: item.tags, source: item.source, at });
   target.raised += extra;
   for (const a of item.aliases ?? []) if (a !== target.text && !target.aliases.includes(a)) target.aliases.push(a);
   doc.items = doc.items.filter((i) => i.id !== item.id);
   doc.removed ??= [];
   doc.removed.push({ id: item.id, text: item.text, at, reason: `linked to ${target.id}` });
-  return { target, wasStatus, removed: item, willRegress };
+  return { target, wasStatus, removed: item, willRegress, eventNo: target.history.at(-1)?.no };
 }
 
 /**
@@ -376,44 +426,74 @@ export function linkItems(doc, newIdInput, targetIdInput, at, opts = {}) {
  * the merge caused is undone, and the wording is remembered so that adding it again does not merge it again.
  * @param {any} doc @param {string} idInput @param {string} line @param {string} at
  */
-export function splitItem(doc, idInput, line, at) {
+export function splitItem(doc, idInput, line, at, opts = {}) {
   const item = getItem(doc, idInput);
-  const want = identityKey(line);
-  if (want === '') throw new UserError('split needs the wording to split off, in quotes');
-  const ev = [...item.history].reverse().find((h) => (h.event === 're-raised' || h.event === 'repeated') && identityKey(String(h.note ?? '').replace(/^.*?(?:time|list \(line \d+\)): /s, '')) === want);
-  const alias = (item.aliases ?? []).find((a) => identityKey(a) === want);
-  const matchesOwn = identityKey(item.text) === want;
-  if (!ev && !alias && !matchesOwn) {
-    const known = [item.text, ...(item.aliases ?? [])].map((t) => `"${t}"`).join(', ');
-    throw new UserError(`${item.id} has no merged wording like "${line}". Wordings recorded for it: ${known}.`);
+  const strip = (note) => String(note ?? '').replace(/^.*?(?:time|list \(line \d+\)): /s, '');
+  /** @type {any} */
+  let ev;
+  /** @type {string|undefined} */
+  let alias;
+  if (opts.event !== undefined) {
+    ev = item.history.find((h) => h.no === opts.event && (h.event === 're-raised' || h.event === 'repeated'));
+    if (!ev) {
+      const known = item.history.filter((h) => h.no !== undefined).map((h) => `#${h.no}`).join(', ');
+      throw new UserError(`${item.id} has no merged wording numbered #${opts.event}${known ? ` (numbered: ${known}; "fixledger show ${item.id}" lists them)` : ' (it has no merged wordings)'}.`);
+    }
+  } else {
+    const want = identityKey(line ?? '');
+    if (want === '') throw new UserError('split needs the wording to split off: --event <number> from "fixledger show", or the wording itself');
+    ev = [...item.history].reverse().find((h) => (h.event === 're-raised' || h.event === 'repeated') && identityKey(strip(h.note)) === want);
+    alias = (item.aliases ?? []).find((a) => identityKey(a) === want);
+    if (!ev && !alias) {
+      const known = [item.text, ...(item.aliases ?? [])].map((t) => `"${t}"`).join(', ');
+      if (identityKey(item.text) === want) throw new UserError(`"${line}" is the wording ${item.id} was created with, not a later merge. Nothing to split.`);
+      throw new UserError(`${item.id} has no merged wording like "${line}". Wordings recorded for it: ${known}.`);
+    }
   }
-  if (!ev && !alias) throw new UserError(`"${line}" is the wording ${item.id} was created with, not a later merge. Nothing to split.`);
-  const text = alias ?? String(ev.note).replace(/^.*?(?:time|list \(line \d+\)): /s, '') ?? line;
+  const text = ev && !alias ? strip(ev.note) : (alias ?? strip(ev?.note));
+  const key = identityKey(text);
   if (alias) item.aliases = item.aliases.filter((a) => a !== alias);
+  if (ev && !alias && item.aliases?.length) {
+    const a = item.aliases.find((x) => identityKey(x) === key);
+    if (a) item.aliases = item.aliases.filter((x) => x !== a);
+  }
   if (ev) {
+    const pos = item.history.indexOf(ev);
+    const later = item.history.slice(pos + 1);
     item.history = item.history.filter((h) => h !== ev);
     if (ev.event === 're-raised') {
       item.raised = Math.max(1, item.raised - 1);
-      if (ev.to && ev.from && item.status === ev.to) {
-        item.status = ev.from;
-        delete item.reported;
-        delete item.suspect;
+      // Put the item back exactly as it was before that repeat, unless something later has changed it for its own reasons:
+      // another repeat or a new claim keeps the current state, a failing check still shows as failing.
+      const moved = later.some((h) => h.event === 're-raised' || h.event === 'claimed' || h.event === 'wontfix');
+      const was = ev.was ?? (ev.from ? { status: ev.from } : null);
+      if (was && !moved && item.status !== 'wontfix') {
+        const failed = item.lastCheck?.outcome === 'fail' && later.some((h) => h.build && h.build === item.lastCheck.build);
+        const back = failed ? afterCheck(was.status, 'fail') : was.status;
+        if (back !== item.status) log(item, { at, event: 'restored', from: item.status, to: back, note: `split: the repeat of "${text}" was a different request` });
+        item.status = back;
+        if (was.reported) item.reported = true;
+        else delete item.reported;
+        if (was.suspect) item.suspect = true;
+        else delete item.suspect;
       }
     }
   }
-  item.notSame ??= [];
-  if (!item.notSame.includes(want)) item.notSame.push(want);
   const fresh = {
     id: formatId(doc.nextId++),
     text,
     detail: [],
-    tags: [...(item.tags ?? [])],
+    // only the tags it was raised under, never the original's
+    tags: [...new Set(ev?.tags ?? [])],
     source: ev?.source ?? item.source,
     created: at,
     status: 'open',
     raised: 1,
+    // two requests a person has told apart never merge into each other automatically
+    notSame: [...new Set([item.text, ...(item.aliases ?? [])].map(identityKey))].filter((k) => k !== key),
     history: [{ at, event: 'added', source: ev?.source ?? item.source, note: `split from ${item.id}: a different request` }],
   };
+  item.notSame = [...new Set([...(item.notSame ?? []), key])].filter((k) => k !== identityKey(item.text));
   doc.items.push(fresh);
   log(item, { at, event: 'split', note: `"${text}" split off as ${fresh.id}`.slice(0, 300) });
   return { item, fresh };

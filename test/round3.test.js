@@ -80,8 +80,8 @@ describe('M1: junk is skipped or flagged "is this a request?", never a plain ite
     });
   }
   test('colon intros and chatter before a bulleted list are skipped or flagged', () => {
-    const p = parseFeedback("Here's what I found today (desktop + Zpix 8):\nBeen using it as my main notes app for 5 days. Overall solid.\n- a request one\n- a request two\n- a request three\n");
-    assert.deepEqual(p.items.filter((i) => !i.unsure).map((i) => i.text), ['a request one', 'a request two', 'a request three']);
+    const p = parseFeedback("Here's what I found today (desktop + Zpix 8):\nBeen using it as my main notes app for 5 days. Overall solid.\n- the first button is broken\n- the second button is broken\n- the third button is broken\n");
+    assert.deepEqual(p.items.filter((i) => !i.unsure).map((i) => i.text), ['the first button is broken', 'the second button is broken', 'the third button is broken']);
   });
   test('"New: add a footer" loses its prefix', () => {
     assert.equal(parseFeedback('New: add a footer\n').items[0].text, 'add a footer');
@@ -91,7 +91,7 @@ describe('M1: junk is skipped or flagged "is this a request?", never a plain ite
     assert.deepEqual(p.items.map((i) => Boolean(i.unsure)), [false, false, false]);
   });
   test('a soft confirmation ("X is gone") is flagged, never dropped: it could be a request', () => {
-    const p = parseFeedback('- first request here\n- second request here\n- the settings page is gone after update\n- duplicate notifications are gone\n');
+    const p = parseFeedback('- the first button is broken\n- the second button is broken\n- the settings page is gone after update\n- duplicate notifications are gone\n');
     assert.equal(p.items.length, 4);
     assert.deepEqual(p.items.map((i) => Boolean(i.unsure)), [false, false, true, true]);
   });

@@ -103,11 +103,11 @@ describe('parser: noise and input hygiene', () => {
     assert.deepEqual(texts('- a\nBest,\nBosco'), ['a']);
   });
   test('separators, empty bullets and symbol-only lines are skipped', () => {
-    const r = parseFeedback('---\n- - -\n***\n===\n-\n- \n1.\n•\n!!!\n🙌\n- real');
-    assert.deepEqual(r.items.map((i) => i.text), ['real']);
+    const r = parseFeedback('---\n- - -\n***\n===\n-\n- \n1.\n•\n!!!\n🙌\n- The real button is broken');
+    assert.deepEqual(r.items.map((i) => i.text), ['The real button is broken']);
     // digits are not punctuation: kept, flagged
-    const d = parseFeedback('404\n- real');
-    assert.deepEqual(d.items.map((i) => [i.text, Boolean(i.unsure)]), [['404', true], ['real', false]]);
+    const d = parseFeedback('404\n- The real button is broken');
+    assert.deepEqual(d.items.map((i) => [i.text, Boolean(i.unsure)]), [['404', true], ['The real button is broken', false]]);
   });
   test('Windows line endings, old-Mac CR, BOM, NBSP, zero-width chars, LS/PS', () => {
     const input = '﻿- one\r\n- two words\r\n\r\n- th​ree\r- four - five - six';
@@ -176,12 +176,13 @@ describe('parser: M2 headings and chat lines (reviewer repros)', () => {
       ['skip button does nothing', ['onboarding']],
       ['chart is blank', ['stats-page']],
       ['General', ['stats-page']],
-      ['fonts are small', ['stats-page']],
+      // a flagged short line above a list is also the section context of the lines below it (round 7)
+      ['fonts are small', ['general']],
     ]);
     const plain = parseFeedback('stats page\n- chart is blank\n- legend overlaps').items;
     assert.equal(plain[0].text, 'stats page');
     assert.match(plain[0].unsure, /a short line above a list: a heading, or a request of its own/);
-    assert.deepEqual(plain.slice(1).map((i) => i.tags), [[], []]);
+    assert.deepEqual(plain.slice(1).map((i) => i.tags), [['stats-page'], ['stats-page']]);
   });
   test('a heading resets the previous heading (items are not tagged with the section before)', () => {
     const items = parseFeedback('## Settings\n- a toggle is broken\nGeneral:\n- fonts are small').items;

@@ -196,14 +196,16 @@ describe('cli: add / list / show', () => {
     assert.match((await cli(['add', 'a', 'b'], { cwd: dir })).err, /one file/);
   });
   test('config matchThreshold is accepted; automatic merging is exact identity whatever it says', async () => {
-    const dir = await project({ '.fixledger/config.json': '{"matchThreshold":0.99}', 'a.txt': '- Fix the login button colour\n', 'b.txt': '- Fix the login button colour on mobile\n', 'c.txt': '- fix the login button colour.\n' });
+    const dir = await project({ '.fixledger/config.json': '{"matchThreshold":0.99}', 'a.txt': '- Fix the login button colour\n', 'b.txt': '- Fix the login button colour on mobile\n', 'c.txt': 'Still broken:\n- Fix the login button colour\n', 'd.txt': '- fix the login button colour.\n' });
     await cli(['add', 'a.txt'], { cwd: dir });
     const r = await cli(['add', 'b.txt'], { cwd: dir });
     assert.match(r.out, /1 added, 0 re-raised/);
     assert.match((await cli(['add', 'c.txt'], { cwd: dir })).out, /re-raised \(2nd time\)/);
+    // the same words with other case and punctuation are a candidate, not a repeat
+    assert.match((await cli(['add', 'd.txt'], { cwd: dir })).out, /0 re-raised.*need triage/);
   });
   test('second list: re-raised items are not duplicated and the message names the status', async () => {
-    const dir = await project({ 'one.txt': LIST1, 'two.txt': '- remove the debug banner at the top.\n- Add a footer\n' });
+    const dir = await project({ 'one.txt': LIST1, 'two.txt': '## Home\n- Remove the debug banner at the top\n- Add a footer\n' });
     await cli(['add', 'one.txt'], { cwd: dir });
     await cli(['check', 'FB-002', '--grep', 'x.html', '--not-contains', 'debug'], { cwd: dir });
     write(dir, { 'x.html': 'debug banner' });
@@ -351,7 +353,7 @@ describe('cli: check / claim / wontfix / reopen', () => {
     assert.match((await cli(['reopen', 'FB-001'], { cwd: dir })).err, /already open/);
   });
   test('--confirm clears the suspect marker', async () => {
-    const dir = await project({ 'fb.txt': '- Make the header sticky\n', 'two.txt': '- make the header sticky.\n' });
+    const dir = await project({ 'fb.txt': '- Make the header sticky\n', 'two.txt': 'Still broken:\n- Make the header sticky\n' });
     await cli(['add', 'fb.txt'], { cwd: dir });
     await cli(['check', 'FB-001', '--cmd', 'true'], { cwd: dir });
     await cli(['claim', 'FB-001'], { cwd: dir });
@@ -370,7 +372,7 @@ describe('cli: check / claim / wontfix / reopen', () => {
 
 describe('cli: verify', () => {
   const setup = async () => {
-    const dir = await project({ 'fb.txt': '- alpha item\n- beta item\n- gamma item\n- delta item\n', 'a.txt': 'alpha\nbeta\n' });
+    const dir = await project({ 'fb.txt': '- The alpha item is broken\n- The beta item is broken\n- The gamma item is broken\n- The delta item is broken\n', 'a.txt': 'alpha\nbeta\n' });
     await cli(['add', 'fb.txt'], { cwd: dir });
     await cli(['check', 'FB-001', '--grep', 'a.txt', '--contains', 'alpha'], { cwd: dir });
     await cli(['check', 'FB-002', '--grep', 'a.txt', '--contains', 'beta'], { cwd: dir });
@@ -393,7 +395,7 @@ describe('cli: verify', () => {
     assert.match(ci.out, /CI: failing \(1 failing; 1 claimed without a check\)\. Exit 1\./);
   });
   test('CI is clean when everything is verified', async () => {
-    const dir = await project({ 'fb.txt': '- alpha item\n', 'a.txt': 'alpha' });
+    const dir = await project({ 'fb.txt': '- The alpha item is broken\n', 'a.txt': 'alpha' });
     await cli(['add', 'fb.txt'], { cwd: dir });
     await cli(['check', 'FB-001', '--grep', 'a.txt', '--contains', 'alpha'], { cwd: dir });
     const r = await cli(['verify', '--ci'], { cwd: dir });
@@ -517,7 +519,7 @@ describe('cli: safety', () => {
     assert.equal(assertLedgerInsideRepo('/nonexistent/a', '/nonexistent/b'), false);
   });
   test('checks run with the ledger directory as cwd, not the caller cwd', async () => {
-    const dir = await project({ 'fb.txt': '- thing\n', 'sub/x': '', 'marker.txt': 'm' });
+    const dir = await project({ 'fb.txt': '- The thing is broken\n', 'sub/x': '', 'marker.txt': 'm' });
     execFileSync('git', ['init', '-q'], { cwd: dir });
     await cli(['add', 'fb.txt'], { cwd: dir });
     await cli(['check', 'FB-001', '--cmd', 'test -f marker.txt'], { cwd: dir });

@@ -57,10 +57,12 @@ describe('H1: a line that reads as a request is never turned into a tag', () => 
 // ------------------------------------------------------------------------------------------------ H2
 
 describe('H2: only the same sentence is merged automatically', () => {
-  test('identityKey ignores case, punctuation, whitespace and quote marks only (round 6: not symbols or emoji)', () => {
-    assert.equal(identityKey('  The Dial,  is slow!! '), identityKey('the dial is slow'));
-    assert.notEqual(identityKey('The dial is slow 🙂'), identityKey('the dial is slow'));
-    assert.equal(identityKey("Don't crash"), identityKey('dont crash'));
+  test('identityKey trims the line and a leading list marker, and folds nothing (round 7)', () => {
+    assert.equal(identityKey('  - The dial is slow  '), identityKey('The dial is slow'));
+    assert.equal(identityKey('3. The dial is slow'), identityKey('• The dial is slow'));
+    assert.notEqual(identityKey('The Dial,  is slow!! '), identityKey('the dial is slow'));
+    assert.notEqual(identityKey('The dial is slow 🙂'), identityKey('The dial is slow'));
+    assert.notEqual(identityKey("Don't crash"), identityKey('dont crash'));
     assert.notEqual(identityKey('the dial is slow'), identityKey('the slow dial is'));
   });
   test('every pair of the reviewer probes with an opposite or an over-correction is not auto-merged', () => {
@@ -100,11 +102,16 @@ describe('H2: only the same sentence is merged automatically', () => {
     assert.equal(list.length, 2);
     assert.equal(byText(list, 'Seat map does not load on Safari').raised, 1);
   });
-  test('the same sentence with other case and punctuation is merged as a repeat', async () => {
+  test('the same sentence is merged as a repeat; other case and punctuation is a labelled candidate (round 7)', async () => {
     const dir = await verified(['Seat map does not load on Safari']);
     await cli(['add', '-'], { cwd: dir, input: '- seat map does not load on safari!!\n' });
-    const list = await items(dir);
-    assert.equal(list.length, 1);
+    let list = await items(dir);
+    assert.equal(list.length, 2);
+    assert.equal(list[0].raised, 1);
+    assert.equal(list[0].status, 'verified');
+    await cli(['add', '-'], { cwd: dir, input: 'Still broken:\n- Seat map does not load on Safari\n' });
+    list = await items(dir);
+    assert.equal(list.length, 2);
     assert.equal(list[0].raised, 2);
   });
 });

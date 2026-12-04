@@ -6,15 +6,38 @@ const auto = (a, b) => compare(a, b).auto;
 const plausible = (a, b) => compare(a, b).score >= TRIAGE_THRESHOLD;
 
 describe('match: only the same sentence is merged automatically', () => {
-  // Same words, same order, after case, accents, punctuation, whitespace and emoji are folded away.
+  // The same sentence is byte-identical after trimming the line and a leading list marker. Nothing is folded.
   const identical = [
+    ['Fix the typo on the pricing page', 'Fix the typo on the pricing page'],
+    ['  Fix the typo on the pricing page  ', '- Fix the typo on the pricing page'],
+    ['• Make the Save button bigger', '* Make the Save button bigger'],
+    ['2. The favourite star doesn\'t save', "The favourite star doesn't save"],
+    ['Do it', 'Do it'],
+  ];
+  for (const [a, b] of identical) test(`identical: ${a} ~ ${b}`, () => assert.ok(auto(a, b), JSON.stringify(compare(a, b))));
+  // Nothing is folded: case, punctuation, accents and spacing each make a different sentence (a labelled candidate).
+  const folded = [
     ['Fix the typo on the pricing page', 'Fix the typo on the pricing page.'],
     ['CAFÉ menu is cut off', 'cafe menu is cut off'],
     ['Make the Save button bigger', 'make the   save button BIGGER!!'],
     ["The favourite star doesn't save", 'the favourite star doesnt save'],
     ['Do it', 'do it!'],
+    ['Tapping the ? icon opens nothing', 'Tapping the ! icon opens nothing'],
+    ['Rename the tab to "To Buy"', 'Rename the tab to "To buy"'],
+    ['Show "N/A" when there is no price', 'Show "n/a" when there is no price'],
   ];
-  for (const [a, b] of identical) test(`identical: ${a} ~ ${b}`, () => assert.ok(auto(a, b), JSON.stringify(compare(a, b))));
+  for (const [a, b] of folded) {
+    test(`not identical: ${a} ~ ${b}`, () => {
+      assert.equal(auto(a, b), false, JSON.stringify(compare(a, b)));
+      assert.equal(auto(b, a), false);
+    });
+  }
+  test('case or punctuation only is labelled; case inside quotes ranks lower and is labelled apart', () => {
+    assert.match(compare('Fix the typo on the pricing page', 'Fix the typo on the pricing page.').blockers.join(), /differs only in case or punctuation/);
+    const q = compare('Rename the tab to "To Buy"', 'Rename the tab to "To buy"');
+    assert.match(q.blockers.join(), /different case or spelling in quoted text/);
+    assert.ok(q.score < 0.9);
+  });
   // Everything else, however close, is a candidate for a person or an agent to judge. Automatic recall of looser
   // rules was 5 to 10 percent, and every false automatic merge found in the review rounds came from them.
   const near = [
@@ -38,9 +61,9 @@ describe('match: only the same sentence is merged automatically', () => {
   test('the same words in a different order are not the same sentence', () => {
     assert.equal(auto('French users see English text', 'English users see French text'), false);
   });
-  test('emoji-only or punctuation-only texts are never identical', () => {
+  test('different emoji-only or punctuation-only texts are never identical', () => {
     assert.equal(auto('👍', '👎'), false);
-    assert.equal(auto('!!!', '!!!'), false);
+    assert.equal(auto('!!!', '!!'), false);
   });
 });
 
@@ -96,7 +119,8 @@ describe('match: opposite words block an automatic merge even on long near-ident
   test('without the opposite words the same long texts are still not merged unless identical, but rank high', () => {
     assert.equal(auto(`show the title ${long}`, `display the title ${long}`), false);
     assert.ok(compare(`show the title ${long}`, `display the title ${long}`).score > 0.75);
-    assert.ok(auto(`show the title ${long}`, `Show the title ${long}.`));
+    assert.ok(auto(`show the title ${long}`, `- show the title ${long}`));
+    assert.equal(auto(`show the title ${long}`, `Show the title ${long}.`), false);
   });
   test('an opposite word on only one side is not a veto when the other side has neither, but nothing merges', () => {
     const c = compare(`show the title ${long}`, `the title ${long}`);
@@ -163,7 +187,8 @@ describe('match: internals', () => {
     assert.deepEqual(quotedPhrases("the 'Save' button and \"Cancel\" and “Done” and `ok`"), ['cancel', 'done', 'ok', 'save']);
   });
   test('all-stopword texts compare by exact normalised string', () => {
-    assert.equal(compare('Do it', 'do it!').auto, true); // the same sentence
+    assert.equal(compare('Do it', 'Do it').auto, true); // the same sentence
+    assert.equal(compare('Do it', 'do it!').auto, false);
     assert.equal(compare('Do it', 'Do this').score, 0);
     assert.equal(compare('Do it', 'Do it now').auto, false);
   });

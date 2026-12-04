@@ -23,9 +23,9 @@
 //      bigger" went too far, so a "too X" on one side only, "should <verb>" against a bare report of the
 //      same verb ("scrolls back" / "should scroll back"), and "back to"/"revert"/"restore" on one side
 //      only are labelled "possible over-correction/opposite" or "possible opposite" and never merge.
-//   6. AUTO is only exact identity: the same words in the same order after case, accent, punctuation,
-//      whitespace and emoji are folded away (`identityKey`). Everything else, however similar, is a
-//      triage candidate. Measured automatic recall was 5 to 10 percent, and every false automatic merge
+//   6. AUTO is only exact identity: byte-identical after trimming the line and a leading list marker
+//      (`identityKey`); nothing is folded (case, punctuation, accents, symbols and emoji all count).
+//      Everything else, however similar, is a triage candidate. Measured automatic recall was 5 to 10 percent, and every false automatic merge
 //      found in five review rounds came from the looser rules, so there are none.
 // A candidate needs score >= TRIAGE_THRESHOLD to be shown at all.
 
@@ -176,13 +176,23 @@ export function stem(raw) {
 }
 
 /**
- * What "the same sentence" means: the text with case, spacing, trailing sentence punctuation, plain punctuation
- * (. , ; : ! ? quotes, brackets, apostrophes) and accents folded. Nothing else is folded: every symbol, emoji,
- * digit, sign and currency mark counts ("+" is not "-", "10%" is not "£10", a thumbs-up is not a thumbs-down,
- * "£ instead of $" is not "$ instead of £"). Two texts with the same key merge automatically; nothing else does.
+ * What "the same sentence" means for an automatic merge: byte-identical after trimming the whitespace around the
+ * line and a leading list marker ("-", "*", "•", "1."). Nothing is folded: not case, not punctuation, not accents,
+ * not symbols or emoji. "Tapping the ? icon" and "Tapping the ! icon", "To Buy" and "To buy", "10%" and "£10"
+ * are different sentences. Two texts with the same key merge automatically (under the same section); every
+ * other pair, however close, is at most a labelled triage candidate.
  * @param {string} text
  */
 export function identityKey(text) {
+  return text.replace(/^\s*(?:[-*•]|\d{1,3}[.)])\s+/, '').trim();
+}
+
+/**
+ * The old, loose reading of "same sentence": case, accents, apostrophes, punctuation and spacing folded. It is
+ * no longer used to merge; it only tells a pair that differs in nothing but those from other pairs.
+ * @param {string} text
+ */
+export function looseKey(text) {
   return text
     .normalize('NFD')
     .replace(/(?<=\p{L})\p{M}+/gu, '')
@@ -196,14 +206,24 @@ export function identityKey(text) {
     .trim();
 }
 
+/** Quoted phrases exactly as typed (case and all), for "To Buy" against "To buy". @param {string} text */
+function rawQuotes(text) {
+  const out = [];
+  const re = /"([^"]+)"|“([^”]+)”|‘([^’]+)’|`([^`]+)`/g;
+  let m;
+  while ((m = re.exec(text))) out.push(m[1] ?? m[2] ?? m[3] ?? m[4]);
+  return out;
+}
+
 /**
  * The symbols and emoji of a text, in order ("+", "£", "%", a thumbs-up): what the word comparison cannot see.
  * Hyphens inside words and plain punctuation do not count. @param {string} text
  * @returns {string[]}
  */
 export function symbolsOf(text) {
-  return [...text.normalize('NFC').replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-').replace(/(?<=\p{L})-(?=\p{L})/gu, ' ').replace(/(?<=\d)[.,](?=\d)/g, '')]
-    .filter((ch) => ch !== '\u200D' && ch !== '\uFE0F' && !/[\p{L}\p{N}\p{M}\s'’`.,;:!?"“”‘()[\]{}…]/u.test(ch));
+  const standalone = (text.match(/(?:^|[\s"“'])[!?](?=$|[\s"”'.,;:)])/g) ?? []).map((m) => m.trim().replace(/^["“']/, ''));
+  return [...standalone, ...[...text.normalize('NFC').replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-').replace(/(?<=\p{L})-(?=\p{L})/gu, ' ').replace(/(?<=\d)[.,](?=\d)/g, '')]
+    .filter((ch) => ch !== '\u200D' && ch !== '\uFE0F' && !/[\p{L}\p{N}\p{M}\s'’`.,;:!?"“”‘()[\]{}…]/u.test(ch))];
 }
 
 const ANTONYMS = ANTONYM_PAIRS.map(([a, b]) => [stem(a), stem(b)]);
@@ -575,9 +595,19 @@ export function compare(textA, textB, opts = {}) {
     if (extras.length) blockers.push(`possible narrower or broader request (extra: "${extras.slice(0, 3).join(' ')}")`);
   }
 
+  // Same words once case, accents and punctuation are folded, but not the same sentence: a person decides.
+  // A difference inside a quoted label ("To Buy" against "To buy") is a different thing on screen, so it
+  // lowers the rank; any other difference (a full stop, a capital) is soft.
+  if (looseKey(textA) === looseKey(textB)) {
+    const qa = rawQuotes(textA).join('\u0001');
+    const qb = rawQuotes(textB).join('\u0001');
+    if (qa !== qb) blockers.push('different case or spelling in quoted text');
+    else if (!blockers.some((b) => /^different symbols/.test(b))) blockers.push('differs only in case or punctuation');
+  }
+
   // Only blockers that say "this is probably a different request" lower the rank; differing
   // numbers/quotes/scope words stop AUTO but leave the candidate where it ranks.
-  const hard = blockers.some((b) => /^(opposite|different platforms|different word order|different symbols)/.test(b));
+  const hard = blockers.some((b) => /^(opposite|different platforms|different word order|different symbols|different case or spelling)/.test(b));
   const score = Math.round((hard ? raw * BLOCKER_PENALTY : raw) * 1000) / 1000;
   // Automatic only for the same sentence (identityKey); every other pair is for a person or agent to judge.
   const key = identityKey(textA);

@@ -29,17 +29,21 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    \`cat <<'FIXLEDGER_EOF' | fixledger add -\` ... \`FIXLEDGER_EOF\`. A paste that is byte-identical to one imported earlier the same day is skipped (
    \`add\` says "byte-identical"); anything else is processed, so a list sent again later, with "Still broken:" above
    it, or with ticks changed, records its items as raised again. Use \`--reimport\` only when the user really sent the same text again.
-2. The parser never drops a line it is unsure about. Such a line is added with a "?" and the question
-   "is this a request?" and its original text (a quoted email line, a "works now" note, a short ALL-CAPS
-   line, a chat header, "detail or separate request?" for lines under a request, "a short line above a list"). Greetings, titles, sign-offs and "X works now" lines that slip through are junk:
-   \`fixledger remove FB-031 --reason "not a request"\`. A line that is a request stays:
-   \`fixledger new FB-031\`. Never link or claim junk. \`add\` also lists every skipped line with its reason:
-   read that list once; a request in it should be added by hand. Lines under a confirmation heading ("Fixed:",
-   "Done", "Working now:", "Sorted") and ~~struck-through~~ lines are never items, re-raises or regressions: \`add\`
-   lists them as "confirmed working" with the matching item id, and no status changes. \`remove\` refuses an item that has detail
-   lines (sub-items) unless you pass \`--force\`: read them first, because they can be requests. A numbered
-   section is a tag only when each line under it is a full request; a line that reads as a request is never turned
-   into a tag.
+2. Nothing the user pasted is dropped without a trace: each line becomes an item (possibly flagged "?"), a repeat of an
+   item, a confirmation note on the item it is about, or an entry under "Lines that did not become items" in
+   LEDGER.md (greetings, headings, separators, chat system lines such as "You sent" or "Liked a message", sign-offs,
+   table header rows). \`add\` also prints each skipped line with its reason: read that list once; a request in it
+   should be added by hand. A line is an unflagged item only when it clearly reads as a request or a problem. A name,
+   a title, a reply, a bare remark or a short phrase with no verb in it is added with a "?" and the question "is this a
+   request?" with its original text. Such lines that are junk: \`fixledger remove FB-031 --reason "not a request"\`; a line
+   that is a request stays: \`fixledger new FB-031\`. Never link or claim junk. \`--owner <name>\` (or "owner" in
+   config.json) skips chat lines sent by the list owner. A line is taken as a confirmation ("works now", praise, a line
+   under "Fixed:" or "Done", a struck-through line) only when it has no sign of a problem: any negation, "now",
+   "still", "again", "twice", "wrong", "broken", "bug", "error", "crash", "missing", a count with "x" or "times", a
+   question mark or a request verb makes it a request or a flagged item instead. A confirmation is written to the
+   history of the item it matches, with the line as typed, and no status changes; \`remove\` refuses an item that has
+   detail lines (sub-items) unless you pass \`--force\`: read them first, because they can be requests. A numbered section
+   is a tag only when each line under it is a full request; a line that reads as a request is never turned into a tag.
 3. Triage BEFORE you work on anything. Run \`fixledger triage --format compact\`: one line per pending
    item with its candidates, their status and what is doubtful about them. Write one decision per line
    to a file and apply them together with \`fixledger triage --decide <file>\`:
@@ -53,15 +57,20 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    "make the font bigger" (it is not a repeat of it; the label is on the new line only), and "list item" is not "list". "shares only: word" means weak evidence. If the right
    item is not listed, run \`fixledger triage --more\` and \`fixledger list\` before choosing "new". Do not
    start work while \`fixledger triage\` lists items. A duplicate you spot later can still be merged with
-   \`fixledger link\`. Only the same sentence is merged automatically: the same words in the same order, ignoring
-   case, spacing, accents and plain punctuation (. , ; : ! ? quotes). Every symbol, emoji, digit and currency sign
-   counts, so "+" and "-", a thumbs-up and a thumbs-down, "10%" and "£10" are different requests, and the same
-   line under a different heading ("iPhone" and "Android") is a different request too (candidates say "same text,
-   different section"). Every other plausible repeat is added with a "?" and candidates for you to decide.
-   A line of praise about a verified item ("dark mode 😍😍", "paid ✅") is listed as "confirmed working"; if one
-   is added as an item instead, remove it, and never link it: \`link\` onto a verified item marks it regressed.
-   If a merge was wrong (by \`add\` or \`link\`), undo it: \`fixledger split FB-007 "<the merged wording>"\` makes
-   that wording its own item again, restores FB-007, and later pastes of it will not merge into FB-007.
+   \`fixledger link\`. Only the same sentence is merged automatically: byte-identical after trimming the line and a
+   leading list marker (- * • 1.), and under the same section context (the same place headings; generic headings such as
+   "Still broken" do not count, and a short line above a list that the parser flagged as a probable heading does). Nothing
+   is folded: case, punctuation, accents, spacing, symbols, emoji and digits all count, so "the ? icon" and "the ! icon",
+   "To Buy" and "To buy", "+" and "-", and "10%" and "£10" are different requests. The same line under a different
+   heading ("iPhone" and "Android"), or under none, is a candidate that says "same text, different section". Every
+   other plausible repeat is added with a "?" and candidates for you to decide, so expect a lot of triage: that is by design.
+   \`verify --ci\` fails while any item waits for triage. A line of praise that is added as an item instead of a
+   confirmation note: remove it, and never link it, because \`link\` onto a verified item marks it regressed. If a merge was wrong (by \`add\` or \`link\`),
+   undo it: \`fixledger show FB-007\` numbers each repeat (#3), then \`fixledger split FB-007 --event 3\`. \`link\` prints that
+   command for you; never type pasted text into a shell command. Split makes that wording an item of its own, tagged
+   only with the headings it was raised under, and puts FB-007 back exactly as it was before that repeat (a verified item
+   stays verified, with its check) unless a later claim or repeat changed it. The two items are then marked as different
+   requests: neither's wording is merged into the other automatically, they only appear as triage candidates.
 4. Reversals and withdrawals. If the user asks for the opposite of something already tracked ("remove
    the round-end sound" after "add a round-end sound"), the old item would fail on every build once you
    implement it. Record it: \`fixledger supersede FB-050 FB-026\` (FB-050 is the new request). If the user
