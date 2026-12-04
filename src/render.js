@@ -81,7 +81,7 @@ export function renderLedgerMd(doc) {
     for (const imp of left) {
       lines.push(`- ${imp.source} (${imp.lines ?? '?'} lines)`);
       for (const h of imp.headings ?? []) lines.push(`  - line ${h.line}, heading: ${oneLine(h.text)}`);
-      for (const k of imp.skipped ?? []) lines.push(`  - line ${k.line}, ${k.reason}: ${oneLine(k.text)}`);
+      for (const k of imp.skipped ?? []) lines.push(`  - line ${k.line}, ${k.reason}: ${oneLine(k.text)}${k.truncated ? ` [cut: the line is ${k.length} characters, sha256 ${String(k.sha256).slice(0, 12)}]` : ''}`);
     }
     lines.push('');
   }

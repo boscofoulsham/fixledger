@@ -37,18 +37,22 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    a title, a reply, a bare remark or a short phrase with no verb in it is added with a "?" and the question "is this a
    request?" with its original text. Such lines that are junk: \`fixledger remove FB-031 --reason "not a request"\`; a line
    that is a request stays: \`fixledger new FB-031\`. Never link or claim junk. \`--owner <name>\` (or "owner" in
-   config.json) skips chat lines sent by the list owner (WhatsApp, \`[hh:mm] name: text\`, or the header line above a message
-   in Teams, Slack and Discord; the name must match exactly). One gate decides every line that would stop being an item
-   (a confirmation under any heading, a sign-off, a greeting, a title, a heading, the owner's reply): if it has a sign of a
-   problem, or it ends with thanks or cheers after a sentence that reads as a problem ("The logo is blurry, thanks"),
-   it stays an item, flagged at most. Never \`remove\` an item that has such a sign in it unless a person says it is not a
+   config.json) skips the acknowledgements the list owner sent in a chat ("thanks", "on it", "fixed in build 14"; WhatsApp,
+   \`[hh:mm] name: text\`, or the header line above a message in Teams, Slack and Discord; the name must match exactly), up to
+   the next line that looks like any header, recognised or not, or a blank line; any other line from the owner is an item
+   flagged "from the list owner — request?". One gate decides every line that would stop being an item (a confirmation under
+   any heading, a sign-off, a greeting, a title, a heading, the owner's reply): a line stops being an item only when the
+   whole line matches a narrow shape for its class and nothing is left over; a title is "<App> build 4 feedback" and nothing
+   after it, a heading is a tag only when it is a short noun phrase with no verb or number, and a line with a sign of a
+   problem, or thanks or cheers after a sentence that reads as a problem ("The logo is blurry, thanks"), stays an item,
+   flagged at most. Never \`remove\` an item that has such a sign in it unless a person says it is not a
    request. If every line of a paste is skipped, \`add\` still records them (as typed) and exits 2: read them. A line is taken as a confirmation ("works now", praise, a line
    under "Fixed:" or "Done", a struck-through line) only when it has no sign of a problem: any negation, "now",
    "still", "again", "twice", "wrong", "broken", "bug", "error", "crash", "missing", a count with "x" or "times", a
    question mark or a request verb makes it a request or a flagged item instead. A confirmation is written to the
    history of the item it matches, with the line as typed, and no status changes; \`remove\` refuses an item that has
    detail lines (sub-items) unless you pass \`--force\`: read them first, because they can be requests. A numbered section
-   is a tag only when each line under it is a full request; a line that reads as a request is never turned into a tag.
+   is a tag only when each line under it is a full request; a heading that says something (a verb, a number: "Checkout takes 40 seconds") is an item, and a line that reads as a request is never turned into a tag.
 3. Triage BEFORE you work on anything. Run \`fixledger triage --format compact\`: one line per pending
    item with its candidates, their status and what is doubtful about them. Write one decision per line
    to a file and apply them together with \`fixledger triage --decide <file>\`:

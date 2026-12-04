@@ -225,7 +225,7 @@ describe('architecture: every way a line stops being an item goes through the sa
     assert.ok(p.items[0].unsure);
   });
   test('only lines judged by something other than their words are exempt (separators, headers, system lines, status evidence)', () => {
-    const exempt = ['chat system line', 'reaction count (not a request)', 'chat header (name and time)', 'separator', 'timestamp (not a request)', 'table header row (not a request)', 'status column heading (not a request)', 'no text', 'confirmation (struck through)', 'confirmation (closed row of a table)'];
+    const exempt = ['chat system line', 'reaction count (not a request)', 'chat header (name and time)', 'separator', 'timestamp (not a request)', 'table header row (not a request)', 'status column heading (not a request)', 'no text', 'confirmation (struck through)', 'closed row of a table (Status: Done)'];
     for (const r of exempt) assert.equal(skipClass(r), null, r);
     for (const r of ['sign-off', 'greeting', 'intro', 'chatter', 'closing', 'filler', 'confirmation', 'confirmed working (under "Fixed")', 'confirmation (ticked)', 'a reply from the list owner (Dana), not a request', 'confirmation heading (x)']) assert.notEqual(skipClass(r), null, r);
   });

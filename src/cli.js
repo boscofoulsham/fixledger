@@ -534,7 +534,7 @@ async function cmdAdd(args, ctx) {
   const dry = Boolean(values['dry-run']);
   const explicit = values.source?.trim();
   let source = explicit || defaultSource;
-  const confirmedLines = parsed.skipped.filter((x) => x.confirmed).map((x) => ({ line: x.line, text: x.subject ?? x.text, raw: x.raw }));
+  const confirmedLines = parsed.skipped.filter((x) => x.confirmed).map((x) => ({ line: x.line, text: x.subject ?? x.text, raw: x.raw, ...(/^closed row/.test(x.reason) ? { closed: true } : {}) }));
   const opts = { source, at, autoThreshold: threshold, triageThreshold: TRIAGE_THRESHOLD, dryRun: dry, extraTags: values.tag, reimport: Boolean(values.reimport), rawText: text, confirmed: confirmedLines, trace: { lineCount: parsed.lineCount, skipped: parsed.skipped, headings: parsed.headings } };
 
   const run = (doc) => {
@@ -578,13 +578,15 @@ async function cmdAdd(args, ctx) {
     } else ctx.out(`  = ${o.message}: ${truncate(p.text, 70)}`);
   });
   const parts = [`${counts.added + counts['needs-triage']} ${dry ? 'to add' : 'added'}`, `${counts['re-raised']} re-raised`];
-  const unsureN = outcomes.filter((o) => o.unsure).length;
+  const unsureN = outcomes.filter((o) => o.unsure && !o.gated).length;
+  const gatedN = outcomes.filter((o) => o.unsure && o.gated).length;
   const likelyN = outcomes.filter((o) => o.likely).length;
-  if (counts['needs-triage'] - unsureN > 0) parts.push(`${counts['needs-triage'] - unsureN} of the new ones need triage${likelyN ? ` (${likelyN} ${likelyN === 1 ? 'looks like a repeat' : 'look like repeats'} of earlier items)` : ''}`);
+  if (counts['needs-triage'] - unsureN - gatedN > 0) parts.push(`${counts['needs-triage'] - unsureN - gatedN} of the new ones need triage${likelyN ? ` (${likelyN} ${likelyN === 1 ? 'looks like a repeat' : 'look like repeats'} of earlier items)` : ''}`);
   if (unsureN) parts.push(`${unsureN} may not be requests at all`);
+  if (gatedN) parts.push(`${gatedN} kept because ${gatedN === 1 ? 'it says' : 'they say'} something (a title, heading, sign-off, confirmation or the owner's line with a problem or a request in it)`);
   if (counts.merged) parts.push(`${counts.merged} merged within the list`);
   const confirmedAll = [
-    ...(result.confirmed ?? []).map((c) => ({ text: c.text, line: c.line, match: c.match })),
+    ...(result.confirmed ?? []).map((c) => ({ text: c.text, line: c.line, match: c.match, closed: c.closed })),
     ...outcomes.filter((o) => o.action === 'confirmed').map((o) => ({ text: o.text, line: undefined, match: { id: o.id, status: o.status } })),
   ];
   const skippedN = parsed.skipped.length + counts.confirmed;
@@ -592,11 +594,11 @@ async function cmdAdd(args, ctx) {
   // What was left out is listed, so a request that was mistaken for chatter can be seen and added by hand.
   for (const c of confirmedAll) {
     const where = c.match ? `${c.match.id}, ${c.match.status}, status unchanged` : 'matches no item';
-    ctx.out(ctx.paint('grey', `  confirmed working (not an item; ${where}): "${truncate(c.text, 70)}"`));
+    ctx.out(ctx.paint('grey', `  ${c.closed ? 'closed row (not an item; the tracker marks it closed' : 'confirmed working (not an item'}; ${where}): "${truncate(c.text, 70)}"`));
   }
   for (const k of parsed.skipped.filter((x) => !x.confirmed)) ctx.out(ctx.paint('grey', `  skipped line ${k.line} (${k.reason}): ${truncate(k.text, 70)}`));
   if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage --format compact" and decide each "?" item before working on any of them.'));
-  if (nothing) throw new UserError(`no feedback items found in ${where}: all ${plural(parsed.lineCount, 'line')} were skipped (greetings, headings, separators, sign-offs, chat metadata); they are listed above${dry ? '' : ' and written, as typed, to the import record (LEDGER.md, "Lines that did not become items")'}. If one of them is a request, add it again as its own line.`);
+  if (nothing) throw new UserError(`no feedback items found in ${where}: all ${plural(parsed.lineCount, 'line')} were skipped (greetings, headings, separators, sign-offs, chat metadata${parsed.skipped.some((k) => /list owner/.test(k.reason)) ? ", the list owner's acknowledgements" : ''}); they are listed above${dry ? '' : ' and written, as typed, to the import record (LEDGER.md, "Lines that did not become items")'}. If one of them is a request, add it again as its own line.`);
   return 0;
 }
 
@@ -611,7 +613,8 @@ function triageHints(item, candidates, ctx, more) {
   const out = [];
   const opposite = candidates.find((c) => /possible (?:over-correction\/)?opposite/.test(c.why ?? ''));
   const withdrawal = WITHDRAWAL.test(item.text);
-  const complaint = complaintShape(item.text);
+  // a line the gate kept (it says something) is never offered for removal, whatever complaintShape thinks of its words
+  const complaint = item.triage?.gated === true || complaintShape(item.text);
   if (unsure) {
     out.push(`    a request, keep it:    fixledger new ${item.id}`);
     if (!complaint) out.push(`    not a request:         fixledger remove ${item.id} --reason "..."`);
@@ -862,7 +865,7 @@ async function cmdShow(args, ctx) {
   ctx.out(`  ${item.text}`);
   for (const d of item.detail) ctx.out(`    - ${d}`);
   ctx.out(`source: ${item.source}   created: ${item.created}   raised: ${item.raised}x${item.tags.length ? `   tags: ${item.tags.join(', ')}` : ''}`);
-  if (item.triage?.unsure) ctx.out(`needs triage: is this a request? (${item.triage.unsure}). Original line: ${JSON.stringify(item.triage.original ?? item.text)}. "fixledger new ${item.id}" keeps it${complaintShape(item.text) ? '. It has a sign of a problem in it: do not remove it unless a person has read it and says it is not a request' : `, "fixledger remove ${item.id}" deletes it`}.`);
+  if (item.triage?.unsure) ctx.out(`needs triage: is this a request? (${item.triage.unsure}). Original line: ${JSON.stringify(item.triage.original ?? item.text)}. "fixledger new ${item.id}" keeps it${item.triage.gated === true || complaintShape(item.text) ? '. It has a sign of a problem in it: do not remove it unless a person has read it and says it is not a request' : `, "fixledger remove ${item.id}" deletes it`}.`);
   else if (item.triage) ctx.out(`needs triage: possibly a re-raise of ${item.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}. See "fixledger triage".`);
   if (item.aliases?.length) ctx.out(`also phrased as: ${item.aliases.map((a) => JSON.stringify(a)).join('; ')}`);
   if (item.reported) ctx.out('note: reported broken by the user after it was verified. Run "fixledger verify": a failing check confirms the regression; a passing one means the check may be testing the wrong thing.');

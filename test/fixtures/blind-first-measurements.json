@@ -18,6 +18,12 @@
       "items": 45, "requestLines": 42, "repeats": 8, "recallMerged": 0, "recallListed": 6,
       "silentDuplicates": 1, "autoCorrect": 0, "falseAutoMerges": 0, "falseAutoMergeNote": "",
       "triage": 26, "requestsFlagged": 8, "junkUnflagged": 7, "requestsLost": 11, "requestsMergedAway": 0
+    },
+    {
+      "id": "blind4", "label": "Blind set 4", "lists": "2 apps x 3 builds", "commit": "7dc8951", "dir": "r9b",
+      "items": 44, "requestLines": 36, "repeats": 14, "recallMerged": 0, "recallListed": 13,
+      "silentDuplicates": 0, "autoCorrect": 0, "falseAutoMerges": 0, "falseAutoMergeNote": "",
+      "triage": 32, "requestsFlagged": 10, "junkUnflagged": 0, "requestsLost": 4, "requestsMergedAway": 0
     }
   ]
 }

@@ -185,8 +185,8 @@ describe('parser: M2 headings and chat lines (reviewer repros)', () => {
     assert.deepEqual(plain.slice(1).map((i) => i.tags), [['stats-page'], ['stats-page']]);
   });
   test('a heading resets the previous heading (items are not tagged with the section before)', () => {
-    const items = parseFeedback('## Settings\n- a toggle is broken\nGeneral:\n- fonts are small').items;
-    assert.deepEqual(items.map((i) => i.tags), [['settings'], ['general']]);
+    const items = parseFeedback('## Settings\n- a toggle is broken\nDisplay:\n- fonts are small').items;
+    assert.deepEqual(items.map((i) => i.tags), [['settings'], ['display']]);
   });
   test('"Feedback - build 3 (tested on Zpix 7 + iPhone)" and "ok round 4. mostly the same annoying stuff tbh" are not items', () => {
     const a = parseFeedback('Feedback - build 3 (tested on Zpix 7 + iPhone)\n- real request one');
@@ -194,6 +194,12 @@ describe('parser: M2 headings and chat lines (reviewer repros)', () => {
     const b = parseFeedback('ok round 4. mostly the same annoying stuff tbh\n- real request two');
     assert.deepEqual(b.items.map((i) => i.text), ['real request two']);
     assert.ok(['chatter', 'intro'].includes(b.skipped[0].reason));
+    // text after "round 4." that says something is kept and flagged, never skipped
+    const d = parseFeedback('ok round 4. the search is broken on iPad\n- real request two');
+    assert.ok(d.items.some((i) => /search is broken/.test(i.text)));
+    const c = parseFeedback('ok round 4 notes\n- real request three');
+    assert.deepEqual(c.items.map((i) => i.text), ['real request three']);
+    assert.ok(['chatter', 'intro'].includes(c.skipped[0].reason));
   });
   test('emoji-prefixed sections, emoji bullets, "N - " and "#N" markers', () => {
     const r = parseFeedback('Few things after testing v0.4 on my phone 👇\n\n🐛 BUGS\n👉 Login with Glint spins forever\n✅ Signup flow works now, nice\n\nUI\n1 - Make the logo smaller\n#3 The empty state is blank');

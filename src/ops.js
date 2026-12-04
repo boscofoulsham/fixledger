@@ -16,7 +16,12 @@ import { UserError, ordinal } from './util.js';
 export function getItem(doc, idInput) {
   const id = normaliseId(idInput);
   const item = doc.items.find((i) => i.id === id);
-  if (!item) throw new UserError(`no item ${id} in the ledger (see "fixledger list")`);
+  if (!item) {
+    // an id that was linked, removed or split away is not lost: say where it went
+    const gone = (doc.removed ?? []).filter((r) => r.id === id).at(-1);
+    const back = gone?.restoredAs ? `; split later, it came back as ${gone.restoredAs}` : '';
+    throw new UserError(`no item ${id} in the ledger${gone ? ` (it was removed: ${gone.reason}${back}; see "removed" in ledger.json)` : ' (see "fixledger list")'}`);
+  }
   return item;
 }
 
@@ -27,6 +32,11 @@ function log(item, entry) {
 
 /** How much of a pasted line the ledger keeps in a note or a trace entry: all of any real line (a limit only against abuse). */
 export const RAW_MAX = 20000;
+/** A skipped line as stored: in full up to RAW_MAX characters; a longer one is cut and says so (with its length and SHA-256), so a cut line is never mistaken for a whole one. @param {string} text */
+export function clip(text) {
+  if (text.length <= RAW_MAX) return { text };
+  return { text: text.slice(0, RAW_MAX), truncated: true, length: text.length, sha256: createHash('sha256').update(text).digest('hex') };
+}
 
 /**
  * Everything about an item that a command can change, as it was before the command. Every event that changes an item
@@ -200,8 +210,8 @@ export function addItems(doc, parsed, opts) {
   confirmed.forEach((c, k) => {
     const item = c.match ? work.items.find((i) => i.id === c.match.id) : null;
     const typed = opts.confirmed?.[k]?.raw ?? c.text;
-    if (item) noteConfirmation(item, { at: opts.at, source: opts.source, line: c.line, raw: typed, why: 'confirmation line' });
-    else unmatchedConfirmations.push({ line: c.line, text: typed, reason: 'confirmation that matches no item' });
+    if (item) noteConfirmation(item, { at: opts.at, source: opts.source, line: c.line, raw: typed, why: opts.confirmed?.[k]?.closed ? 'closed row of a table' : 'confirmation line' });
+    else unmatchedConfirmations.push({ line: c.line, text: typed, reason: opts.confirmed?.[k]?.closed ? 'closed row of a table that matches no item' : 'confirmation that matches no item' });
   });
   const weights = buildWeights([...work.items.map((i) => i.text), ...parsed.map((p) => p.text)]);
   const index = new CandidateIndex(work.items);
@@ -315,7 +325,7 @@ export function addItems(doc, parsed, opts) {
       raised: 1,
       history: [{ at: opts.at, event: 'added', source: opts.source, ...(p.line ? { line: p.line } : {}), ...(p.raw ? { raw: p.raw.slice(0, RAW_MAX) } : {}) }],
     };
-    if (candidates.length || p.unsure) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, why: whyOf(c) })), ...(p.unsure ? { unsure: p.unsure, original: p.original ?? p.text } : {}) };
+    if (candidates.length || p.unsure) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, why: whyOf(c) })), ...(p.unsure ? { unsure: p.unsure, original: p.original ?? p.text, ...(p.gated ? { gated: true } : {}) } : {}) };
     work.items.push(item);
     index.add(item);
     if (candidates.length || p.unsure) {
@@ -324,6 +334,7 @@ export function addItems(doc, parsed, opts) {
       out.push({
         action: 'needs-triage',
         ...(p.unsure ? { unsure: p.unsure } : {}),
+        ...(p.gated ? { gated: true } : {}),
         ...(likely ? { likely } : {}),
         id,
         text: p.text,
@@ -342,7 +353,7 @@ export function addItems(doc, parsed, opts) {
       items: parsed.length,
       ...(t ? { lines: t.lineCount } : {}),
       ...(t?.headings?.length ? { headings: t.headings.map((h) => ({ line: h.line, text: h.text.slice(0, RAW_MAX) })) } : {}),
-      ...(t || unmatchedConfirmations.length ? { skipped: [...(t?.skipped ?? []).filter((k) => !k.confirmed).map((k) => ({ line: k.line, text: (k.raw ?? k.text).slice(0, RAW_MAX), reason: k.reason })), ...unmatchedConfirmations.map((k) => ({ ...k, text: k.text.slice(0, RAW_MAX) }))] } : {}),
+      ...(t || unmatchedConfirmations.length ? { skipped: [...(t?.skipped ?? []).filter((k) => !k.confirmed).map((k) => ({ line: k.line, ...clip(k.raw ?? k.text), reason: k.reason })), ...unmatchedConfirmations.map((k) => ({ line: k.line, ...clip(k.text), reason: k.reason }))] } : {}),
     });
   }
   return { outcomes: out, hash, duplicateOf: null, confirmed };
@@ -370,7 +381,7 @@ export function confirmSubject(text) {
 /**
  * Lines the user confirmed as working (a "Fixed:" section, a struck-through or ticked line): each is matched
  * against the ledger for display only. Nothing is re-raised and no status changes.
- * @param {any} doc @param {{line: number, text: string}[]} lines
+ * @param {any} doc @param {{line: number, text: string, closed?: boolean}[]} lines
  */
 export function matchConfirmations(doc, lines) {
   if (lines.length === 0) return [];
@@ -379,7 +390,7 @@ export function matchConfirmations(doc, lines) {
   return lines.map((l) => {
     const subject = confirmSubject(l.text);
     const top = rankCandidates(subject, index.query(subject, NEAR_LIMIT), { weights, minScore: 0.5, limit: 1 })[0];
-    return { line: l.line, text: l.text, match: top ? { id: top.item.id, status: top.item.status, score: top.score } : null };
+    return { line: l.line, text: l.text, ...(l.closed ? { closed: true } : {}), match: top ? { id: top.item.id, status: top.item.status, score: top.score } : null };
   });
 }
 
@@ -547,6 +558,8 @@ export function splitItem(doc, idInput, line, at, opts = {}) {
         history: [{ at, event: 'added', source: ev?.source ?? item.source, ...(ev?.raw ? { raw: ev.raw } : {}), note: `split from ${item.id}: a different request` }],
       };
   delete fresh.triage;
+  // the id the linked item had is not lost: its entry in `removed` says where it came back
+  if (linked) for (const r of doc.removed ?? []) if (r.id === linked.id && !r.restoredAs) r.restoredAs = fresh.id;
   item.notSame = [...new Set([...(item.notSame ?? []), key])].filter((k) => k !== identityKey(item.text));
   doc.items.push(fresh);
   log(item, { at, event: 'split', before, note: `"${text}" split off as ${fresh.id}`.slice(0, 300) });

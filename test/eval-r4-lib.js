@@ -34,7 +34,7 @@ export function readR4(name, dir = DIR) {
   const raw = fs.readFileSync(`${dir}${name}.spec`, 'utf8').replace(/\n$/, '').split('\n');
   const lines = raw.map((l) => {
     const i = l.lastIndexOf('  ## ');
-    const label = i >= 0 ? l.slice(i + 5).trim() : '?';
+    const label = i >= 0 ? l.slice(i + 5).trim().replace(/@e$/, '') : '?';
     const [kind, rest] = label.split(':');
     let key = rest;
     let old;
@@ -57,12 +57,15 @@ export function evaluateR4(o = {}) {
   };
   for (const app of o.apps ?? APPS_R4) {
     const doc = emptyLedger();
+    // <app>.config.json next to the specs may name the list owner (the CLI reads the same file)
+    const cfgPath = `${dir}${app}.config.json`;
+    const owner = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')).owner : undefined;
     /** @type {Map<string, Set<string>>} */
     const keyIds = new Map();
     for (const b of [1, 2, 3]) {
       const name = `${app}${b}`;
       const { text, lines } = readR4(name, dir);
-      const parsed = parseFeedback(text);
+      const parsed = parseFeedback(text, owner ? { owner } : {});
       const at = `2026-12-0${b}T10:00:00Z`;
       const { outcomes } = addItems(doc, parsed.items, { source: `${name}.txt`, at, rawText: text, ...o.opts });
       const byLine = new Map(parsed.items.map((p, i) => [p.line, { p, out: outcomes[i] }]));
@@ -219,4 +222,20 @@ export function evaluateR8(o = {}) {
 /** The round 8 blind set (sk, mb). */
 export function evaluateBlind8(o = {}) {
   return evaluateR4({ apps: APPS_BLIND8, dir: DIR_BLIND8, ...o });
+}
+
+// the round 9 reviewer lists (lc, gr, sm; lc and gr name a list owner) and the round 9 blind set (tk, ls), written and measured once before the round 9 changes
+export const DIR_R9 = fileURLToPath(new URL('./fixtures/r9/specs/', import.meta.url));
+export const APPS_R9 = ['lc', 'gr', 'sm'];
+export const DIR_BLIND9 = fileURLToPath(new URL('./fixtures/r9b/specs/', import.meta.url));
+export const APPS_BLIND9 = ['tk', 'ls'];
+
+/** The round 9 reviewer lists (lc, gr, sm). */
+export function evaluateR9(o = {}) {
+  return evaluateR4({ apps: APPS_R9, dir: DIR_R9, ...o });
+}
+
+/** The round 9 blind set (tk, ls). */
+export function evaluateBlind9(o = {}) {
+  return evaluateR4({ apps: APPS_BLIND9, dir: DIR_BLIND9, ...o });
 }
