@@ -226,13 +226,15 @@ export function addItems(doc, parsed, opts) {
   for (const p of parsed) {
     const tags = [...new Set([...p.tags, ...(opts.extraTags ?? [])])];
     const near = index.query(p.text, NEAR_LIMIT);
-    // A line under a bare "Done" or "Sorted" heading confirms an item that is already tracked; it never changes a status.
-    // If it matches nothing it stays an ordinary, flagged item: it may be a request.
-    if (p.confirmUnder && !problemSignal(p.text, { allowNow: true })) {
-      const hit = rankCandidates(confirmSubject(p.text), near.filter((i) => !batchIds.has(i.id)), { weights, minScore: 0.5, limit: 1 })[0];
-      if (hit) {
-        noteConfirmation(hit.item, { at: opts.at, source: opts.source, line: p.line, raw: p.raw ?? p.original ?? p.text, why: `under "${p.confirmUnder}"` });
-        out.push({ action: 'confirmed', id: hit.item.id, text: p.text, score: hit.score, status: hit.item.status, message: `${hit.item.id} confirmed working by the user (under "${p.confirmUnder}"); no status change` });
+    // A line under "Fixed:", "Done" or a tick heading is a confirmation only when it is the same sentence as an item that is
+    // already tracked (or one of its aliases; case and a trailing "." or emoji do not matter) and nothing else is in it. It
+    // never changes a status. Every other line stays an ordinary item, flagged: it may be a problem that is still open.
+    if (p.confirmUnder) {
+      const wants = confirmKeys(p.text);
+      const item = wants.length ? work.items.find((i) => !batchIds.has(i.id) && [i.text, ...(i.aliases ?? [])].some((t) => wants.includes(confirmKey(t)))) : null;
+      if (item) {
+        noteConfirmation(item, { at: opts.at, source: opts.source, line: p.line, raw: p.raw ?? p.original ?? p.text, why: `under "${p.confirmUnder}"` });
+        out.push({ action: 'confirmed', id: item.id, text: p.text, score: 1, status: item.status, message: `${item.id} confirmed working by the user (under "${p.confirmUnder}", the same wording); no status change` });
         continue;
       }
     }
@@ -365,6 +367,24 @@ export function addItems(doc, parsed, opts) {
  */
 function noteConfirmation(item, m) {
   log(item, { at: m.at, event: 'confirmed', source: m.source, note: `${m.why}${m.line ? ` (line ${m.line})` : ''}: ${m.raw}`.slice(0, RAW_MAX) });
+}
+
+/** A sentence with the list marker, trailing punctuation and emoji taken off, in lower case. */
+export function confirmKey(text) {
+  // a confirmation is a short line; a long one is never folded (and never costs regex time)
+  if (String(text).length > 400) return '';
+  return identityKey(String(text))
+    .replace(/^\[[ xX✓✔]\]\s+/, '')
+    .replace(/(?:[\s.,;:!?…✓✔☑✅]|\uFE0F|\u200D|\p{Extended_Pictographic})+$/gu, '')
+    .trim()
+    .toLowerCase();
+}
+
+/** The folded line, and the same with a closing "works now" / "fixed" taken off ("Login works now" is a reply to "Login"). */
+export function confirmKeys(text) {
+  const k = confirmKey(text);
+  const bare = k.replace(/\s+(?:is |are |now )*(?:works?|working|fixed|done|sorted|resolved)(?:\s+(?:now|too|already|properly|fine))?$/, '').trim();
+  return [...new Set([k, bare])].filter(Boolean);
 }
 
 /** The thing a confirmation line is about: "login works now" -> "login". */

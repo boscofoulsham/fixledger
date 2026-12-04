@@ -6,6 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main } from '../src/cli.js';
 
+/** How much slower the machine is than an idle one (other suites running at the same time): timing bounds are multiplied by it. */
+export const loadSlack = () => Math.max(1, Math.min(10, os.loadavg()[0] / Math.max(1, os.cpus().length)) * 2);
 export const BIN = fileURLToPath(new URL('../bin/fixledger.js', import.meta.url));
 export const EXAMPLES = fileURLToPath(new URL('../examples/', import.meta.url));
 

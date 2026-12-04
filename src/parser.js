@@ -16,7 +16,7 @@
 //                  as confirmations (they are not requests)
 //   markers        also: an emoji bullet, "1 - text", "#3 Text" (capital letter after #N)
 
-import { contentSigns, isHeadingShape, isNounPhrase, isOwnerAck, wordsOf } from './shapes.js';
+import { contentSigns, isHeadingShape, isNounPhrase, isOwnerAck, isTitleShape, wordsOf } from './shapes.js';
 
 const ZERO_WIDTH = /[\u200B-\u200F\u2060\uFEFF]/g;
 const ODD_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
@@ -253,7 +253,7 @@ function labelRemainder(t) {
     .join(' ');
 }
 // Headings that only say where an item stands ("Still broken", "Not working", "Other"): they name no part of the app, so they are not tags.
-const STATUS_HEADING_WORDS = new Set('still broken not working open outstanding remaining yet to do todo again regressions regression the my a few'.split(' '));
+const STATUS_HEADING_WORDS = new Set('still broken not working open outstanding remaining yet to do todo again regressions regression the my a few fixed problems problem issues issue known things other others left unfixed unresolved pending more'.split(' '));
 /** A heading made only of status words ("Still broken:", "Other") is not a tag. @param {string} t */
 function genericTitle(t) {
   const w = wordsOf(t);
@@ -342,7 +342,7 @@ export function gate(text, cls) {
 export function complaintShape(t) {
   return problemSignal(t) || PARTIAL_HEAD.test(t) || (closerRest(t) !== trimTail(t.trim()) && gate(t, 'closer') !== null);
 }
-const STRUCTURAL_REASON = /^(?:intro \(an email quote header\)|chat system line|reaction count|chat header|separator|timestamp|reaction or read receipt|link only|comment pane label|html tag line|attachment file name|table header row|status column heading|no text)/;
+const STRUCTURAL_REASON = /^(?:form row with no free-text answer|feedback metadata line|quoted email content|email header|intro \(an email quote header\)|chat system line|reaction count|chat header|separator|timestamp|reaction or read receipt|link only|comment pane label|html tag line|attachment file name|table header row|status column heading|no text)/;
 const EVIDENCE_REASON = /^(?:confirmation \(struck through\)|closed row of a table)/;
 /**
  * Which gate a skip reason must pass. null: the line is not judged by its words (a separator, a timestamp, a chat
@@ -369,6 +369,8 @@ const CHAT_PHRASES = [/^(?:oh\s+)?wait[, ]+(?:one|just|another)\s+(?:more|thing)
  * @returns {{reason: string, risky: boolean}|null} risky: it looks like chat but also says something
  *   that could be a request, so it must not be dropped
  */
+// "New beta feedback - Kettlebook 1.2 (31)": the header of a TestFlight feedback mail
+const TESTFLIGHT_TITLE = /^(?:new )?(?:beta )?feedback(?: received)?\s*[-–—:]\s*[\p{L}\p{N} ]{1,30}\s+v?\d+(?:\.\d+)+(?:\s*\(\d+\))?$/iu;
 function classifyNoiseRaw(line, afterSignoff) {
   const t = line.trim();
   if (t.length > 200) return null; // long lines are never filler (and are not worth regex time)
@@ -380,6 +382,7 @@ function classifyNoiseRaw(line, afterSignoff) {
   const loose = (reason, s = sig) => ({ reason, risky: s });
   if (words <= 14 && (THATS_ALL.test(plain) || THATS_ALL_TAIL.test(plain)) && !RESIDUAL.test(plain.replace(THATS_ALL, ''))) return { reason: 'sign-off', risky: false };
   if (words <= 14 && TITLE_BUILD2.test(plain)) return loose('intro');
+  if (words <= 10 && TESTFLIGHT_TITLE.test(plain)) return loose('intro');
   if (words <= 12 && SIGNOFF_DASH.test(plain)) return { reason: 'sign-off', risky: false };
   if (words <= 12 && CLOSER_TAIL.test(plain)) return loose('sign-off', RESIDUAL.test(plain.replace(CLOSER_TAIL, '')) || sig || gate(plain, 'closer') !== null);
   if (words <= 4 && SIGNATURE.test(t)) return { reason: 'sign-off', risky: false };
@@ -461,12 +464,12 @@ const WA_ANDROID = /^\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4},?\s+\d{1,2}:\d{2}(?::\d{2})
 // on a dated line with no "Name:" they are the app talking, never a tester.
 const WA_NAME = "(?:you|[\\p{L}\\p{N}'’.+ -]{1,40})";
 const WA_GROUP_SYSTEM = new RegExp(
-  `^(?:${WA_NAME} created (?:group|this group)\\b[^:]{0,80}|${WA_NAME} created group ["“].{1,80}["”]|${WA_NAME} added ${WA_NAME}(?:, ${WA_NAME})*(?: and \\d+ others?| and ${WA_NAME})?|${WA_NAME} removed ${WA_NAME}|${WA_NAME} left|${WA_NAME} joined(?: using (?:this|a) group'?s? (?:invite )?link)?|${WA_NAME} changed the subject from ["“].{0,80}["”] to ["“].{0,80}["”]|${WA_NAME} changed (?:this group's|the group's) (?:icon|description|settings|name)|${WA_NAME} changed the group (?:description|icon|name|settings)|${WA_NAME} deleted (?:this group's icon|the group icon)|${WA_NAME} changed their phone number to .{1,30}|(?:your security code with ${WA_NAME} changed|${WA_NAME}'s security code changed)\\.?(?: tap to learn more\\.?)?|messages (?:and calls )?are end-to-end encrypted\\b.{0,120}|you(?:'re| are) now an admin|${WA_NAME} (?:is|was) now an admin)\\.?$`,
+  `^(?:${WA_NAME} created (?:group|this group)\\b[^:]{0,80}|${WA_NAME} created group ["“].{1,80}["”]|${WA_NAME} added ${WA_NAME}(?:, ${WA_NAME})*(?: and \\d+ others?| and ${WA_NAME})?|${WA_NAME} removed ${WA_NAME}|${WA_NAME} left|${WA_NAME} joined(?: using (?:this|a) group'?s? (?:invite )?link)?|${WA_NAME} changed the subject from ["“].{0,80}["”] to ["“].{0,80}["”]|${WA_NAME} changed (?:this group's|the group's) (?:icon|description|settings|name)|${WA_NAME} changed the group (?:description|icon|name|settings)|${WA_NAME} deleted (?:this group's icon|the group icon)|${WA_NAME} changed their phone number to .{1,30}|${WA_NAME} hat (?:die Gruppe .{1,80} erstellt|die Gruppe verlassen|.{1,60} (?:hinzugefügt|entfernt)|dich hinzugefügt)|${WA_NAME} (?:añadió a .{1,60}|creó el grupo .{1,80}|salió del grupo|eliminó a .{1,60}|te añadió)|${WA_NAME} (?:a ajouté .{1,60}|a créé le groupe .{1,80}|a quitté le groupe|vous a ajouté|a retiré .{1,60})|(?:your security code with ${WA_NAME} changed|${WA_NAME}'s security code changed)\\.?(?: tap to learn more\\.?)?|messages (?:and calls )?are end-to-end encrypted\\b.{0,120}|you(?:'re| are) now an admin|${WA_NAME} (?:is|was) now an admin)\\.?$`,
   'iu',
 );
 const WA_SENDER = /^([^:]{1,40}?):\s*(?=\S|$)/;
 const SYSTEM_LINE =
-  /^(?:<\s*(?:media|image|video|audio|sticker|gif|document|contact card|voice message)s? omitted\s*>|(?:image|video|audio|sticker|gif|document|media) omitted|you sent(?: an? (?:attachment|photo|sticker|gif|message|voice message))?|(?:[\p{L}'’. -]{1,30} )?(?:liked|loved|laughed at|disliked|emphasi[sz]ed|questioned) (?:a|an|the|your) (?:message|photo|reply)\b.*|[\p{L}'’. -]{1,40} reacted (?:with )?\S{1,12}(?: to (?:[“"].{0,80}[”"]|(?:your|a|the|this) (?:message|photo|reply|comment|post)))?|[\p{L}'’. -]{1,40} sent an? (?:attachment|photo|sticker|gif)\.?|active now|replying to @?\p{L}[\p{L}'’.-]*(?: \p{L}[\p{L}'’.-]*){0,2}|liked by [\p{L}'’.@ ,-]{1,60}(?: and \d+ others?)?|(?:[\p{L}'’. -]{1,30} )?(?:liked|loved) a message|typing\.\.\.?|you unsent a message|[\p{L}'’. -]{1,40} unsent a message|<attached:[^>]*>|<this message was edited>|this message was deleted\.?|you deleted this message\.?|messages and calls are end-to-end encrypted\b.*|missed (?:voice|video) call\b.*|\d+ repl(?:y|ies)|(?::[\w+'-]+:\s*\d*\s*)+|(?:\p{Extended_Pictographic}\uFE0F?\s*)+\d*|reply|reply all|edited|forwarded|begin conversation|\[(?:(?:image|photo|picture|video|voice|message|note|audio|file|gif|sticker|document|attachment|contact|location|live|poll|screenshot|recording|call|media|emoji|reaction)\s*){1,3}\]|<(?:(?:image|photo|video|voice|audio|file|gif|sticker|document|attachment|contact|location)\s*){1,3}>|seen|delivered|show more|see more|(?:(?:\p{Extended_Pictographic}\uFE0F?|:[\w+'-]+:)\s*\d*\s*){2,}|(?:[\p{L}'’. -]{1,40} )?pinned (?:a|the) message(?: to this channel)?\.?(?: See all pinned (?:items|messages)\.?)?|[\p{L}'’. -]{1,40} (?:joined|left) the (?:server|channel|group|chat|conversation)\.?|[\p{L}'’. -]{1,40} started a (?:thread|call|huddle)(?: (?:in|lasting|with) [^:]{0,30})?\.?|[\p{L}'’. -]{1,40} changed the (?:group|channel) (?:name|photo|description|icon)(?: (?:to|from) .{0,60})?\.?)$/iu;
+  /^(?:<\s*(?:media|image|video|audio|sticker|gif|document|contact card|voice message)s? omitted\s*>|(?:image|video|audio|sticker|gif|document|media) omitted|you sent(?: an? (?:attachment|photo|sticker|gif|message|voice message))?|(?:[\p{L}'’. -]{1,30} )?(?:liked|loved|laughed at|disliked|emphasi[sz]ed|questioned) (?:a|an|the|your) (?:message|photo|reply)\b.*|[\p{L}'’. -]{1,40} reacted (?:with )?\S{1,12}(?: to (?:[“"].{0,80}[”"]|(?:your|a|the|this) (?:message|photo|reply|comment|post)))?|[\p{L}'’. -]{1,40} sent an? (?:attachment|photo|sticker|gif)\.?|active now|replying to @?\p{L}[\p{L}'’.-]*(?: \p{L}[\p{L}'’.-]*){0,2}|liked by [\p{L}'’.@ ,-]{1,60}(?: and \d+ others?)?|(?:[\p{L}'’. -]{1,30} )?(?:liked|loved) a message|typing\.\.\.?|you unsent a message|[\p{L}'’. -]{1,40} unsent a message|<attached:[^>]*>|<this message was edited>|this message was deleted\.?|you deleted this message\.?|nachrichten und anrufe sind ende-zu-ende-verschlüsselt\b.*|diese nachricht wurde gelöscht\.?|du hast diese nachricht gelöscht\.?|(?:los )?mensajes y (?:las )?llamadas están cifrados de extremo a extremo\b.*|se eliminó este mensaje\.?|eliminaste este mensaje\.?|les messages et les appels sont chiffrés de bout en bout\b.*|ce message a été supprimé\.?|vous avez supprimé ce message\.?|messages and calls are end-to-end encrypted\b.*|missed (?:voice|video) call\b.*|\d+ repl(?:y|ies)|(?::[\w+'-]+:\s*\d*\s*)+|(?:\p{Extended_Pictographic}\uFE0F?\s*)+\d*|reply|reply all|edited|forwarded|begin conversation|\[(?:(?:image|photo|picture|video|voice|message|note|audio|file|gif|sticker|document|attachment|contact|location|live|poll|screenshot|recording|call|media|emoji|reaction)\s*){1,3}\]|<(?:(?:image|photo|video|voice|audio|file|gif|sticker|document|attachment|contact|location)\s*){1,3}>|seen|delivered|show more|see more|(?:(?:\p{Extended_Pictographic}\uFE0F?|:[\w+'-]+:)\s*\d*\s*){2,}|(?:[\p{L}'’. -]{1,40} )?pinned (?:a|the) message(?: to this channel)?\.?(?: See all pinned (?:items|messages)\.?)?|[\p{L}'’. -]{1,40} (?:joined|left) the (?:server|channel|group|chat|conversation)\.?|[\p{L}'’. -]{1,40} started a (?:thread|call|huddle)(?: (?:in|lasting|with) [^:]{0,30})?\.?|[\p{L}'’. -]{1,40} changed the (?:group|channel) (?:name|photo|description|icon)(?: (?:to|from) .{0,60})?\.?)$/iu;
 // Name, then an optional day ("Yesterday", "Mon", "9/12", "9 Dec") and the time: Slack, Teams.
 const HEADER_DAY = '(?:(?:Today|Yesterday|Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*|\\d{1,2}[/.]\\d{1,2}(?:[/.]\\d{2,4})?|\\d{1,2}\\s+[A-Z][a-z]{2,8}),?\\s+';
 const SLACK_HEADER = new RegExp(
@@ -541,18 +544,34 @@ const sameName = (header, owner) => {
 const TAPBACK = /^(?:loved|liked|disliked|laughed at|emphasi[sz]ed|questioned|reacted to)\s+[“"„‘].*[”"’]$|^\S+\s+reacted with\s+\S{1,12}$|^(?:read|delivered|seen)(?:\s+by\s+\p{L}[\p{L}'’.-]*(?:\s+\p{L}[\p{L}'’.-]*){0,2}|\s+(?:at\s+)?(?:\d{1,2}:\d{2}(?::\d{2})?(?:\s?[ap]m)?|today|yesterday)(?:\s+at\s+\d{1,2}:\d{2}(?:\s?[ap]m)?)?)?\.?$/iu;
 const STATUS_WORD = /^(?:to ?do|in progress|in review|in testing|backlog|doing|blocked|on hold|icebox|reopened|re-opened|selected for development)$/i;
 const URL_ONLY = /^<?(?:https?:\/\/|www\.)\S+>?$/i;
-const PANE_LABEL = /^(?:comments?|replies|resolve|resolved|re-?opened?|marked as (?:un)?resolved|assigned to\b.+|unassigned|add a comment|suggested edit|accept suggestion|reject suggestion|show \d+ more repl\w+|\d+ repl(?:y|ies))$/i;
+const PANE_LABEL = /^(?:last reply\b.{0,40}|view thread|reply in thread|view \d+ more repl\w+|also sent to (?:the )?channel|\d+ repl(?:y|ies)(?: last reply\b.{0,40})?|comments?|replies|resolve|resolved|re-?opened?|marked as (?:un)?resolved|assigned to\b.+|unassigned|add a comment|suggested edit|accept suggestion|reject suggestion|show \d+ more repl\w+|\d+ repl(?:y|ies))$/i;
 const HTML_LINE = /^(?:<\/?(?:details|summary|br|hr|p|div|span|img|blockquote|pre|code)\b[^>]*>\s*)+(?:[^<]*<\/(?:summary|details|p|div|span|blockquote|pre|code)>\s*)*$/i;
 const ATTACHMENT = /^[\w ().-]{1,60}\.(?:png|jpe?g|gif|heic|webp|pdf|mov|mp4|m4a|mp3|wav|zip|docx?|xlsx?|csv|txt)$/i;
 const HEADER_WORDS = new Set(
   ('summary title description subject issue issue-key key id status priority assignee reporter type issue-type t created updated labels sprint resolution ' +
     'completed-at created-at last-modified section/column assignee-email task-id card-name list-name card-id closed-at resolved-at updated-at start-date tags notes component components epic epic-link story-points due-date fix-version fix-versions severity owner name state team project cycle estimate points creator completed canceled archived url parent identifier').split(' '),
 );
+// Columns of a form export that are about the person or the device, not free text
+const META_QUESTION = /^(?:e-?mail(?: address)?|your e-?mail(?: address)?|(?:your |full |first |last )?name|phone(?: number)?|mobile|(?:which |what )?(?:device|phone|platform|os|operating system|version|app version|build)\b.*|(?:which|what) (?:screen|page|area|section|part|feature|tab|app|category|topic|type|kind)\b.*|category|area|topic|section|screen|page|type|priority|severity|rating|score|stars|age|country|city|location|consent|opt[- ]?in|ip(?: address)?|(?:user |response |submission )?id|status|how likely\b.*|how would you rate\b.*|would you recommend\b.*|how often\b.*|how many\b.*|are you\b.*|do you\b.*|nps)\??$|\(\s*\d+\s*[-–]\s*\d+\s*\)\s*\??$/i;
+const PRAISE_WORDS = /\b(?:like|love|enjoy|enjoyed|liked|best|good|great|favou?rite|happy|positive|well)\b/i;
+const REQUEST_QUESTION = /\b(?:wrong|fix|change|improve|annoy\w*|problem|issue|bug|missing|add|want|wish|request|suggest|better|dislike|hate|frustrat\w*|confus\w*|trouble|should|would|feedback|anything else|else)\b/i;
+const PRAISE_QUESTION = { test: (h) => PRAISE_WORDS.test(h) && !REQUEST_QUESTION.test(h) };
 const TEXT_COLUMNS = ['summary', 'title', 'subject', 'description', 'name', 'issue', 'card-name'];
 const STATUS_COLUMNS = ['status', 'list-name', 'state'];
 const DONE_DATE_COLUMNS = new Set(['completed', 'completed-at', 'completed-on', 'date-completed', 'closed-at', 'resolved-at']);
 const NOT_FIXED = /\b(?:won'?t (?:do|fix)|wont ?(?:do|fix)|duplicate|cannot reproduce|can'?t reproduce|invalid|not a bug|declined|obsolete|incomplete|cancell?ed|rejected|as designed|works as intended)\b/i;
 const CLOSED_STATUS = /^(?:closed|done|resolved|fixed|released|complete[d]?|verified)(?: ?[-–(].*)?$/i;
+
+// TestFlight and crash-report mails: "Device: iPhone, iOS 18.1", "App Version: 1.2 (31)", "Battery: 64%". Only the whole shape
+// "<known field>: <a short value with nothing in it that sounds like a problem>" counts.
+const META_KEY = /^(?:device(?: model)?|os(?: version)?|ios(?: version)?|android(?: version)?|build(?: number)?|app version|app|version|locale|language|battery(?: level)?|connection|network|timestamp|tester(?: email| name)?|screen ?size|screen ?resolution|carrier|time ?zone|orientation|bundle id|platform|model|manufacturer|free (?:disk|storage|space)|memory|submitted|date)$/i;
+/** @param {string} s */
+function metaField(s) {
+  const m = s.match(/^([A-Za-z][A-Za-z ]{1,24}):\s+(\S.{0,60})$/);
+  if (!m || !META_KEY.test(m[1].trim())) return false;
+  const v = m[2];
+  return v.split(/\s+/).length <= 8 && !problemSignal(v.replace(/\bnow\b/gi, ' ')) && !/[?]/.test(v) && !/[.!]\s+\p{L}/u.test(v) && contentSigns(v, { numbersOk: true }) === null;
+}
 
 /** @param {string} line @param {string} sep */
 function splitCells(line, sep) {
@@ -588,19 +607,21 @@ function tableHeader(line) {
   for (const sep of ['\t', ',']) {
     if (!line.includes(sep)) continue;
     const cells = splitCells(line, sep);
-    // A form export (Glint Forms, Typeform): a timestamp or date column first, questions as the other headings.
+    // A form export (Glint Forms, Typeform): a timestamp or date column first, questions as the other headings. Every
+    // free-text question is a column of text: each answer is a candidate line of its own.
     if (cells.length >= 3 && /^(?:timestamp|date|submitted(?: at)?|submission date|time|created(?: at)?)$/i.test(cells[0].trim()) && cells.every((c) => c.length <= 80)) {
-      let q = cells.findIndex((c, k) => k > 0 && /\b(?:wrong|like|feedback|request|problem|issue|comment|describe|fix|bug|change|suggest|tell us|what)\b/i.test(c));
-      // no question word: the longest heading is usually the free-text question
-      if (q < 0) q = cells.reduce((best, c, k) => (k > 0 && c.length > (cells[best]?.length ?? 0) ? k : best), 1);
-      return { sep, cols: cells.map((c) => c.toLowerCase()), text: q, status: -1 };
+      const free = cells.map((c, k) => k).filter((k) => k > 0 && !META_QUESTION.test(cells[k].trim()));
+      // every column looks like metadata: the longest heading is usually the free-text question
+      if (free.length === 0) free.push(cells.reduce((best, c, k) => (k > 0 && c.length > (cells[best]?.length ?? 0) ? k : best), 1));
+      return { sep, cols: cells.map((c) => c.toLowerCase()), heads: cells, texts: free, text: free[0], status: -1, form: true };
     }
     const cols = cells.map((c) => c.toLowerCase().replace(/\s+/g, '-'));
     if (cols.length < 3 || cols.some((c) => c.length > 24)) continue;
     const known = cols.filter((c) => HEADER_WORDS.has(c)).length;
     if (known < 2 || (known < cols.length * 0.6 && !(known >= 3 && cols.some((c) => TEXT_COLUMNS.includes(c))))) continue;
     const status = [...STATUS_COLUMNS].map((c) => cols.indexOf(c)).find((i) => i >= 0) ?? -1;
-    return { sep, cols, text: cols.findIndex((c) => TEXT_COLUMNS.includes(c)), status, completed: cols.findIndex((c) => DONE_DATE_COLUMNS.has(c)), resolution: cols.indexOf('resolution') };
+    const texts = cols.map((c, k) => k).filter((k) => TEXT_COLUMNS.includes(cols[k]));
+    return { sep, cols, heads: cells, texts, text: texts[0] ?? -1, status, completed: cols.findIndex((c) => DONE_DATE_COLUMNS.has(c)), resolution: cols.indexOf('resolution') };
   }
   return null;
 }
@@ -641,6 +662,7 @@ function classifyMeta(prepped) {
     else if (PANE_LABEL.test(s)) meta[i] = { skip: 'comment pane label (not a request)' };
     else if (HTML_LINE.test(s)) meta[i] = { skip: 'html tag line (not a request)' };
     else if (ATTACHMENT.test(s)) meta[i] = { skip: 'attachment file name (not a request)' };
+    else if (metaField(s)) meta[i] = { skip: 'feedback metadata line (device, build, locale ...; not a request)' };
     else if (STATUS_WORD.test(s)) meta[i] = { status: s };
     if (meta[i]) {
       table = null;
@@ -655,16 +677,24 @@ function classifyMeta(prepped) {
     }
     if (table) {
       const cells = splitCells(rawLine, table.sep);
-      if (cells.length === table.cols.length && table.text >= 0 && cells[table.text]) {
-        const stat = table.status >= 0 ? (cells[table.status] ?? '').trim() : '';
-        const done = table.completed >= 0 ? (cells[table.completed] ?? '').trim() : '';
-        const reso = table.resolution >= 0 ? (cells[table.resolution] ?? '').trim() : '';
-        const byStatus = stat && CLOSED_STATUS.test(stat);
-        const byDate = done && !/^(?:no|false|n\/a|-|0)$/i.test(done);
-        const closed = byStatus ? `Status: ${stat}` : byDate ? `Completed: ${done}` : '';
-        const notFixed = NOT_FIXED.test(`${stat} ${reso}`);
-        meta[i] = { row: { text: cells[table.text], closed, fixed: !notFixed } };
-        continue;
+      if (cells.length === table.cols.length && table.texts.length > 0) {
+        const cands = table.texts.map((k) => ({ text: (cells[k] ?? '').trim(), header: table.heads[k] })).filter((c) => /\p{L}/u.test(c.text));
+        // an empty answer does not end the table; a row with no free-text answer at all has nothing to ask about
+        if (cands.length === 0 && table.form) {
+          meta[i] = { skip: 'form row with no free-text answer (not a request)' };
+          continue;
+        }
+        if (cands.length > 0) {
+          const stat = table.status >= 0 ? (cells[table.status] ?? '').trim() : '';
+          const done = table.completed >= 0 ? (cells[table.completed] ?? '').trim() : '';
+          const reso = table.resolution >= 0 ? (cells[table.resolution] ?? '').trim() : '';
+          const byStatus = stat && CLOSED_STATUS.test(stat);
+          const byDate = done && !/^(?:no|false|n\/a|-|0)$/i.test(done);
+          const closed = byStatus ? `Status: ${stat}` : byDate ? `Completed: ${done}` : '';
+          const notFixed = NOT_FIXED.test(`${stat} ${reso}`);
+          meta[i] = { row: { text: cands[0].text, extra: cands.slice(1), multi: table.texts.length >= 2, form: Boolean(table.form), header: cands[0].header, closed, fixed: !notFixed } };
+          continue;
+        }
       }
       table = null;
     }
@@ -701,7 +731,17 @@ function prepLine(raw) {
   if (wa) {
     s = s.slice(wa[0].length);
     groupSystem = WA_GROUP_SYSTEM.test(s);
-    const who = groupSystem ? null : s.match(WA_SENDER);
+    let who = groupSystem ? null : s.match(WA_SENDER);
+    // WhatsApp starts its own notices with an invisible U+200E. When the group's name is shown as the sender
+    // ("[01/12/2026, 18:40:02] Plotshare testers: ‎Wren created group ..."), the notice is still the app talking.
+    if (who) {
+      const body = clean(s.slice(who[0].length));
+      if (/^[^:]{1,40}:\s*\u200e/.test(r.trim().replace(WA_IOS, '').replace(WA_ANDROID, '')) && (WA_GROUP_SYSTEM.test(body) || SYSTEM_LINE.test(body))) {
+        groupSystem = true;
+        s = body;
+        who = null;
+      }
+    }
     if (who && !SYSTEM_LINE.test(s)) {
       sender = who[0].replace(/:\s*$/, '').trim();
       s = s.slice(who[0].length);
@@ -717,6 +757,8 @@ function prepLine(raw) {
   // "[08:49] Sam Okafor" on a line of its own, above the message, is a chat header; the stamp stays out of the way either way
   const stampedName = stamped && isNameTime(s);
   s = s.replace(TRANSCRIPT_TS, '').replace(/\s+\(edited\)$/i, '').trim();
+  // a mail form's own label ("Comment: Rest countdown beep ...") is not part of what the tester said
+  s = s.replace(/^(?:comments?|feedback|message|description|what happened|tester comments?)\s*:\s+(?=\S)/i, '');
   const system = groupSystem || SYSTEM_LINE.test(s);
   const header = !wa && SLACK_HEADER.test(s);
   const headerOne = !wa && !header && SLACK_HEADER_ONE.test(s);
@@ -744,6 +786,8 @@ export function looksLikePraise(text) {
   return !re.test(stripped) && (strong >= 2 || !/\b(?:not|no|never|without)\b/i.test(body));
 }
 
+const FRAGMENT_START = /^(?:on|in|at|with|and|also|same|even|plus|or|me too|too|likewise|ditto|that too|this too)\b/i;
+const POSITIVE = /\b(?:love[sd]?|loving|great|good|nice|lovely|perfect|fine|happy|smooth|improved|improvement|brilliant|awesome|amazing|excellent|fantastic|better|finally|fixed|works?|working|easy|clean|beautiful|pretty|snappy|solid|enjoy\w*|thanks)\b|^(?:no complaints|no issues|no problems|n\/a|nope)\b/i;
 /**
  * Flags that apply to a line whatever its shape: it is kept, and triage decides.
  * @param {string} text item text @param {{checked?: boolean|null}} [ctx]
@@ -752,6 +796,7 @@ export function looksLikePraise(text) {
 function commonFlag(text, ctx = {}) {
   if (ctx.checked === true && !isExactConfirmation(text)) return 'ticked in the paste: done already, or still wanted?';
   if (looksLikePraise(text)) return 'looks like a confirmation (praise, no complaint in it): not a request?';
+  if (POSITIVE.test(text) && !problemSignal(text, { allowNow: true })) return 'reads as praise or as something that works (no request in it): a request?';
   const bareWords = text.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, ' ').split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
   const hasEmoji = /\p{Extended_Pictographic}/u.test(text);
   const quiet = !hasRequestSignal(text) && !/[?]/.test(text);
@@ -1035,9 +1080,59 @@ export function looksLikeHeader(s) {
   return tok.length === 1 && /^@?[\p{L}][\p{L}\p{N}]*[._@-][\p{L}\p{N}._-]+$/u.test(t);
 }
 // the flags that mean the gate (or a confirmation heading) kept a line because it says something
-const GATED_FLAG = /but also mentions a problem|more than a sign-off|problem or a request|reads like a problem|sign of a problem|^looks like .+ but has |^from the list owner|reads as content/;
+const GATED_FLAG = /but also mentions a problem|more than a sign-off|problem or a request|reads like a problem|sign of a problem|^looks like .+ but has |^from the list owner|reads as content|request or a problem with thanks|^under ".*" — confirmation or still a problem/;
+
+// A line that ends a confirmation block: a heading or a status word, whatever the heading says, or someone else speaking.
+const BLOCK_END_WORD = /^(?:not|no|nope|never|still|again|outstanding|open|remaining|remains|problems?|issues?|bugs?|broken|todo|to-do|to do|new|other|others|pending|unfixed|unresolved|wip|blocked|failing|failed|can'?t|cannot|won'?t|doesn'?t|don'?t|isn'?t|wasn'?t|but|however|though|also|plus|next|later|regressions?|questions?|ideas?|requests?|wishlist|suggestions?)\b|^(?:[❌✗✘⚠❗🐛🔴⛔🚫❓⏳🚧]|\p{Extended_Pictographic}(?=.*\b(?:not|no|still|broken|fail)))/iu;
+/** @param {string} s @param {any} P @param {{sender: string, content: number, plain: boolean}} confirm @param {any} M */
+function endsConfirmation(s, P, confirm, M) {
+  if (P.header || P.headerOne || P.stampedName || /^(?:chat header|timestamp)/.test(M?.skip ?? '')) return true;
+  if (P.sender && P.sender !== confirm.sender) return true;
+  const { rest, marked } = stripMarker(s);
+  const t = clean(rest);
+  if (/^#/.test(s) || MD_HEADING.test(s) || BOLD_HEADING.test(s)) return true;
+  if (BLOCK_END_WORD.test(t)) return true;
+  // a short line that ends in a colon is a heading (a list item that ends in a colon introduces sub-items: still a list)
+  if (/[:：]\s*$/.test(t) && t.split(/\s+/).length <= 8 && !marked) return true;
+  if (/[:：]\s*$/.test(t) && t.split(/\s+/).length <= 4) return true;
+  // an unmarked line of heading shape after a bulleted list
+  if (!marked && confirm.content > 0 && !confirm.plain && isHeadingShape(t)) return true;
+  return false;
+}
+/** "fixed", "works", "done", "✅": a reply with no subject, so nothing is left over. @param {string} t */
+function isBareReply(t) {
+  const w = t.replace(/(?:\p{Extended_Pictographic}|\uFE0F|\u200D|[✓✔☑✅])/gu, ' ').replace(/[\s.!,;:]+/g, ' ').trim().toLowerCase();
+  return /^(?:(?:it |all |that |this )?(?:is |are |now )*(?:fixed|works?|working|done|sorted|resolved|ok|okay|good|fine)(?: now| too| already)?|thanks|thank you)$/.test(w) || w === '';
+}
 export function parseFeedback(input, opts = {}) {
   const lines = String(input).replace(/^\uFEFF/, '').split(/\r\n|\r|\n|\u2028|\u2029/);
+  // A CSV cell in double quotes may run over several lines: the row is one line (kept on its first line; the lines that
+  // continue it are blank). Only after a table header, and only when the quotes close within 12 lines.
+  {
+    let inTable = false;
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].trim()) continue;
+      if (tableHeader(lines[i].trim())) {
+        inTable = true;
+        continue;
+      }
+      if (!inTable) continue;
+      const quotes = (l) => (l.match(/"/g) ?? []).length;
+      if (quotes(lines[i]) % 2 === 1) {
+        let j = i + 1;
+        let q = quotes(lines[i]);
+        while (j < lines.length && j - i <= 12 && q % 2 === 1) {
+          q += quotes(lines[j]);
+          j += 1;
+        }
+        if (q % 2 === 0 && j > i + 1) {
+          lines[i] = [lines[i], ...lines.slice(i + 1, j)].map((x) => x.trim()).join(' ');
+          for (let k = i + 1; k < j; k++) lines[k] = '';
+          i = j - 1;
+        }
+      }
+    }
+  }
   /** @type {ParsedItem[]} */
   const items = [];
   /** @type {SkippedLine[]} */
@@ -1049,7 +1144,7 @@ export function parseFeedback(input, opts = {}) {
   /** @type {{indent: number, slug: string, flagKids?: string}[]} */
   let sections = [];
   // A confirmation section ("Fixed:", "Done"): its lines are confirmations until the next heading or blank line.
-  /** @type {{title: string, blank: boolean, weak: boolean}|null} */
+  /** @type {{title: string, blank: boolean, weak: boolean, sender: string, content: number, plain: boolean}|null} */
   let confirm = null;
   let contentSince = false;
   let sawStatusHeading = false;
@@ -1077,6 +1172,46 @@ export function parseFeedback(input, opts = {}) {
   prepped.forEach((p, i) => {
     if (meta[i]?.row) p.s = meta[i].row.text;
   });
+  // Quoted email content: everything after an "On ... wrote:" line or a mid-paste Outlook header block ("From: ... Sent: ...") is an
+  // earlier message; ">" lines are quoted whenever the paste is an email (or the quote is nested or runs on). All of it is kept in the trace.
+  const EMAIL_FIELD = /^(from|sent|to|cc|bcc|date|subject|reply-to):\s*\S/i;
+  /** @type {boolean[]} */
+  const emailHeader = lines.map(() => false);
+  let quoteStart = -1;
+  let seenContent = false;
+  for (let i = 0; i < lines.length; i++) {
+    const t = prepped[i].s;
+    if (!t) continue;
+    if (prepped[i].quoted) {
+      seenContent = true;
+      continue;
+    }
+    if (/^On .{6,120}\bwrote:?$/.test(t) || /^-{2,}\s*(?:original|forwarded) message\s*-{2,}$/i.test(t)) {
+      if (quoteStart < 0) quoteStart = i + 1;
+      break;
+    }
+    if (/^from$/i.test((t.match(EMAIL_FIELD) ?? [])[1] ?? '')) {
+      // a block of header fields: From plus at least one other on the lines right below
+      let j = i;
+      let count = 0;
+      const block = [];
+      while (j < lines.length && prepped[j].s && EMAIL_FIELD.test(prepped[j].s)) {
+        block.push(j);
+        count += 1;
+        j += 1;
+      }
+      if (count >= 2) {
+        for (const b of block) emailHeader[b] = true;
+        if (seenContent && quoteStart < 0) quoteStart = j;
+        i = j - 1;
+        if (quoteStart >= 0) break;
+        continue;
+      }
+    }
+    if (!EMAIL_FIELD.test(t)) seenContent = true;
+  }
+  const quotedRuns = prepped.map((p, i) => p.quoted && p.s && (/^\s*(?:>\s?){2,}/.test(prepped[i].raw) || Boolean(prepped[i - 1]?.quoted || prepped[i + 1]?.quoted)));
+  const emailPaste = quoteStart >= 0 || emailHeader.some(Boolean);
   prepped.forEach((p, i) => {
     const c = p.s;
     if (!c) return;
@@ -1112,12 +1247,14 @@ export function parseFeedback(input, opts = {}) {
   /** @type {{line: number, text: string}[]} */
   const headingLines = [];
   let curN = 0;
-  const pushHeading = (level, title, blank, noTag = false) => {
+  let curSender = '';
+  let quoteEnded = false;
+  const pushHeading = (level, title, blank, noTag = false, plainEnds = false) => {
     headingLines.push({ line: curN, text: (lines[curN - 1] ?? title).trim() });
     const slug = slugTag(title);
     headings = headings.filter((h) => h.level < level);
     sections = [];
-    if (slug && !noTag) headings.push({ level, slug, blank });
+    if (slug && !noTag) headings.push({ level, slug, blank, plainEnds });
     current = null;
     last = null;
     rootIndent = -1;
@@ -1130,6 +1267,8 @@ export function parseFeedback(input, opts = {}) {
   const newItem = (n, text, checked, indent, unsure, original, gated = false) => {
     // Fail-closed: a line that does not clearly read as a request or a problem is a question for a person, never a plain item.
     if (!unsure && !hasShape(text)) unsure = 'no clear request or problem in it (a name, a title, a reply, a remark?): a request?';
+    // "on wifi too", "same on Android": a fragment that only makes sense next to the line above
+    if (!unsure && FRAGMENT_START.test(text) && text.split(/\s+/).length <= 5) unsure = 'a short follow-up fragment (detail of the line above, or a request?)';
     // `gated`: the gate kept a line that the rules would have dropped, because it says something. `triage` never suggests removing it.
     current = { text, detail: [], tags: tagsNow(), checked, line: n, ...(unsure ? { unsure, original } : {}), ...((gated || GATED_FLAG.test(unsure ?? '')) && unsure ? { gated: true } : {}) };
     items.push(current);
@@ -1142,7 +1281,7 @@ export function parseFeedback(input, opts = {}) {
   /** A confirmation heading: its own line is skipped, the lines below it are confirmations. */
   const confirmHeading = (n, s, level, title, blank, weak) => {
     pushHeading(level, title, blank, true);
-    confirm = { title, blank, weak };
+    confirm = { title, blank, weak, sender: curSender, content: 0, plain: false };
     skip(n, s, 'confirmation heading (the lines under it are confirmations, not requests)');
     contentSince = false;
   };
@@ -1152,17 +1291,19 @@ export function parseFeedback(input, opts = {}) {
    * it is kept as an item, flagged, and it is still the section context of what is below it. When the lines below read as its
    * detail they are its detail.
    */
-  const contentHeading = (n, s, text, level, blank, idx, why) => {
+  const contentHeading = (n, s, text, level, blank, idx, why, plainEnds = false) => {
     newItem(n, clean(text), null, indentOf(lines[n - 1] ?? ''), `a heading that reads as content (${why}): a request, or only a section title?`, s, true);
     const below = listBelow(lines, idx);
     if (below.length > 0 && below.filter((t) => DETAIL_START.test(t)).length * 2 >= below.length) {
       siblingDetail = true;
       return;
     }
-    pushHeading(level, text, blank);
+    pushHeading(level, text, blank, false, plainEnds);
+    // "Fixed (checked on my phone):" says something, and it is still a heading over a list of lines
+    if (CONFIRM_START.test(text) && /[:：]\s*$/.test(s)) confirm = { title: text, blank, weak: false, sender: curSender, content: 0, plain: false };
   };
 
-  lines.forEach((rawLine, idx) => {
+  const processLine = (rawLine, idx) => {
     const n = idx + 1;
     curN = n;
     const P = prepped[idx];
@@ -1178,17 +1319,25 @@ export function parseFeedback(input, opts = {}) {
       if (contentSince) {
         // a plain "X:" heading ends at the first blank line after its content; markdown headings go on to the next heading
         while (headings.length > 0 && headings[headings.length - 1].blank) headings.pop();
-        if (confirm && (confirm.blank || !nextMarker(lines, idx)?.marked)) confirm = null;
+        if (confirm && confirm.content > 0) confirm = null;
       }
       return;
     }
     const wasBlank = blankBefore;
     blankBefore = false;
+    // a bold or plain heading that says something is the section of the list below it, and of nothing else: a plain line ends it
+    if (headings.length > 0 && headings[headings.length - 1].plainEnds && !stripMarker(s).marked && !MD_HEADING.test(s)) headings.pop();
     lastWasHeader = Boolean(P.header || P.headerOne || P.stampedName || /^chat header/.test(meta[idx]?.skip ?? ''));
     const prev = prevReason;
     prevReason = null;
     const M = meta[idx];
 
+    curSender = P.sender || '';
+    // the quoted region ends where a new message starts after a blank line (another sender, a heading, a title)
+    if (quoteStart >= 0 && idx >= quoteStart && !quoteEnded && idx > 0 && !prepped[idx - 1].s && (P.sender || P.header || P.headerOne || P.stampedName || MD_HEADING.test(s) || isTitleShape(s) || tableHeader(P.raw.trim()))) quoteEnded = true;
+    if (quoteStart >= 0 && idx >= quoteStart && !quoteEnded) return skip(n, s, 'quoted email content (an earlier message, not a request)');
+    if (emailHeader[idx]) return skip(n, s, 'email header line (not a request)');
+    if (confirm && endsConfirmation(s, P, confirm, M)) confirm = null;
     if (P.system) return skip(n, s, 'chat system line');
     // A header line ("Sam Okafor  09:16", "Priya (studio) — 03/12/2026 10:40", "[08:49] Sam") names the sender of the lines below it.
     const hn = P.header || P.headerOne || /^chat header/.test(M?.skip ?? '') ? (P.stampedName ? s : headerName(s)) : null;
@@ -1230,6 +1379,7 @@ export function parseFeedback(input, opts = {}) {
       const { rest } = stripMarker(s);
       const qt = clean(rest);
       if (!/[\p{L}\p{N}]/u.test(qt)) return skip(n, s, 'no text');
+      if (emailPaste || quotedRuns[idx]) return skip(n, s, 'quoted email content (an earlier message, not a request)');
       current = null;
       last = null;
       rootIndent = -1;
@@ -1262,7 +1412,7 @@ export function parseFeedback(input, opts = {}) {
       if (!ct && CONFIRM_START.test(m[1]) && gate(m[1], 'confirmation')) return skip(n, m[1], 'confirmed with a problem in the heading');
       const why = !ct ? gate(m[1], 'label') : null;
       if (why) {
-        contentHeading(n, m[1], m[1], 2, false, idx, why);
+        contentHeading(n, m[1], m[1], 2, false, idx, why, true);
         return undefined;
       }
       if (ct) confirmHeading(n, s, 2, m[1], false, false);
@@ -1293,7 +1443,7 @@ export function parseFeedback(input, opts = {}) {
     if (loose?.explicit) {
       const why = gate(loose.title, 'label');
       if (why) {
-        contentHeading(n, s, loose.title, 2, true, idx, why);
+        contentHeading(n, s, loose.title, 2, true, idx, why, true);
         return undefined;
       }
       pushHeading(2, loose.title, true, genericTitle(loose.title));
@@ -1309,14 +1459,14 @@ export function parseFeedback(input, opts = {}) {
     if (confirm) {
       if (!/[\p{L}\p{N}]/u.test(text)) return skip(n, s, 'no text');
       const title = confirm.title.replace(/[:\s]+$/, '');
-      const argues = gate(text, 'confirmation') !== null || (confirm.weak && hasRequestSignal(text));
-      if (argues) confirmFlag = `under a "${title}" heading, but it reads like a problem or a request`;
-      else if (confirm.weak) {
-        // A bare "Done" or "Sorted" might also be a stray remark: the lines under it are confirmations only if they match
-        // something already in the ledger (decided by `add`); otherwise they are kept, flagged.
-        weakTitle = title;
-        confirmFlag = `under a "${title}" heading but it matches nothing in the ledger: a confirmation, or a request?`;
-      } else return skip(n, s, `confirmed working (under "${title}")`, text);
+      if (confirm.content === 0) confirm.plain = !marked;
+      confirm.content += 1;
+      // Fail-closed: under "Fixed:" a line is a confirmation only when it is a bare "fixed" / "works" reply, or (decided by
+      // `add`, which knows the ledger) when it is the same sentence as an item that is already tracked. Every other line is
+      // kept, flagged: a confirmation, or a problem still open?
+      if (isBareReply(text)) return skip(n, s, `confirmed working (under "${title}")`, text);
+      weakTitle = title;
+      confirmFlag = `under "${title}" — confirmation or still a problem?`;
     }
     if (marked) text = text.replace(ISSUE_KEY, '');
     const kidOf = sections.length > 0 && sections[sections.length - 1].flagKids && indent > sections[sections.length - 1].indent ? sections[sections.length - 1].flagKids : null;
@@ -1324,8 +1474,8 @@ export function parseFeedback(input, opts = {}) {
     if (marked) {
       if (!/[\p{L}\p{N}]/u.test(text)) return skip(n, s, 'no text');
       const nr = checked === false ? null : noiseReason(text);
-      if (checked === true && isExactConfirmation(text)) return skip(n, s, 'confirmation (ticked)', text);
-      if (nr === 'confirmation') return skip(n, s, nr, text);
+      if (!confirm && checked === true && isExactConfirmation(text)) return skip(n, s, 'confirmation (ticked)', text);
+      if (!confirm && nr === 'confirmation') return skip(n, s, nr, text);
       if (nr === 'filler') return skip(n, s, nr);
       if (nr === 'intro' && /\b(?:build|round|batch|pass|v\d)\b|feedback|notes\b/i.test(text) && text.split(/\s+/).length <= 8) return skip(n, s, 'intro');
       if (siblingDetail && current && !wasBlank) {
@@ -1395,12 +1545,21 @@ export function parseFeedback(input, opts = {}) {
     if (gm && body.length > gm[0].length) body = clean(body.slice(gm[0].length));
     const mention = body.match(/^@[\w.-]+[,:]?\s+(?=\S)/);
     const reason = noiseReason(s, prev === 'sign-off') ?? (body !== s ? noiseReason(body) : null) ?? (mention ? noiseReason(clean(body.slice(mention[0].length))) : null);
-    if (reason) return skip(n, s, reason, reason === 'confirmation' ? s : undefined);
+    if (reason && !(confirm && reason === 'confirmation')) return skip(n, s, reason, reason === 'confirmation' ? s : undefined);
     if (gm && body !== s && body.split(/\s+/).length <= 30 && HOPE_TRIED.test(body) && !RESIDUAL.test(body)) return skip(n, s, 'intro');
 
     // "On Thu, 3 Dec 2026 at 09:15, Sam Okafor <sam@example.com> wrote:" introduces a quoted email
     if (/^On .{6,120}\bwrote:?$/.test(body) || /^-{2,}\s*(?:original|forwarded) message\s*-{2,}$/i.test(body)) return skip(n, s, 'intro (an email quote header)');
 
+    // A plain status heading ("Still open", "Not fixed yet", "Outstanding", "Other things") says nothing about the product: it ends
+    // the block above it and is kept in the trace as a heading, not as an item.
+    {
+      const st = body.length > 80 ? '' : clean(body.replace(/^(?:[✗✘]|\p{Extended_Pictographic}|\uFE0F)+\s*/gu, '').replace(/[:：]\s*$/, ''));
+      if (st && st.length <= 60 && st.split(/\s+/).length <= 4 && !st.includes('?') && genericTitle(st)) {
+        pushHeading(2, st, true, true);
+        return undefined;
+      }
+    }
     // Short plain line ending in ":" is a heading that tags what follows.
     // A sentence ending in a colon ("Quick one after Saturday's shift. Top ones first:") introduces the list; it is not a section.
     if (body.endsWith(':') && /[.!?]\s+\p{L}/u.test(body.slice(0, -1))) return skip(n, s, 'intro');
@@ -1413,7 +1572,7 @@ export function parseFeedback(input, opts = {}) {
       // "weather fields:" above "- still no wind direction" / "- cloud cover would be enough": when the lines below read as
       // detail of the label, the label is the request and they are its detail, not a section.
       if (colonSignal) {
-        contentHeading(n, s, body.slice(0, -1), 2, true, idx, colonWhy);
+        contentHeading(n, s, body.slice(0, -1), 2, true, idx, colonWhy, true);
         return undefined;
       }
       const below = listBelow(lines, idx);
@@ -1466,12 +1625,37 @@ export function parseFeedback(input, opts = {}) {
       }
     }
     return undefined;
+  };
+  lines.forEach((rawLine, idx) => {
+    const before = items.length;
+    processLine(rawLine, idx);
+    // A row of a form with several free-text columns: every answer is a candidate line of its own, through the same gates, and
+    // each item keeps the question it answers.
+    const row = meta[idx]?.row;
+    if (!row || row.closed) return;
+    const own = items.slice(before).filter((it) => it.line === idx + 1);
+    const praiseQ = (h) => PRAISE_QUESTION.test(h);
+    if (row.multi) for (const it of own) it.detail.push(`(answer to "${row.header}")`);
+    // an answer to "What do you like?" is praise unless something in it says otherwise: kept, flagged
+    if (praiseQ(row.header)) for (const it of own) if (!it.unsure) Object.assign(it, { unsure: `an answer to "${row.header}" (praise?): a request?`, original: it.original ?? lines[idx].trim(), gated: true });
+    for (const x of row.extra) {
+      const sub = parseFeedback(x.text, {});
+      const mine = sub.items.length > 0 ? sub.items : sub.skipped.length > 0 ? [] : [{ text: clean(x.text), detail: [], tags: [], checked: null, unsure: 'an answer in another column of the row: a request?', original: x.text }];
+      for (const it of mine) {
+        const flagged = it.unsure || (row.form && !praiseQ(x.header)) ? it : !row.form && !it.unsure ? { ...it, unsure: `the "${x.header}" cell of the row: detail of the request in the first column, or a request of its own?`, original: it.original ?? x.text, gated: true } : { ...it, unsure: `an answer to "${x.header}" (praise?): a request?`, original: it.original ?? x.text, gated: true };
+        items.push({ ...flagged, tags: [...tagsNow()], detail: [...(it.detail ?? []), `(answer to "${x.header}")`], line: idx + 1 });
+      }
+      // (each of these lines already went through the gate in the parse of the answer on its own)
+      skipped.splice(skipped.length, 0, ...sub.skipped.map((k) => ({ ...k, line: idx + 1, raw: (lines[idx] ?? k.raw).trim(), reason: `${k.reason} (the answer to "${x.header}")` })));
+    }
   });
 
   // Every item remembers the line as typed when that differs from its text (a chat header, a CSV row), so the ledger holds all of it.
   for (const it of items) {
     const typed = (lines[it.line - 1] ?? '').trim();
     if (typed && typed !== it.text && typed.replace(/^(?:[-*•–—]|\d{1,3}[.)]|[a-z]{1,4}[.)]|#\d+)\s+/i, '').replace(/^\[[ xX✓✔]\]\s+/, '').trim() !== it.text) it.raw = typed;
+    // an answer from a row of a table: the original line is the whole row, not the cell
+    if (it.raw && it.unsure && meta[it.line - 1]?.row) it.original = it.raw;
   }
   const skippedLines = new Set(skipped.map((k) => k.line));
   const headingList = headingLines.filter((h, i, all) => !skippedLines.has(h.line) && all.findIndex((x) => x.line === h.line) === i);

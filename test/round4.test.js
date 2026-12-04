@@ -359,14 +359,17 @@ describe('M1: chat formats', () => {
     const r = await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '[02/12/2026, 07:41:55] Ana Ruiz: favourites list forgets my beaches after I close the app\n[02/12/2026, 07:42:20] Ana Ruiz: third request here\n' });
     assert.match(r.out, /FB-001 re-raised/);
   });
-  test('email quoted lines (">") are kept, flagged, never merged automatically', async () => {
-    const p = parseFeedback('- real request here\n- another real one\n- third one here\n> Hi Hannah, build 3 is up. Changed "Concert" back to "Gig".\n>> - Week starts on Monday now\n>\n');
+  test('an isolated email quoted line (">") is kept, flagged, never merged automatically; a nested or running quote is skipped with a trace (round 10)', async () => {
+    const p = parseFeedback('- real request here\n> Hi Hannah, build 3 is up. Changed "Concert" back to "Gig".\n- another real one\n> - Week starts on Monday now\n- third one here\n');
     const q = p.items.filter((i) => /quoted/.test(i.unsure ?? ''));
     assert.equal(q.length, 2);
     assert.equal(q[1].text, 'Week starts on Monday now');
+    const run = parseFeedback('- real request here\n- another real one\n- third one here\n> Hi Hannah, build 3 is up.\n>> - Week starts on Monday now\n>\n');
+    assert.equal(run.items.filter((i) => /quoted/.test(i.unsure ?? '')).length, 0);
+    assert.equal(run.skipped.filter((k) => /^quoted email content/.test(k.reason)).length, 2);
     const dir = await project();
     await cli(['add', '-', '--source', 'b1'], { cwd: dir, input: '- Week starts on Monday now\n- other request\n' });
-    const r = await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- fresh request one\n- fresh request two\n- fresh request three\n> - Week starts on Monday now\n' });
+    const r = await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- fresh request one\n- fresh request two\n- fresh request three\n> - Week starts on Monday now\n- fresh four\n' });
     assert.doesNotMatch(r.out, /FB-001 re-raised/);
     assert.match(r.out, /is this a request/);
   });

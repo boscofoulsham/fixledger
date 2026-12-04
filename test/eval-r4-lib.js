@@ -29,12 +29,30 @@ export const DIR_BLIND7 = fileURLToPath(new URL('./fixtures/r7b/specs/', import.
 export const APPS_BLIND7 = ['cl', 'rk'];
 const REQUEST = /^(N|NS|R|RS|S|W)$/;
 
+/** Cells of one CSV row (double quotes group a comma). @param {string} line */
+function csvCells(line) {
+  const out = [];
+  let cur = '';
+  let q = false;
+  for (const c of line) {
+    if (c === '"') q = !q;
+    else if (c === ',' && !q) {
+      out.push(cur);
+      cur = '';
+    } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
 /** @param {string} name e.g. "pb1" */
 export function readR4(name, dir = DIR) {
   const raw = fs.readFileSync(`${dir}${name}.spec`, 'utf8').replace(/\n$/, '').split('\n');
   const lines = raw.map((l) => {
     const i = l.lastIndexOf('  ## ');
-    const label = i >= 0 ? l.slice(i + 5).trim().replace(/@e$/, '') : '?';
+    // "@cK" after a form row's label: the request is in the Kth cell of the row (round 10)
+    const colM = i >= 0 ? l.slice(i + 5).match(/@c(\d+)/) : null;
+    const label = i >= 0 ? l.slice(i + 5).trim().replace(/@c\d+/, '').replace(/@e$/, '') : '?';
     const [kind, rest] = label.split(':');
     let key = rest;
     let old;
@@ -43,7 +61,7 @@ export function readR4(name, dir = DIR) {
       old = rest;
       key = undefined;
     }
-    return { content: label === 'B' ? '' : i >= 0 ? l.slice(0, i) : l, label, kind, key, old };
+    return { content: label === 'B' ? '' : i >= 0 ? l.slice(0, i) : l, label, kind, key, old, ...(colM ? { col: Number(colM[1]) } : {}) };
   });
   return { text: `${lines.map((l) => l.content).join('\n')}\n`, lines };
 }
@@ -51,6 +69,9 @@ export function readR4(name, dir = DIR) {
 /** @param {{apps?: string[], dir?: string, opts?: object}} [o] */
 export function evaluateR4(o = {}) {
   const dir = o.dir ?? DIR;
+  // requests that sit in a second free-text cell of a form row (one per line of <dir>/cells.txt): each must be an item of its own
+  const cellFile = `${dir}cells.txt`;
+  const cellRequests = new Set(fs.existsSync(cellFile) ? fs.readFileSync(cellFile, 'utf8').split('\n').map((x) => x.trim()).filter(Boolean) : []);
   const t = {
     items: 0, requestLines: 0, lost: [], folded: [], junkPlain: [], junkFlagged: 0, junkTriageUnflagged: [], junkAutoMerged: [], requestsFlagged: [],
     repeats: 0, autoCorrect: 0, autoWrong: [], triageHit: 0, rank1: 0, noCandidate: [], wrongCandidates: [], triage: 0, triageRequests: 0, triageLater: 0, itemsLater: 0, chatLines: 0, docs: {},
@@ -68,84 +89,101 @@ export function evaluateR4(o = {}) {
       const parsed = parseFeedback(text, owner ? { owner } : {});
       const at = `2026-12-0${b}T10:00:00Z`;
       const { outcomes } = addItems(doc, parsed.items, { source: `${name}.txt`, at, rawText: text, ...o.opts });
-      const byLine = new Map(parsed.items.map((p, i) => [p.line, { p, out: outcomes[i] }]));
+      const byLine = new Map();
+      parsed.items.forEach((p, i) => byLine.set(p.line, [...(byLine.get(p.line) ?? []), { p, out: outcomes[i] }]));
       const detailTexts = new Set(parsed.items.flatMap((p) => p.detail.map((d) => d.trim())));
       const decisions = [];
       const closers = [];
       lines.forEach((L, idx) => {
         const n = idx + 1;
         if (L.label === 'B' || !L.content.trim()) return;
-        const isRequest = REQUEST.test(L.kind);
-        const hit = byLine.get(n);
-        if (!isRequest) t.chatLines += 1;
-        if (!hit) {
+        const lineIsRequest = REQUEST.test(L.kind);
+        const hitsAll = byLine.get(n) ?? [];
+        const isRequest = lineIsRequest;
+        if (!lineIsRequest) t.chatLines += 1;
+        if (hitsAll.length === 0) {
           if (isRequest) {
             if ([...detailTexts].some((d) => L.content.includes(d.slice(0, 25)) || d.includes(L.content.trim().slice(0, 25)))) t.folded.push(`${name}:${n} ${L.content.trim()}`);
             else t.lost.push(`${name}:${n} ${L.content.trim()}`);
           }
           return;
         }
-        const { out } = hit;
-        // a line under a bare "Done" heading that matched a ledger item is a confirmation, not an item (a request there is lost)
-        if (out.action === 'confirmed') {
-          if (isRequest) t.lost.push(`${name}:${n} ${L.content.trim()} (confirmed)`);
-          return;
-        }
-        t.items += 1;
-        if (out.action === 'needs-triage') {
-          t.triage += 1;
-          if (isRequest) t.triageRequests += 1;
-          if (b > 1) t.triageLater += 1;
-        }
-        if (b > 1) t.itemsLater += 1;
-        if (!isRequest) {
-          if (out.action === 'added') {
-            t.junkPlain.push(`${name}:${n} [${L.label}] ${L.content.trim()}`);
-            decisions.push(['remove', out.id]);
-          } else if (out.action === 'needs-triage') {
-            if (out.unsure) t.junkFlagged += 1;
-            else t.junkTriageUnflagged.push(`${name}:${n} [${L.label}] ${L.content.trim()}`);
-            decisions.push(['remove', out.id]);
-          } else t.junkAutoMerged.push(`${name}:${n} [${L.label}] ${L.content.trim()} -> ${out.id}`);
-          return;
-        }
-        t.requestLines += 1;
-        if (out.unsure) t.requestsFlagged.push(`${name}:${n} ${L.content.trim()} (${out.unsure})`);
-        if (L.kind === 'R' || L.kind === 'RS') {
-          t.repeats += 1;
-          const targets = keyIds.get(L.key) ?? new Set();
-          if (out.action === 're-raised' || out.action === 'merged') {
-            if (targets.has(out.id)) t.autoCorrect += 1;
-            else t.autoWrong.push(`${name}:${n} ${L.content.trim()} -> ${out.id}`);
-          } else if (out.action === 'needs-triage') {
-            const ids = out.candidates.map((c) => c.id);
-            const right = ids.find((c) => targets.has(c));
-            if (right) {
-              t.triageHit += 1;
-              if (ids[0] === right) t.rank1 += 1;
-              decisions.push(['link', out.id, right]);
+        // the request of a form row is in the cell the label names; the other answers of the row are items of their own (junk unless they are the request)
+        const cell = L.col ? csvCells(L.content)[L.col - 1]?.trim() : undefined;
+        const mainHit = lineIsRequest ? (cell ? hitsAll.find((h) => h.p.text.trim() === cell) ?? hitsAll[0] : hitsAll[0]) : null;
+        for (const hit of hitsAll) {
+          const isRequest = lineIsRequest && hit === mainHit;
+          const { out } = hit;
+          if (!isRequest && cellRequests.has(hit.p.text.trim())) {
+            // a request in another cell of a form row: a request line of its own
+            t.requestLines += 1;
+            if (out.unsure) t.requestsFlagged.push(`${name}:${n} ${hit.p.text} (${out.unsure})`);
+            if (out.action === 'needs-triage') decisions.push(['new', out.id]);
+            continue;
+          }
+          // a line under a bare "Done" heading that matched a ledger item is a confirmation, not an item (a request there is lost)
+          if (out.action === 'confirmed') {
+            if (isRequest) t.lost.push(`${name}:${n} ${L.content.trim()} (confirmed)`);
+            continue;
+          }
+          t.items += 1;
+          if (out.action === 'needs-triage') {
+            t.triage += 1;
+            if (isRequest) t.triageRequests += 1;
+            if (b > 1) t.triageLater += 1;
+          }
+          if (b > 1) t.itemsLater += 1;
+          if (!isRequest) {
+            if (out.action === 'added') {
+              t.junkPlain.push(`${name}:${n} [${L.label}] ${L.content.trim()}`);
+              decisions.push(['remove', out.id]);
+            } else if (out.action === 'needs-triage') {
+              if (out.unsure) t.junkFlagged += 1;
+              else t.junkTriageUnflagged.push(`${name}:${n} [${L.label}] ${L.content.trim()}`);
+              decisions.push(['remove', out.id]);
+            } else t.junkAutoMerged.push(`${name}:${n} [${L.label}] ${L.content.trim()} -> ${out.id}`);
+            continue;
+          }
+          t.requestLines += 1;
+          if (out.unsure) t.requestsFlagged.push(`${name}:${n} ${L.content.trim()} (${out.unsure})`);
+          if (L.kind === 'R' || L.kind === 'RS') {
+            t.repeats += 1;
+            const targets = keyIds.get(L.key) ?? new Set();
+            if (out.action === 're-raised' || out.action === 'merged') {
+              if (targets.has(out.id)) t.autoCorrect += 1;
+              else t.autoWrong.push(`${name}:${n} ${L.content.trim()} -> ${out.id}`);
+            } else if (out.action === 'needs-triage') {
+              const ids = out.candidates.map((c) => c.id);
+              const right = ids.find((c) => targets.has(c));
+              if (right) {
+                t.triageHit += 1;
+                if (ids[0] === right) t.rank1 += 1;
+                decisions.push(['link', out.id, right]);
+              } else {
+                (ids.length ? t.wrongCandidates : t.noCandidate).push(`${name}:${n} ${L.content.trim()}`);
+                decisions.push(['new', out.id]);
+                targets.add(out.id);
+                keyIds.set(L.key, targets);
+              }
             } else {
-              (ids.length ? t.wrongCandidates : t.noCandidate).push(`${name}:${n} ${L.content.trim()}`);
-              decisions.push(['new', out.id]);
+              t.noCandidate.push(`${name}:${n} ${L.content.trim()}`);
               targets.add(out.id);
               keyIds.set(L.key, targets);
             }
-          } else {
-            t.noCandidate.push(`${name}:${n} ${L.content.trim()}`);
-            targets.add(out.id);
-            keyIds.set(L.key, targets);
+            continue;
           }
-          return;
+          // N, NS, S, W: a new request. A false automatic merge is a failure.
+          if (out.action === 're-raised' || out.action === 'merged') t.autoWrong.push(`${name}:${n} NEW ${L.content.trim()} -> ${out.id}`);
+          else if (out.action === 'needs-triage') decisions.push(['new', out.id]);
+          if (L.key) keyIds.set(L.key, new Set([out.id]));
+          // a reversal closes the old item (supersede), a withdrawal closes it too (withdraw); both as a careful agent would
+          const oldId = L.old ? [...(keyIds.get(L.old) ?? [])][0] : undefined;
+          if (L.kind === 'S' && oldId) closers.push(['supersede', out.id, oldId]);
+          if (L.kind === 'W' && oldId) closers.push(['withdraw', oldId, out.id]);
+
         }
-        // N, NS, S, W: a new request. A false automatic merge is a failure.
-        if (out.action === 're-raised' || out.action === 'merged') t.autoWrong.push(`${name}:${n} NEW ${L.content.trim()} -> ${out.id}`);
-        else if (out.action === 'needs-triage') decisions.push(['new', out.id]);
-        if (L.key) keyIds.set(L.key, new Set([out.id]));
-        // a reversal closes the old item (supersede), a withdrawal closes it too (withdraw); both as a careful agent would
-        const oldId = L.old ? [...(keyIds.get(L.old) ?? [])][0] : undefined;
-        if (L.kind === 'S' && oldId) closers.push(['supersede', out.id, oldId]);
-        if (L.kind === 'W' && oldId) closers.push(['withdraw', oldId, out.id]);
       });
+      for (const c of cellRequests) if (text.includes(c) && !parsed.items.some((p) => p.text.trim() === c)) t.lost.push(`${name} (cell) ${c}`);
       for (const [what, a, c] of decisions) {
         if (what === 'remove') removeItems(doc, [a], { at, reason: 'junk', force: true });
         else if (what === 'new') confirmNew(doc, a, at);
@@ -238,4 +276,28 @@ export function evaluateR9(o = {}) {
 /** The round 9 blind set (tk, ls). */
 export function evaluateBlind9(o = {}) {
   return evaluateR4({ apps: APPS_BLIND9, dir: DIR_BLIND9, ...o });
+}
+
+// the round 10 reviewer lists (kb, fl, ps; kb and ps name a list owner; fl1 is a form export with two free-text columns), the
+// reviewer's edge subset (ea, eb; not rated) and the round 10 blind set (pd, cl), written and measured once before the round 10 changes
+export const DIR_R10 = fileURLToPath(new URL('./fixtures/r10/specs/', import.meta.url));
+export const APPS_R10 = ['kb', 'fl', 'ps'];
+export const DIR_R10_EDGE = fileURLToPath(new URL('./fixtures/r10/edge/', import.meta.url));
+export const APPS_R10_EDGE = ['ea', 'eb'];
+export const DIR_BLIND10 = fileURLToPath(new URL('./fixtures/r10b/specs/', import.meta.url));
+export const APPS_BLIND10 = ['pd', 'cl'];
+
+/** The round 10 reviewer lists (kb, fl, ps). */
+export function evaluateR10(o = {}) {
+  return evaluateR4({ apps: APPS_R10, dir: DIR_R10, ...o });
+}
+
+/** The round 10 reviewer's edge subset (ea, eb). */
+export function evaluateR10Edge(o = {}) {
+  return evaluateR4({ apps: APPS_R10_EDGE, dir: DIR_R10_EDGE, ...o });
+}
+
+/** The round 10 blind set (pd, cl). */
+export function evaluateBlind10(o = {}) {
+  return evaluateR4({ apps: APPS_BLIND10, dir: DIR_BLIND10, ...o });
 }

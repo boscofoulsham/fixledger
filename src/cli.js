@@ -20,6 +20,7 @@ import { STATUSES } from './status.js';
 import { UserError, colourEnabled, makePaint, nowIso, ordinal, plural, truncate } from './util.js';
 
 const MAX_INPUT_BYTES = 5 * 1024 * 1024;
+const MAX_INPUT_LINES = 20000;
 
 export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -343,6 +344,8 @@ export function decodeInput(buf, name) {
   if (nuls >= sample.length / 4 && nuls - oddNuls >= nuls * 0.9) return Buffer.from(buf.subarray(0, buf.length - (buf.length % 2))).swap16().toString('utf16le');
   const text = buf.toString('utf8');
   const bad = (text.match(/\uFFFD/g) ?? []).length;
+  const lineCount = text.split('\n').reduce((n, l) => n + (l.trim() ? 1 : 0), 0);
+  if (lineCount > MAX_INPUT_LINES) throw new UserError(`${name} has ${lineCount} non-blank lines; one paste is limited to ${MAX_INPUT_LINES} (a list of that size takes minutes to add). Split it into files and add them one at a time.`);
   if (nuls > 0 || bad > Math.max(8, text.length / 20)) throw new UserError(`${name} looks like a binary file, not text (${nuls > 0 ? 'it contains NUL bytes' : 'it is not valid UTF-8'}). Save the feedback as plain text and try again.`);
   return text;
 }
@@ -373,8 +376,11 @@ export async function main(argv, ioIn = {}) {
     stdin: ioIn.stdin ?? process.stdin,
   };
   const paint = makePaint(colourEnabled(io.stdout, io.env));
-  const out = (s = '') => io.stdout.write(`${s}\n`);
-  const err = (s = '') => io.stderr.write(`${s}\n`);
+  // pasted text is shown as text: a control character (an escape sequence that sets the terminal title or clears the screen) is shown as U+FFFD; only our own colour codes pass
+  // eslint-disable-next-line no-control-regex
+  const safe = (s) => String(s).replace(/\u001b(?!\[[0-9;]*m)|[\u0000-\u0008\u000b-\u001a\u001c-\u001f\u007f-\u009f]/g, '\ufffd');
+  const out = (s = '') => io.stdout.write(`${safe(s)}\n`);
+  const err = (s = '') => io.stderr.write(`${safe(s)}\n`);
   const ctx = { io, paint, out, err };
   try {
     const [first, ...rest] = argv;

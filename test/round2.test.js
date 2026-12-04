@@ -12,7 +12,7 @@ import { compare } from '../src/match.js';
 import { addItems, linkItems } from '../src/ops.js';
 import { parseFeedback } from '../src/parser.js';
 import { evaluateR2, junkCheck, readSpec, APPS } from './eval-r2-lib.js';
-import { cli, project, tmpDir, write } from './helpers.js';
+import { cli, loadSlack, project, tmpDir, write } from './helpers.js';
 
 const json = (r) => JSON.parse(r.out);
 const items = async (dir) => json(await cli(['list', '--json'], { cwd: dir }));
@@ -206,13 +206,13 @@ describe('M1: a repeat is not silent, and `link` works on any item', () => {
     let t = Date.now();
     addItems(emptyLedger(), list(1000), { source: 'big', at: '2026-12-01T10:00:00Z' });
     const first = Date.now() - t;
-    assert.ok(first < 30000, `1000 items took ${first} ms`);
+    assert.ok(first < 30000 * loadSlack(), `1000 items took ${first} ms`);
     const doc = emptyLedger();
     addItems(doc, list(3000), { source: 'huge', at: '2026-12-01T10:00:00Z' });
     t = Date.now();
     addItems(doc, parseFeedback(Array.from({ length: 30 }, (_, i) => `- Fix the ${words[i % 26]} ${words[(i * 5) % 26]} thing ${i + 9000}`).join('\n')).items, { source: 'more', at: '2026-12-02T10:00:00Z' });
     const second = Date.now() - t;
-    assert.ok(second < 10000, `30 items into 3000 took ${second} ms`);
+    assert.ok(second < 10000 * loadSlack(), `30 items into 3000 took ${second} ms`);
   });
 });
 

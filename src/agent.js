@@ -46,10 +46,16 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    after it, a heading is a tag only when it is a short noun phrase with no verb or number, and a line with a sign of a
    problem, or thanks or cheers after a sentence that reads as a problem ("The logo is blurry, thanks"), stays an item,
    flagged at most. Never \`remove\` an item that has such a sign in it unless a person says it is not a
-   request. If every line of a paste is skipped, \`add\` still records them (as typed) and exits 2: read them. A line is taken as a confirmation ("works now", praise, a line
-   under "Fixed:" or "Done", a struck-through line) only when it has no sign of a problem: any negation, "now",
+   request. If every line of a paste is skipped, \`add\` still records them (as typed) and exits 2: read them. A line under "Fixed:", "Done" or a tick heading is a confirmation only if
+   it is the same sentence as an item already in the ledger (its text or an alias; list marker, capitals, trailing
+   punctuation and emoji do not matter) or a bare "fixed" or "works" reply, with nothing else in it; every other line there is kept
+   as an item flagged "under Fixed: — confirmation or still a problem?", and the block ends at any blank line, heading-like
+   line, line that starts with a negation or status word, or change of chat sender. Elsewhere a line is taken as a confirmation
+   ("works now", praise, a struck-through line) only when it has no sign of a problem: any negation, "now",
    "still", "again", "twice", "wrong", "broken", "bug", "error", "crash", "missing", a count with "x" or "times", a
-   question mark or a request verb makes it a request or a flagged item instead. A confirmation is written to the
+   question mark or a request verb makes it a request or a flagged item instead. In a form or tracker export every free-text column of a
+   row is its own item (the question is kept as its detail); metadata fields (Device:, OS:, Build:), Slack thread lines and quoted
+   email are skipped with a reason. A confirmation is written to the
    history of the item it matches, with the line as typed, and no status changes; \`remove\` refuses an item that has
    detail lines (sub-items) unless you pass \`--force\`: read them first, because they can be requests. A numbered section
    is a tag only when each line under it is a full request; a heading that says something (a verb, a number: "Checkout takes 40 seconds") is an item, and a line that reads as a request is never turned into a tag.

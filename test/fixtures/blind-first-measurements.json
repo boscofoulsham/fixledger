@@ -24,6 +24,12 @@
       "items": 44, "requestLines": 36, "repeats": 14, "recallMerged": 0, "recallListed": 13,
       "silentDuplicates": 0, "autoCorrect": 0, "falseAutoMerges": 0, "falseAutoMergeNote": "",
       "triage": 32, "requestsFlagged": 10, "junkUnflagged": 0, "requestsLost": 4, "requestsMergedAway": 0
+    },
+    {
+      "id": "blind5", "label": "Blind set 5", "lists": "2 apps x 3 builds", "commit": "3e4c431", "dir": "r10b",
+      "items": 51, "requestLines": 30, "repeats": 11, "recallMerged": 0, "recallListed": 10,
+      "silentDuplicates": 1, "autoCorrect": 0, "falseAutoMerges": 0, "falseAutoMergeNote": "",
+      "triage": 37, "requestsFlagged": 5, "junkUnflagged": 4, "requestsLost": 2, "requestsMergedAway": 0
     }
   ]
 }

@@ -139,6 +139,8 @@ export function isTitleShape(t) {
   let plain = String(t).replace(/[’‘]/g, "'").replace(/^#+\s*/, '').replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, ' ').replace(/[\s:.!,;-]+$/, '').trim();
   const dev = plain.match(TESTED_ON);
   if (dev && contentSigns(dev[1].replace(/\d+/g, ' ')) === null) plain = plain.slice(0, dev.index).replace(/[\s:.!,;-]+$/, '').trim();
+  // a TestFlight header: "New beta feedback - Kettlebook 1.2 (31)"
+  plain = plain.replace(/(\s\d+(?:\.\d+)+)\s*\(\d+\)$/, '$1');
   if (!plain || /[()[\]?]/.test(plain)) return false;
   const tok = plain.split(/\s+/);
   const generic = (x) => {
@@ -163,6 +165,12 @@ export function isTitleShape(t) {
   let k = 0;
   while (k < tail.length && (generic(tail[k]) && !TITLE_PREPS.has(norm(tail[k])))) k++;
   if (k === tail.length) return true;
+  // "- <App> 1.2": the app and its version number
+  if (isSep(tail[k])) {
+    const r = tail.slice(k + 1);
+    const nm = r.slice(0, -1);
+    return r.length >= 2 && r.length <= 4 && /^v?\d+(?:\.\d+)+$/.test(r[r.length - 1]) && !nm.some((x) => /\d/.test(x)) && contentSigns(nm.join(' ')) === null;
+  }
   if (!TITLE_PREPS.has(norm(tail[k]))) return false;
   const np = tail.slice(k + 1);
   if (np.length === 0 || np.length > 4 || np.some((x) => isSep(x))) return false;

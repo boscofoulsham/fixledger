@@ -63,9 +63,15 @@ describe('H1: under a confirmation heading, a line with a sign of a problem is a
         assert.ok(!p.skipped.some((k) => k.confirmed), 'not recorded as a confirmation');
       });
     }
-    test(`under "${h}": "Login works now" is still a confirmation`, () => {
+    test(`under "${h}": "Login works now" is kept as a flagged item, and confirmed by add only when "Login" is tracked (round 10)`, () => {
       const p = parseFeedback(`${h}\n- Login works now\n- The keyboard no longer covers the notes field\n`);
-      assert.ok(p.skipped.filter((k) => k.confirmed).length >= 1, JSON.stringify(p));
+      assert.equal(p.items.length, 2, JSON.stringify(p));
+      assert.ok(p.items.every((i) => i.unsure && i.confirmUnder), JSON.stringify(p.items));
+      const doc = emptyLedger();
+      addItems(doc, parseFeedback('- Login\n').items, { source: 'a', at: T, rawText: 'a' });
+      const out = addItems(doc, p.items, { source: 'b', at: T, rawText: 'b' }).outcomes;
+      assert.equal(out[0].action, 'confirmed');
+      assert.notEqual(out[1].action, 'confirmed');
     });
   }
   test('verify --ci is not clean after a complaint under "Fixed:"', async () => {
@@ -88,10 +94,10 @@ describe('H1: under a confirmation heading, a line with a sign of a problem is a
     // the parser keeps the line as a flagged item that the ledger must not treat as a confirmation
     assert.ok(p.items.every((i) => i.unsure), JSON.stringify(p.items));
     assert.equal(p.items.length, 2);
-    const forged = [{ text: 'Login crashes on save', detail: [], tags: [], checked: null, line: 2, confirmUnder: 'Done', unsure: 'under a "Done" heading' }];
-    const { outcomes } = addItems(doc, forged, { source: 'b', at: T, rawText: 'b' });
-    assert.notEqual(outcomes[0].action, 'confirmed');
-    const ok = [{ text: 'Search results sorted by date now', detail: [], tags: [], checked: null, line: 3, confirmUnder: 'Done', unsure: 'under a "Done" heading' }];
+    // round 10: only the same wording as a tracked item confirms; a near match never does
+    const near = [{ text: 'Login crashes when saving', detail: [], tags: [], checked: null, line: 2, confirmUnder: 'Done', unsure: 'under a "Done" heading' }];
+    assert.notEqual(addItems(doc, near, { source: 'b', at: T, rawText: 'b' }).outcomes[0].action, 'confirmed');
+    const ok = [{ text: 'Search results sorted by date', detail: [], tags: [], checked: null, line: 3, confirmUnder: 'Done', unsure: 'under a "Done" heading' }];
     assert.equal(addItems(doc, ok, { source: 'c', at: T, rawText: 'c' }).outcomes[0].action, 'confirmed');
   });
 });
@@ -253,7 +259,7 @@ describe('architecture: every way a line stops being an item goes through the sa
   });
   test('add records no line as skipped without the gate: the same holds through the CLI', async () => {
     const dir = await project();
-    const r = await cli(['add', '-', '--json'], { cwd: dir, input: 'Fixed:\n- Last row missing in the export\n- Login works now\n' });
+    const r = await cli(['add', '-', '--json'], { cwd: dir, input: 'Fixed:\n- Last row missing in the export\n- works\n' });
     const out = json(r);
     assert.equal(out.outcomes.length, 1);
     assert.ok(out.skipped.some((k) => k.confirmed));

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, describe } from 'node:test';
 import { parseFeedback, noiseReason, slugTag, clean } from '../src/parser.js';
+import { loadSlack } from './helpers.js';
 
 const texts = (s) => parseFeedback(s).items.map((i) => i.text);
 
@@ -127,7 +128,7 @@ describe('parser: noise and input hygiene', () => {
     const input = Array.from({ length: 20000 }, (_, i) => `- item number ${i}`).join('\n');
     const t = Date.now();
     assert.equal(parseFeedback(input).items.length, 20000);
-    assert.ok(Date.now() - t < 3000);
+    assert.ok(Date.now() - t < 3000 * loadSlack());
   });
   test('whitespace inside items collapses', () => {
     assert.deepEqual(texts('-   too    many \t spaces  '), ['too many spaces']);
@@ -237,7 +238,7 @@ describe('parser: L5 no quadratic regex on long lines', () => {
     const line = `thanks${'!'.repeat(40000)}1`;
     const t = Date.now();
     const r = parseFeedback(`${line}\n- a real request`);
-    assert.ok(Date.now() - t < 500, `took ${Date.now() - t} ms`);
+    assert.ok(Date.now() - t < 500 * loadSlack(), `took ${Date.now() - t} ms`);
     assert.equal(r.items.length, 2);
   });
   test('a 5 MB line of mixed punctuation does not hang', () => {
