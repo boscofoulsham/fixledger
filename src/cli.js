@@ -13,8 +13,8 @@ import { runDemo } from './demo.js';
 import { gitDirty, gitHead, gitTopLevel } from './git.js';
 import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, normaliseId, saveLedger, withLock, atomicWrite } from './ledger.js';
 import { AUTO_THRESHOLD, TRIAGE_THRESHOLD } from './match.js';
-import { addItems, ciFailures, claim, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, selectItems, reraiseNote, removeCheck, removeItems, reopen, setCheck, splitItem, supersede, verify, withdraw, wontfix } from './ops.js';
-import { parseFeedback } from './parser.js';
+import { addItems, ciFailures, claim, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, selectItems, reraiseNote, snap, removeCheck, removeItems, reopen, setCheck, splitItem, supersede, verify, withdraw, wontfix } from './ops.js';
+import { complaintShape, parseFeedback } from './parser.js';
 import { renderLedgerMd, reportJson, reportText, statusText } from './render.js';
 import { STATUSES } from './status.js';
 import { UserError, colourEnabled, makePaint, nowIso, ordinal, plural, truncate } from './util.js';
@@ -80,6 +80,7 @@ numbering (1. 1) a.), checkboxes, plain lines, nested sub-bullets (kept as detai
 lines. Nothing is dropped without a trace: every pasted line becomes an item (possibly flagged "?"), a
 repeat, a confirmation note on the item it is about, or an entry under "Lines that did not become items"
 in LEDGER.md (and the "imports" list of ledger.json).
+If every line is skipped, the import is still recorded and the exit is 2.
 
 Each new item is compared with the existing items in two tiers:
   - the same sentence is recorded as "re-raised": the same characters after trimming the line and a
@@ -322,7 +323,7 @@ function readInputFile(file, cwd) {
     throw new UserError(`cannot read ${file}: ${/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT' ? 'no such file' : /** @type {Error} */ (e).message}`);
   }
   if (!st.isFile()) throw new UserError(`${file} is not a file`);
-  if (st.size > MAX_INPUT_BYTES) throw new UserError(`${file} is larger than ${MAX_INPUT_BYTES / 1024 / 1024} MB`);
+  if (st.size > MAX_INPUT_BYTES) throw new UserError(`${file} is larger than ${MAX_INPUT_BYTES / 1024 / 1024} MiB`);
   return decodeInput(fs.readFileSync(p), file);
 }
 
@@ -351,7 +352,7 @@ async function readStdin(stdin) {
   let size = 0;
   for await (const c of stdin) {
     size += c.length;
-    if (size > MAX_INPUT_BYTES) throw new UserError(`input is larger than ${MAX_INPUT_BYTES / 1024 / 1024} MB`);
+    if (size > MAX_INPUT_BYTES) throw new UserError(`input is larger than ${MAX_INPUT_BYTES / 1024 / 1024} MiB`);
     chunks.push(c);
   }
   return decodeInput(Buffer.concat(chunks), 'the input');
@@ -525,7 +526,10 @@ async function cmdAdd(args, ctx) {
   const threshold = values.threshold !== undefined ? parseNumber('threshold', values.threshold, { min: AUTO_THRESHOLD, max: 1 }) : Math.max(config.matchThreshold ?? AUTO_THRESHOLD, AUTO_THRESHOLD);
   const owner = (values.owner ?? config.owner)?.toString().trim() || undefined;
   const parsed = parseFeedback(text, { owner });
-  if (parsed.items.length === 0 && !parsed.skipped.some((x) => x.confirmed)) throw new UserError(`no feedback items found in ${file && file !== '-' ? file : 'the input'}${parsed.skipped.length ? ` (${parsed.skipped.length} line(s) looked like greetings, headings or separators)` : ''}`);
+  const where = file && file !== '-' ? file : 'the input';
+  if (parsed.lineCount === 0) throw new UserError(`no feedback items found in ${where}`);
+  // Nothing became an item: the import is still written (every skipped line, as typed, is in the import record) and the exit is 2.
+  const nothing = parsed.items.length === 0 && !parsed.skipped.some((x) => x.confirmed);
   const undecoded = (text.match(/\uFFFD/g) ?? []).length;
   const dry = Boolean(values['dry-run']);
   const explicit = values.source?.trim();
@@ -544,7 +548,7 @@ async function cmdAdd(args, ctx) {
   for (const o of outcomes) counts[o.action] += 1;
   if (values.json) {
     ctx.out(JSON.stringify({ dryRun: dry, source, autoThreshold: threshold, outcomes, skipped: parsed.skipped, confirmed: [...(result.confirmed ?? []), ...outcomes.filter((o) => o.action === 'confirmed').map((o) => ({ text: o.text, match: { id: o.id, status: o.status, score: o.score } }))], counts, duplicateOf }, null, 2));
-    return 0;
+    return nothing && !duplicateOf ? 2 : 0;
   }
   if (duplicateOf) {
     ctx.out(ctx.paint('yellow', `Nothing added: this paste is byte-identical to "${duplicateOf.source}", already imported today (${plural(duplicateOf.items, 'item')}). If it was sent again, run it with --reimport to record each item as raised again.`));
@@ -592,6 +596,7 @@ async function cmdAdd(args, ctx) {
   }
   for (const k of parsed.skipped.filter((x) => !x.confirmed)) ctx.out(ctx.paint('grey', `  skipped line ${k.line} (${k.reason}): ${truncate(k.text, 70)}`));
   if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage --format compact" and decide each "?" item before working on any of them.'));
+  if (nothing) throw new UserError(`no feedback items found in ${where}: all ${plural(parsed.lineCount, 'line')} were skipped (greetings, headings, separators, sign-offs, chat metadata); they are listed above${dry ? '' : ' and written, as typed, to the import record (LEDGER.md, "Lines that did not become items")'}. If one of them is a request, add it again as its own line.`);
   return 0;
 }
 
@@ -606,14 +611,16 @@ function triageHints(item, candidates, ctx, more) {
   const out = [];
   const opposite = candidates.find((c) => /possible (?:over-correction\/)?opposite/.test(c.why ?? ''));
   const withdrawal = WITHDRAWAL.test(item.text);
+  const complaint = complaintShape(item.text);
   if (unsure) {
     out.push(`    a request, keep it:    fixledger new ${item.id}`);
-    out.push(`    not a request:         fixledger remove ${item.id} --reason "..."`);
+    if (!complaint) out.push(`    not a request:         fixledger remove ${item.id} --reason "..."`);
+    else out.push('    it has a sign of a problem in it: keep it unless a person has read it and says it is not one');
     if (first) out.push(`    a request that repeats ${first.id}: fixledger link ${item.id} ${first.id}`);
   } else {
     out.push(`    same request:      fixledger link ${item.id} ${first ? first.id : 'FB-xxx'}`);
     out.push(`    different request: fixledger new ${item.id}`);
-    out.push(`    not a request (greeting, title, "X works now", sign-off): fixledger remove ${item.id} --reason "..."`);
+    if (!complaint) out.push(`    not a request (greeting, title, "X works now", sign-off): fixledger remove ${item.id} --reason "..."`);
   }
   if (opposite) out.push(`    asks for the opposite of ${opposite.id}: after "fixledger new ${item.id}", run fixledger supersede ${item.id} ${opposite.id}`);
   if (withdrawal) out.push(`    withdraws an earlier request: fixledger withdraw FB-xxx --quote "<their words>" --from ${item.id}`);
@@ -855,7 +862,7 @@ async function cmdShow(args, ctx) {
   ctx.out(`  ${item.text}`);
   for (const d of item.detail) ctx.out(`    - ${d}`);
   ctx.out(`source: ${item.source}   created: ${item.created}   raised: ${item.raised}x${item.tags.length ? `   tags: ${item.tags.join(', ')}` : ''}`);
-  if (item.triage?.unsure) ctx.out(`needs triage: is this a request? (${item.triage.unsure}). Original line: ${JSON.stringify(item.triage.original ?? item.text)}. "fixledger new ${item.id}" keeps it, "fixledger remove ${item.id}" deletes it.`);
+  if (item.triage?.unsure) ctx.out(`needs triage: is this a request? (${item.triage.unsure}). Original line: ${JSON.stringify(item.triage.original ?? item.text)}. "fixledger new ${item.id}" keeps it${complaintShape(item.text) ? '. It has a sign of a problem in it: do not remove it unless a person has read it and says it is not a request' : `, "fixledger remove ${item.id}" deletes it`}.`);
   else if (item.triage) ctx.out(`needs triage: possibly a re-raise of ${item.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}. See "fixledger triage".`);
   if (item.aliases?.length) ctx.out(`also phrased as: ${item.aliases.map((a) => JSON.stringify(a)).join('; ')}`);
   if (item.reported) ctx.out('note: reported broken by the user after it was verified. Run "fixledger verify": a failing check confirms the regression; a passing one means the check may be testing the wrong thing.');
@@ -961,8 +968,9 @@ async function cmdCheck(args, ctx) {
     const item = await mutate(root, ctx, (doc) => {
       const it = getItem(doc, idArg);
       if (!it.suspect) throw new UserError(`${it.id} is not marked as re-raised after verification`);
+      const before = snap(it);
       delete it.suspect;
-      it.history.push({ at, event: 'check-confirmed', note: 'human reviewed the check after a re-raise' });
+      it.history.push({ at, event: 'check-confirmed', before, note: 'human reviewed the check after a re-raise' });
       return it;
     });
     ctx.out(`${item.id}: marked as reviewed.`);

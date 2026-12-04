@@ -9,7 +9,8 @@
   "scripts": {
     "test": "node --test \"test/**/*.test.js\"",
     "coverage": "node --test --experimental-test-coverage \"test/**/*.test.js\"",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "readme": "node test/readme-numbers.js --write"
   },
   "keywords": ["ai", "agent", "claude-code", "codex", "feedback", "regression", "verification", "checklist", "cli"],
   "repository": { "type": "git", "url": "git+https://github.com/boscofoulsham/fixledger.git" },

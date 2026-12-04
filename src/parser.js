@@ -62,6 +62,8 @@ const CHATTER = /^(?:ok(?:ay)?|so|right|alright|anyway|well|hmm+)\b[\s,.!:-]*(?:
 const INTRO_ROUND = /^(?:(?:[^.!?]{0,40}[,:–—-]\s*)?(?:round|build|batch|iteration|pass)\s*#?\d+|(?:round|build|batch|iteration|pass)\s*#?\d+\s*(?:feedback|notes?|list))\s*[.!:]*$/i;
 // "<App> build 2 notes", "round 3 - tested on iphone + kestrel 7", "Round 2. Mostly good, but ...:"
 const TITLE_BUILD = /^(?:[a-z0-9' ,]{0,30}\s)?(?:build|round|batch|iteration|pass)\s*#?\d+\s*(?:notes?|feedback|list|thoughts|bugs|review)?\s*(?:[-–—:(,.].*)?$/i;
+// "# Ferrytime build 9", "# Build 9 feedback", "# v2.3 round 4 notes": a one-hash title that names a build, never a section
+const BUILD_TITLE = /\b(?:build|round|batch|pass|release|beta|version)\s*#?\d+|\bv\.?\s?\d+(?:\.\d+)*\b/i;
 const TITLE_ROUND_SENTENCE = /^(?:round|build|batch)\s*#?\d+\s*[.:!]/i;
 const NOTES_BELOW = /\b(?:notes?|list|feedback|things|bugs|batch|stuff|round|review|comments|issues|items|rest|ones)\s+(?:below|follows?|here)\s*[.:!]*$|\bin no particular order\s*[.:!]*$|^(?:yo|hey|hi|hello)\b[\s,!:-]*here(?:'?s| is| are)\b.*\b(?:batch|lot|list|set|round|feedback|notes)\b/i;
 // Closing remarks: they start with a thanks/praise/apology word and contain only closing vocabulary.
@@ -115,7 +117,7 @@ export function hasRequestSignal(t) {
 // Anything that makes a line a possible complaint or request. A line is a confirmation only when it has none of these
 // (fail-closed: when in doubt the line is a flagged item, never a "confirmed working" note).
 const PROBLEM =
-  /\b(?:not|no|never|nothing|nobody|none|cannot|\w+n't|now|still|again|twice|thrice|wrong|broken|broke|bugs?|errors?|crash\w*|missing|fail\w*|stuck|slow|huge|tiny|too|only|but|worse|instead|blank|empty|duplicat\w*|doubl\w*|please|pls|should|needs?|want\w*|make|makes|add|fix|change|can|could|would|let|allow|stop\w*|remove|show|give|turn|revert|undo|restore|bring|get|gets|times)\b|\d\s*x\b|\d+\s*times|\?|[£$€]\s?0(?![.,\d]*[1-9])/i;
+  /\b(?:not|no|never|nothing|nobody|none|cannot|\w+n't|now|still|again|twice|thrice|wrong|broken|broke|bugs?|errors?|crash\w*|missing|fail\w*|stuck|slow|huge|tiny|too|only|but|worse|instead|blank|empty|duplicat\w*|doubl\w*|please|pls|should|needs?|want\w*|make|makes|add|fix|change|can|could|would|let|allow|stop\w*|remove|show|give|turn|revert|undo|restore|bring|get|gets|(?:a few|several|many|two|three|four|five|multiple|some)\s+times)\b|\d\s*x\b|\d+\s*times|\?|[£$€]\s?0(?![.,\d]*[1-9])/i;
 /**
  * Does the line carry any problem signal (a negation, "now", "still", "again", "twice", a count with "x" or "times", a
  * question mark, a request verb, a trouble word)? @param {string} t @param {{allowNow?: boolean}} [o]
@@ -225,6 +227,94 @@ function isFillerWords(words) {
 
 // A reply to someone else's comment ("Looking into it", "on it", "will do").
 const CHAT_ACK = /^(?:looking into|on it|will do|noted|got it|agreed|sounds good|makes sense|checking|investigating|working on it|ack\b|seen\b)/i;
+/** Takes trailing spaces and punctuation off, in linear time (a regex like /[\s,.]+$/ is quadratic on a long run). @param {string} s */
+function trimTail(s) {
+  let e = s.length;
+  while (e > 0 && /[\s,;:.!-]/.test(s[e - 1])) e -= 1;
+  return s.slice(0, e);
+}
+// ---- The one gate. Every way a line can leave the parser as something other than an item (a confirmation, a sign-off,
+// a greeting, an introduction, a heading, a chat remark, the list owner's reply) goes through `gate()` first. If it says
+// the line has a sign of a problem, the line stays an item (flagged), whatever else it looks like. `skip()` in
+// parseFeedback is the only place a line is recorded as skipped, and it asks `skipClass()` which gate applies to the
+// reason it was given; `SKIP_CLASSES` is what the architecture test enumerates.
+// Words that make up a generic heading or introduction ("Still broken", "A few things to fix", "Round 5 notes").
+const LABEL_WORDS = new Set(
+  'still broken not working bugs bug issues issue problems problem new features feature requests request wishlist wish list changes change fixes fix fixed to do todo things thing i we found noticed need needs fixing improvements improvement other general misc miscellaneous ideas idea suggestions suggestion open outstanding remaining the my more and of for build round batch pass notes note feedback yet happening regressions regression from last this week today a few couple some here are is below following as promised again again: my list quick ones top first second third next latest another set review comments tweaks bits pieces rest stuff all hi hello hey dear morning afternoon evening there team everyone folks no particular order in on after before it on thanks thank you cheers'.split(' '),
+);
+const CONFIRM_START = /^(?:fixed|done|working|sorted|resolved|completed|works)\b/i;
+const PARTIAL_HEAD = /\b(?:half|some|only|partly|partially|sometimes|mostly|barely|kind of|sort of|mainly|rarely|usually|occasionally|nothing|nobody|neither|hardly|almost|nearly|so far|apart from|aside from|except|besides)\b/i;
+function labelRemainder(t) {
+  return t
+    .split(/\s+/)
+    .filter((w) => /[\p{L}\p{N}]/u.test(w) && !LABEL_WORDS.has(w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '')) && !/^(?:v?\d+(?:\.\d+)*|#\d+)[:.]?$/.test(w))
+    .join(' ');
+}
+/** The text of a closing remark with the thanks and the greeting taken off. @param {string} t */
+export function closerRest(t, loose = false) {
+  let r = t.replace(GREETING_PREFIX, '').trim();
+  r = r.replace(CLOSER_TAIL, '').trim();
+  // leading closers and chat openers come off one after another: "That's all, thanks, the logo is blurry"
+  for (let k = 0; k < 4; k++) {
+    const before = r;
+    r = r.replace(/^[\s,;:.!-]+/, '').replace(CLOSING, '').replace(THATS_ALL, '').replace(/^(?:thanks|thank you|thx|ta|cheers)\b(?:\s+(?:so much|all|again|a lot|for (?:the |your )?(?:update|feedback|help|that|this|everything|patience|time)))?(?=\s*(?:[,.!:;–—-]|$))/i, '').trim();
+    // inside a line already read as a sign-off, "thanks" in front of the rest needs no punctuation ("That's all, thanks the logo is blurry")
+    if (loose) r = r.replace(/^(?:thanks|thank you|thx|ta|cheers)\b\s*/i, '');
+    if (r === before) break;
+  }
+  return trimTail(r);
+}
+/**
+ * @param {string} text the line (marker and chat prefix already taken off)
+ * @param {'confirmation'|'closer'|'label'|'chat'} cls what the line was about to be treated as
+ * @returns {string|null} why the line must stay an item, or null when it may leave
+ */
+export function gate(text, cls) {
+  const t = String(text).replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
+  // a confirmation, a sign-off or a heading is short; a long line is something someone wrote to say something
+  if (t.length > 300) return 'a long line (more than a short remark)';
+  if (cls === 'confirmation') {
+    if (PARTIAL_HEAD.test(t)) return 'a qualifier (only, mostly, so far, except ...)';
+    if (problemSignal(t.replace(/\bno longer\b(?!\s+works?)/gi, ' '), { allowNow: true })) return 'a word that reads as a problem or a request';
+    if (CONTRAST_CONFIRMED.test(t)) return 'a word of contrast or complaint';
+    return null;
+  }
+  if (cls === 'closer') {
+    const rest = closerRest(t, true);
+    if (!rest) return null;
+    if (problemSignal(rest, { allowNow: true })) return 'a word that reads as a problem or a request';
+    const words = rest.split(/\s+/).length;
+    if ((words >= 4 ? hasShape(rest) : words >= 3 && VERBISH.test(rest)) && !(PRAISE.test(rest) && !NEGATED.test(rest))) return 'a sentence that reads as a problem or a request';
+    return null;
+  }
+  if (cls === 'chat') return problemSignal(t, { allowNow: true }) ? 'a word that reads as a problem or a request' : null;
+  // label: an introduction, a title, a heading, a chat remark
+  // a title made only of generic words ("Still broken", "A few things to fix") says nothing; anything else is judged whole
+  const plain = t.replace(GREETING_PREFIX, '');
+  return labelRemainder(plain) && problemSignal(plain, { allowNow: true }) ? 'a word that reads as a problem or a request' : null;
+}
+/** Does the line, as an item, look like a complaint or a request (so that nothing may suggest removing it)? @param {string} t */
+export function complaintShape(t) {
+  return problemSignal(t) || (closerRest(t) !== trimTail(t.trim()) && gate(t, 'closer') !== null);
+}
+const STRUCTURAL_REASON = /^(?:chat system line|reaction count|chat header|separator|timestamp|reaction or read receipt|link only|comment pane label|html tag line|attachment file name|table header row|status column heading|no text)/;
+const EVIDENCE_REASON = /^confirmation \((?:struck through|closed row of a table)\)/;
+/**
+ * Which gate a skip reason must pass. null: the line is not judged by its words (a separator, a timestamp, a chat
+ * header, a fixed system line) or the evidence is not its words (struck through, a closed row in a status column).
+ * @param {string} reason
+ */
+export function skipClass(reason) {
+  if (STRUCTURAL_REASON.test(reason) || EVIDENCE_REASON.test(reason)) return null;
+  if (/^confirmation heading/.test(reason)) return 'label';
+  if (/^(?:confirm|praise)/.test(reason)) return 'confirmation';
+  if (/sign-off|greeting|thanks|closing/.test(reason)) return 'closer';
+  if (/list owner|chatter/.test(reason)) return 'chat';
+  return 'label';
+}
+/** Every reason the parser can skip a line for, with the gate it passes. Enumerated by the architecture test. */
+export const SKIP_CLASSES = ['confirmation', 'closer', 'label', 'chat', null];
+
 // Spoken or typed asides that are never requests.
 const CHAT_PHRASES = [/^(?:oh\s+)?wait[, ]+(?:one|just|another)\s+(?:more|thing)(?:\s+thing)?$/i, /\b(?:can you hear me|is this (?:on|recording)|testing,? (?:one|1)[, ]+(?:two|2))\b/i];
 /**
@@ -233,7 +323,7 @@ const CHAT_PHRASES = [/^(?:oh\s+)?wait[, ]+(?:one|just|another)\s+(?:more|thing)
  * @returns {{reason: string, risky: boolean}|null} risky: it looks like chat but also says something
  *   that could be a request, so it must not be dropped
  */
-function classifyNoise(line, afterSignoff) {
+function classifyNoiseRaw(line, afterSignoff) {
   const t = line.trim();
   if (t.length > 200) return null; // long lines are never filler (and are not worth regex time)
   const words = t.split(/\s+/).length;
@@ -245,7 +335,7 @@ function classifyNoise(line, afterSignoff) {
   if (words <= 14 && (THATS_ALL.test(plain) || THATS_ALL_TAIL.test(plain)) && !RESIDUAL.test(plain.replace(THATS_ALL, ''))) return { reason: 'sign-off', risky: false };
   if (words <= 14 && TITLE_BUILD2.test(plain)) return loose('intro');
   if (words <= 12 && SIGNOFF_DASH.test(plain)) return { reason: 'sign-off', risky: false };
-  if (words <= 12 && CLOSER_TAIL.test(plain)) return loose('sign-off', RESIDUAL.test(plain.replace(CLOSER_TAIL, '')) || sig);
+  if (words <= 12 && CLOSER_TAIL.test(plain)) return loose('sign-off', RESIDUAL.test(plain.replace(CLOSER_TAIL, '')) || sig || gate(plain, 'closer') !== null);
   if (words <= 4 && SIGNATURE.test(t)) return { reason: 'sign-off', risky: false };
   if (words <= 20 && ROUND_OF_NOTES.test(plain)) return loose('intro');
   if (words <= 20 && HERE_COLON.test(t)) return loose('intro');
@@ -274,6 +364,14 @@ function classifyNoise(line, afterSignoff) {
   if (/\p{L}/u.test(plain) && isFillerWords(plainWords) && !/[?]/.test(t)) return { reason: 'filler', risky: false };
   return null;
 }
+/** classifyNoiseRaw, then the gate: a line the rules would drop that has a sign of a problem is risky (kept, flagged). */
+function classifyNoise(line, afterSignoff) {
+  const r = classifyNoiseRaw(line, afterSignoff);
+  if (!r || r.risky) return r;
+  const cls = skipClass(r.reason);
+  const why = cls ? gate(line.trim(), cls) : null;
+  return why ? { reason: r.reason, risky: true } : r;
+}
 const INTRO_ASK_LEAD = /^(?:please|pls|can you|could you)\s+(?:fix|do|change|handle|look at|address)\s+(?:the following|these|those|all of these|everything below|the below)\b/i;
 
 /**
@@ -296,7 +394,8 @@ export function noiseReason(line, afterSignoff = false) {
  */
 export function chatFlag(line, afterSignoff = false) {
   const r = classifyNoise(line, afterSignoff);
-  return r?.risky ? `looks like ${r.reason === 'intro' ? 'an introduction or title' : r.reason === 'closing' ? 'a closing remark' : 'chat'} but also mentions a problem or a request` : null;
+  if (r?.risky && r.reason === 'sign-off' && closerRest(line.trim()) !== trimTail(line.trim()) && gate(line.trim(), 'closer') !== null) return 'a request or a problem with thanks or cheers in it: a request?';
+  return r?.risky ? `looks like ${r.reason === 'intro' ? 'an introduction or title' : r.reason === 'closing' ? 'a closing remark' : r.reason === 'confirmation' ? 'a confirmation' : 'chat'} but also mentions a problem or a request` : null;
 }
 
 // Chat exports. https://faq.chatapp.example/1180414079177245 describes the export as one line per message
@@ -308,16 +407,16 @@ const WA_IOS = /^\[\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4},?\s+\d{1,2}:\d{2}(?::\d{2})?(
 const WA_ANDROID = /^\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4},?\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AaPp]\.?[Mm]\.?)?\s+[-–]\s+/;
 const WA_SENDER = /^([^:]{1,40}?):\s*(?=\S|$)/;
 const SYSTEM_LINE =
-  /^(?:<\s*(?:media|image|video|audio|sticker|gif|document|contact card|voice message)s? omitted\s*>|(?:image|video|audio|sticker|gif|document|media) omitted|you sent(?: an? (?:attachment|photo|sticker|gif|message|voice message))?|(?:[\p{L}'’. -]{1,30} )?(?:liked|loved|laughed at|disliked|emphasi[sz]ed|questioned) (?:a|an|the|your) (?:message|photo|reply)\b.*|.{1,40}\breacted\b.*|.{1,40}\bsent an? (?:attachment|photo|sticker|gif)\b.*|active now|typing\.\.\.?|you unsent a message|.{1,40}\bunsent a message|<attached:[^>]*>|<this message was edited>|this message was deleted\.?|you deleted this message\.?|messages and calls are end-to-end encrypted\b.*|missed (?:voice|video) call\b.*|\d+ repl(?:y|ies)|(?::[\w+'-]+:\s*\d*\s*)+|(?:\p{Extended_Pictographic}\uFE0F?\s*)+\d*|reply|reply all|edited|forwarded|begin conversation|\[(?:(?:image|photo|picture|video|voice|message|note|audio|file|gif|sticker|document|attachment|contact|location|live|poll|screenshot|recording|call|media|emoji|reaction)\s*){1,3}\]|<(?:(?:image|photo|video|voice|audio|file|gif|sticker|document|attachment|contact|location)\s*){1,3}>|seen|delivered|show more|see more|(?:(?:\p{Extended_Pictographic}\uFE0F?|:[\w+'-]+:)\s*\d*\s*){2,}|.{0,60}\bpinned (?:a|the) message(?: to this channel)?\b.*|.{0,40}\b(?:joined|left) the (?:server|channel|group|chat|conversation)\b.*|.{0,40}\bstarted a (?:thread|call|huddle)\b.*|.{0,40}\bchanged the (?:group|channel) (?:name|photo|description|icon)\b.*)$/iu;
+  /^(?:<\s*(?:media|image|video|audio|sticker|gif|document|contact card|voice message)s? omitted\s*>|(?:image|video|audio|sticker|gif|document|media) omitted|you sent(?: an? (?:attachment|photo|sticker|gif|message|voice message))?|(?:[\p{L}'’. -]{1,30} )?(?:liked|loved|laughed at|disliked|emphasi[sz]ed|questioned) (?:a|an|the|your) (?:message|photo|reply)\b.*|.{1,40}\breacted\b.*|.{1,40}\bsent an? (?:attachment|photo|sticker|gif)\b.*|active now|replying to \S.{0,50}|liked by \S.{0,60}|(?:[\p{L}'’. -]{1,30} )?(?:liked|loved) a message|typing\.\.\.?|you unsent a message|.{1,40}\bunsent a message|<attached:[^>]*>|<this message was edited>|this message was deleted\.?|you deleted this message\.?|messages and calls are end-to-end encrypted\b.*|missed (?:voice|video) call\b.*|\d+ repl(?:y|ies)|(?::[\w+'-]+:\s*\d*\s*)+|(?:\p{Extended_Pictographic}\uFE0F?\s*)+\d*|reply|reply all|edited|forwarded|begin conversation|\[(?:(?:image|photo|picture|video|voice|message|note|audio|file|gif|sticker|document|attachment|contact|location|live|poll|screenshot|recording|call|media|emoji|reaction)\s*){1,3}\]|<(?:(?:image|photo|video|voice|audio|file|gif|sticker|document|attachment|contact|location)\s*){1,3}>|seen|delivered|show more|see more|(?:(?:\p{Extended_Pictographic}\uFE0F?|:[\w+'-]+:)\s*\d*\s*){2,}|.{0,60}\bpinned (?:a|the) message(?: to this channel)?\b.*|.{0,40}\b(?:joined|left) the (?:server|channel|group|chat|conversation)\b.*|.{0,40}\bstarted a (?:thread|call|huddle)\b.*|.{0,40}\bchanged the (?:group|channel) (?:name|photo|description|icon)\b.*)$/iu;
 // Name, then an optional day ("Yesterday", "Mon", "9/12", "9 Dec") and the time: Slack, Teams.
 const HEADER_DAY = '(?:(?:Today|Yesterday|Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*|\\d{1,2}[/.]\\d{1,2}(?:[/.]\\d{2,4})?|\\d{1,2}\\s+[A-Z][a-z]{2,8}),?\\s+';
 const SLACK_HEADER = new RegExp(
-  `^\\p{Lu}[\\p{L}'’.-]*(?:\\s+\\p{Lu}[\\p{L}'’.-]*){1,2}(?:\\s+\\([\\p{L}/ ]{2,15}\\))?,?\\s+\\[?(?:${HEADER_DAY})?\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[AaPp][Mm])?\\]?$`,
+  `^(\\p{Lu}[\\p{L}'’.-]*(?:\\s+\\p{Lu}[\\p{L}'’.-]*){1,2})(?:\\s+\\([\\p{L}/ ]{2,15}\\))?,?\\s+\\[?(?:${HEADER_DAY})?\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[AaPp][Mm])?\\]?$`,
   'u',
 );
 // A transcript segment starts with its time: "[00:00:09] text", "(0:12) text".
 const TRANSCRIPT_TS = /^(?:\[\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?\]|\(\d{1,2}:\d{2}(?::\d{2})?\)|\d{1,2}:\d{2}:\d{2}(?:\.\d+)?)\s+(?=\S)/;
-const SLACK_HEADER_ONE = /^\p{Lu}[\p{L}'’.-]*,?\s+\[?\d{1,2}:\d{2}(?::\d{2})?\s?[AaPp][Mm]\]?$/u;
+const SLACK_HEADER_ONE = /^(\p{Lu}[\p{L}'’.-]*),?\s+\[?\d{1,2}:\d{2}(?::\d{2})?\s?[AaPp][Mm]\]?$/u;
 
 // ---- Metadata lines (generic). Chat and tracker pastes carry lines that say who, when, what state or how people
 // reacted. None of them is a request. Certain ones are skipped (and listed by `add`); doubtful ones are flagged.
@@ -355,9 +454,31 @@ export function isNameTime(s) {
   }
   const m = s.match(/^(.{1,40}?)\s+[—–-]\s+(.{3,40})$/u);
   if (!m || !isTimestampOnly(m[2])) return false;
-  const toks = m[1].trim().split(/\s+/);
+  const toks = stripQualifier(m[1]).split(/\s+/);
   return toks.length <= 4 && toks.every((x) => NAME_TOKEN.test(x));
 }
+/** "Priya (studio)", "Marcus [mod]": a display name with a role or note in brackets. @param {string} n */
+function stripQualifier(n) {
+  return n.replace(/\s*(?:\([^)]{1,30}\)|\[[^\]]{1,30}\])/g, '').trim();
+}
+/**
+ * The sender named by a chat header line, or null: Slack and Teams ("Sam Okafor  09:16", "Sam Okafor  9:16 AM", "Sam, 9:58 AM",
+ * "Tom Reid, 04/12/2026 14:10"), Discord ("Priya (studio) — 03/12/2026 10:40"), and "[08:49] Sam Okafor".
+ * @param {string} s
+ */
+export function headerName(s) {
+  const slack = s.match(SLACK_HEADER) ?? s.match(SLACK_HEADER_ONE);
+  if (slack) return slack[1];
+  if (!isNameTime(s)) return null;
+  const bracket = s.match(/^\[?\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?\]?\s+(.{1,40})$/i);
+  if (bracket) return bracket[1].trim();
+  const m = s.match(/^(.{1,40}?)\s+[—–-]\s+(.{3,40})$/u);
+  return m ? m[1].trim() : null;
+}
+const sameName = (header, owner) => {
+  const o = String(owner).trim().toLowerCase();
+  return header.toLowerCase() === o || stripQualifier(header).toLowerCase() === o;
+};
 const TAPBACK = /^(?:loved|liked|disliked|laughed at|emphasi[sz]ed|questioned|reacted to)\s+[“"„‘].*[”"’]$|^\S+\s+reacted with\b.*$|^(?:read|delivered|seen)(?:\s+by\b.*|\s+(?:at\s+)?(?:\d{1,2}:\d{2}|today|yesterday)\b.*)?$/i;
 const STATUS_WORD = /^(?:to ?do|in progress|in review|in testing|backlog|doing|blocked|on hold|icebox|reopened|re-opened|selected for development)$/i;
 const URL_ONLY = /^<?(?:https?:\/\/|www\.)\S+>?$/i;
@@ -366,7 +487,7 @@ const HTML_LINE = /^(?:<\/?(?:details|summary|br|hr|p|div|span|img|blockquote|pr
 const ATTACHMENT = /^[\w ().-]{1,60}\.(?:png|jpe?g|gif|heic|webp|pdf|mov|mp4|m4a|mp3|wav|zip|docx?|xlsx?|csv|txt)$/i;
 const HEADER_WORDS = new Set(
   ('summary title description subject issue issue-key key id status priority assignee reporter type issue-type t created updated labels sprint resolution ' +
-    'component components epic epic-link story-points due-date fix-version fix-versions severity owner name state').split(' '),
+    'component components epic epic-link story-points due-date fix-version fix-versions severity owner name state team project cycle estimate points creator completed canceled archived url parent identifier').split(' '),
 );
 const TEXT_COLUMNS = ['summary', 'title', 'subject', 'description', 'name', 'issue'];
 const CLOSED_STATUS = /^(?:closed|done|resolved|fixed|released|complete[d]?|verified)$/i;
@@ -415,7 +536,7 @@ function tableHeader(line) {
     const cols = cells.map((c) => c.toLowerCase().replace(/\s+/g, '-'));
     if (cols.length < 3 || cols.some((c) => c.length > 24)) continue;
     const known = cols.filter((c) => HEADER_WORDS.has(c)).length;
-    if (known < 2 || known < cols.length * 0.6) continue;
+    if (known < 2 || (known < cols.length * 0.6 && !(known >= 3 && cols.some((c) => TEXT_COLUMNS.includes(c))))) continue;
     return { sep, cols, text: cols.findIndex((c) => TEXT_COLUMNS.includes(c)), status: cols.indexOf('status') };
   }
   return null;
@@ -448,7 +569,9 @@ function classifyMeta(prepped) {
       table = null;
       continue;
     }
-    if (ts[i]) meta[i] = { skip: 'timestamp (not a request)' };
+    // a stamped name above an unstamped line is a header; in a transcript every line is stamped, so none is
+    if (p.stampedName && nextOf.get(i) >= 0 && !prepped[nextOf.get(i)].stamped && !prepped[nextOf.get(i)].quoted) meta[i] = { skip: 'chat header (name and time)' };
+    else if (ts[i]) meta[i] = { skip: 'timestamp (not a request)' };
     else if (isNameTime(s)) meta[i] = { skip: 'chat header (name and time)' };
     else if (TAPBACK.test(s)) meta[i] = { skip: 'reaction or read receipt (not a request)' };
     else if (URL_ONLY.test(s)) meta[i] = { skip: 'link only (not a request)' };
@@ -518,11 +641,14 @@ function prepLine(raw) {
     sender = compact[1];
     s = s.slice(compact[0].length);
   }
+  const stamped = TRANSCRIPT_TS.test(s);
+  // "[08:49] Sam Okafor" on a line of its own, above the message, is a chat header; the stamp stays out of the way either way
+  const stampedName = stamped && isNameTime(s);
   s = s.replace(TRANSCRIPT_TS, '').replace(/\s+\(edited\)$/i, '').trim();
   const system = SYSTEM_LINE.test(s);
   const header = !wa && SLACK_HEADER.test(s);
   const headerOne = !wa && !header && SLACK_HEADER_ONE.test(s);
-  return { raw: r, s, quoted, system, header, headerOne, sender };
+  return { raw: r, s, quoted, system, header, headerOne, sender, stamped, stampedName };
 }
 
 // A noun phrase followed by emoji of delight ("dark mode 😍😍", "price on the class list 👌") says "I like this", not "do this".
@@ -566,7 +692,9 @@ function commonFlag(text, ctx = {}) {
     const upper = text.replace(/[^\p{Lu}]/gu, '').length;
     if (letters !== letters.toUpperCase() && (letters.length >= 6 && upper / letters.length >= 0.5 && /\p{Lu}{3,}/u.test(text) || (/\([^)]{2,30}\)\s*$/.test(text) && bareWords.length <= 5 && /^\p{Lu}/u.test(text)))) return 'looks like a label or a heading: a request?';
   }
-  if (looksLikeConfirmation(text) && problemSignal(text)) return 'says "now" or "gone" but also has a sign of a problem (twice, huge, wrong, a count, a negation): a new report, or a confirmation?';
+  // "The logo is blurry on retina, thanks": a complaint that ends with thanks is a request, never a confirmation
+  if (closerRest(text) !== trimTail(text) && gate(text, 'closer') !== null) return 'a request or a problem with thanks or cheers in it: a request?';
+  if (looksLikeConfirmation(text) && problemSignal(text, { allowNow: true })) return 'says "now" or "gone" but also has a sign of a problem (twice, huge, wrong, a count, a negation): a new report, or a confirmation?';
   if (looksLikeConfirmation(text)) return 'looks like a confirmation ("works now", "X is gone", "much better"), not a request';
   if (/^\^+\s/.test(text)) return 'refers to the message above (a caret): part of that request?';
   if (/[✓✔☑✅]\uFE0F?\s*$/u.test(text)) return 'ends with a tick: done already, or a request?';
@@ -806,6 +934,15 @@ const ISSUE_KEY = /^[A-Z][A-Z0-9]{1,9}-\d{1,6}[:\s]+(?=\S+\s+\S)/;
  * @param {string} input @param {{owner?: string}} [opts]
  * @returns {{items: ParsedItem[], skipped: SkippedLine[], headings: {line: number, text: string}[], lineCount: number}}
  */
+/** What a skip reason says the line was, for the flag on a line the gate kept. @param {string} reason */
+function reasonNoun(reason) {
+  if (/^confirm|^praise/.test(reason)) return 'a confirmation';
+  if (/sign-off|thanks/.test(reason)) return 'a sign-off';
+  if (/greeting/.test(reason)) return 'a greeting';
+  if (/intro|title|heading/.test(reason)) return 'an introduction or heading';
+  if (/list owner/.test(reason)) return "the list owner's reply";
+  return 'chat';
+}
 export function parseFeedback(input, opts = {}) {
   const lines = String(input).replace(/^\uFEFF/, '').split(/\r\n|\r|\n|\u2028|\u2029/);
   /** @type {ParsedItem[]} */
@@ -834,6 +971,7 @@ export function parseFeedback(input, opts = {}) {
   let indentStack = [];
   let blankBefore = false;
   let prevReason = null;
+  let headerSender = '';
   let lastLine = -1;
   let firstMarked = -1;
   let lastMarked = -1;
@@ -860,6 +998,15 @@ export function parseFeedback(input, opts = {}) {
 
   /** @param {number} n @param {string} text @param {string} reason @param {string} [subject] a confirmation: what it confirms */
   const skip = (n, text, reason, subject) => {
+    // The one gate: a line with a sign of a problem is never recorded as skipped; it becomes a flagged item.
+    const cls = skipClass(reason);
+    const why = cls ? gate(clean(stripMarker(subject ?? text).rest), cls) : null;
+    if (why) {
+      const { rest, checked } = stripMarker(text);
+      prevReason = null;
+      newItem(n, clean(rest), checked, indentOf(lines[n - 1] ?? ''), `looks like ${reasonNoun(reason)} but has ${why}: a request?`, text);
+      return undefined;
+    }
     skipped.push({ line: n, text, raw: (lines[n - 1] ?? text).trim(), reason, ...(subject ? { confirmed: true, subject } : {}) });
     prevReason = reason;
     contentSince = true;
@@ -929,8 +1076,12 @@ export function parseFeedback(input, opts = {}) {
     const M = meta[idx];
 
     if (P.system) return skip(n, s, 'chat system line');
-    // The list owner's own replies in a chat ("--owner Dana", or "owner" in config.json) are not requests.
-    if (opts.owner && P.sender && P.sender.toLowerCase() === String(opts.owner).trim().toLowerCase()) return skip(n, s, `a reply from the list owner (${opts.owner}), not a request`);
+    // A header line ("Sam Okafor  09:16", "Priya (studio) — 03/12/2026 10:40", "[08:49] Sam") names the sender of the lines below it.
+    const hn = P.header || P.headerOne || /^chat header/.test(M?.skip ?? '') ? (P.stampedName ? s : headerName(s)) : null;
+    if (hn) headerSender = hn;
+    // The list owner's own replies in a chat ("--owner Dana", or "owner" in config.json) are not requests (unless the gate says they might be).
+    const who = P.sender || (hn ? '' : headerSender);
+    if (opts.owner && who && !hn && sameName(who, opts.owner)) return skip(n, s, `a reply from the list owner (${opts.owner}), not a request`);
     // An en or em dash and a name ("— Dana") closes a message.
     if (/^[–—]\s*\p{Lu}[\p{L}'’.-]{1,20}(?:\s+\p{Lu}[\p{L}'’.-]{1,20})?\s*$/u.test(s)) return skip(n, s, 'sign-off (a name)');
     if (/^\d{1,3}$/.test(s) && prev === 'chat system line') return skip(n, s, 'reaction count (not a request)');
@@ -970,14 +1121,20 @@ export function parseFeedback(input, opts = {}) {
     let m = s.match(MD_HEADING);
     if (m) {
       // "# Tidepool beta 3 – feedback from the parents' group" is a title, not a section of the product.
-      if (m[1].length === 1 && m[2].split(/\s+/).length >= 4 && noiseReason(m[2]) === 'intro') return skip(n, s, 'intro');
+      if (m[1].length === 1 && ((m[2].split(/\s+/).length >= 4 && noiseReason(m[2]) === 'intro') || (m[2].split(/\s+/).length <= 8 && BUILD_TITLE.test(m[2])))) return skip(n, m[2], 'intro');
       const ct = confirmHeadingTitle(m[2]);
+      if (ct && gate(m[2], 'confirmation')) return skip(n, m[2], 'confirmed with a problem in the heading');
+      if (!ct && gate(m[2], 'label')) return skip(n, m[2], 'heading');
+      if (!ct && CONFIRM_START.test(m[2]) && gate(m[2], 'confirmation')) return skip(n, m[2], 'confirmed with a problem in the heading');
       if (ct) confirmHeading(n, s, m[1].length, m[2], false, false);
       else pushHeading(m[1].length, m[2], false);
       return undefined;
     }
     if ((m = s.match(BOLD_HEADING)) && !BULLET.test(s)) {
       const ct = confirmHeadingTitle(m[1]);
+      if (ct && gate(m[1], 'confirmation')) return skip(n, m[1], 'confirmed with a problem in the heading');
+      if (!ct && gate(m[1], 'label')) return skip(n, m[1], 'heading');
+      if (!ct && CONFIRM_START.test(m[1]) && gate(m[1], 'confirmation')) return skip(n, m[1], 'confirmed with a problem in the heading');
       if (ct) confirmHeading(n, s, 2, m[1], false, false);
       else pushHeading(2, m[1], false);
       return undefined;
@@ -987,7 +1144,9 @@ export function parseFeedback(input, opts = {}) {
     // "fixed" after a request is just a confirmation.
     if (!stripMarker(s).marked || (/^✅\uFE0F?\s/u.test(s) && !BULLET.test(s) && !NUMBERED.test(s))) {
       const ct = confirmHeadingTitle(s);
-      if (ct) {
+      if (ct && gate(s, 'confirmation')) {
+        // "Fixed, but not on Android:" is not a heading: it falls through as an ordinary line
+      } else if (ct) {
         const colon = /[:：]\s*$/.test(s);
         const opens = wasBlank || !last || sawStatusHeading;
         const direct = idx + 1 < lines.length && prepped[idx + 1].s !== '';
@@ -1001,7 +1160,7 @@ export function parseFeedback(input, opts = {}) {
     const wrapped = Boolean(current && last && !wasBlank && rootIndent >= 0 && indent > rootIndent);
     if (!wrapped) while (sections.length > 0 && indent <= sections[sections.length - 1].indent) sections.pop();
     const loose = wrapped ? null : looseHeading(s, indent, next);
-    if (loose?.explicit) {
+    if (loose?.explicit && !gate(loose.title, 'label')) {
       pushHeading(2, loose.title, true);
       return undefined;
     }
@@ -1015,7 +1174,7 @@ export function parseFeedback(input, opts = {}) {
     if (confirm) {
       if (!/[\p{L}\p{N}]/u.test(text)) return skip(n, s, 'no text');
       const title = confirm.title.replace(/[:\s]+$/, '');
-      const argues = CONTRAST_CONFIRMED.test(text) || (confirm.weak && hasRequestSignal(text));
+      const argues = gate(text, 'confirmation') !== null || (confirm.weak && hasRequestSignal(text));
       if (argues) confirmFlag = `under a "${title}" heading, but it reads like a problem or a request`;
       else if (confirm.weak) {
         // A bare "Done" or "Sorted" might also be a stray remark: the lines under it are confirmations only if they match
@@ -1058,7 +1217,7 @@ export function parseFeedback(input, opts = {}) {
       if (kids.count > 0 && looksLikeLabel(text)) {
         const allEnum = kids.enumerated && kids.count >= 2 && kids.kids.every((k) => kidIsRequest(k.text, true));
         const allReq = kids.count >= 2 && kids.kids.every((k) => kidIsRequest(k.text, false));
-        const colonLabel = /:\s*$/.test(text) && kids.kids.every((k) => kidIsRequest(k.text, false));
+        const colonLabel = /:\s*$/.test(text) && kids.kids.every((k) => kidIsRequest(k.text, false)) && !gate(text, 'label');
         if ((NUMBERED.test(s) && allEnum) || colonLabel) {
           const slug = slugTag(text.replace(/:\s*$/, ''));
           headingLines.push({ line: n, text: s });
@@ -1104,10 +1263,16 @@ export function parseFeedback(input, opts = {}) {
     if (reason) return skip(n, s, reason, reason === 'confirmation' ? s : undefined);
     if (gm && body !== s && body.split(/\s+/).length <= 30 && HOPE_TRIED.test(body) && !RESIDUAL.test(body)) return skip(n, s, 'intro');
 
+    // "On Thu, 3 Dec 2026 at 09:15, Sam Okafor <sam@example.com> wrote:" introduces a quoted email
+    if (/^On .{6,120}\bwrote:?$/.test(body) || /^-{2,}\s*(?:original|forwarded) message\s*-{2,}$/i.test(body)) return skip(n, s, 'intro (an email quote header)');
+
     // Short plain line ending in ":" is a heading that tags what follows.
     // A sentence ending in a colon ("Quick one after Saturday's shift. Top ones first:") introduces the list; it is not a section.
     if (body.endsWith(':') && /[.!?]\s+\p{L}/u.test(body.slice(0, -1))) return skip(n, s, 'intro');
-    if (body.endsWith(':') && body.split(/\s+/).length <= 8 && body.length <= 60 && (!hasRequestSignal(body) || (next?.marked && !hasRequestSignal(body.replace(/\b(?:still|again|broken|bugs?|issues?|errors?|crash\w*|but|not|working|wrong|missing)\b/gi, ' ')) && !body.includes('?')))) {
+    const colonSignal = body.endsWith(':') && gate(body.slice(0, -1), 'label') ? 'a line ending in a colon with a sign of a problem in it: a heading, or a request?' : null;
+    // "Still broken:" and "Bugs:" are headings whatever they say: every word of them is generic
+    const genericColon = body.endsWith(':') && body.split(/\s+/).length <= 4 && labelRemainder(body.slice(0, -1)) === '' && /\p{L}/u.test(body);
+    if (!colonSignal && body.endsWith(':') && body.split(/\s+/).length <= 8 && body.length <= 60 && (genericColon || !hasRequestSignal(body) || (next?.marked && !hasRequestSignal(body.replace(/\b(?:still|again|broken|bugs?|issues?|errors?|crash\w*|but|not|working|wrong|missing)\b/gi, ' ')) && !body.includes('?')))) {
       if (isFillerHeading(body.slice(0, -1))) return skip(n, s, 'filler');
       // "weather fields:" above "- still no wind direction" / "- cloud cover would be enough": when the lines below read as
       // detail of the label, the label is the request and they are its detail, not a section.
@@ -1135,6 +1300,7 @@ export function parseFeedback(input, opts = {}) {
     const label = probableHeading ? 'a short line above a list: a heading, or a request of its own?' : null;
     const unsure =
       confirmFlag ??
+      colonSignal ??
       M?.flag ??
       uncertainReason(s, body, { greeting: Boolean(gm && body !== s), last: idx === lastLine, listFollows: Boolean(next?.marked) }) ??
       chatFlag(s, prev === 'sign-off') ??

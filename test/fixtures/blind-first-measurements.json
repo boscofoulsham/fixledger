@@ -1,0 +1,23 @@
+{
+  "note": "First measurements of the blind sets, each made once, before any code change for the round that follows it, with the code named in `commit`. They cannot be re-run on the current code (it has changed since), so they are recorded here as data. README 'Matching quality' prints them from this file.",
+  "sets": [
+    {
+      "id": "blind1", "label": "Blind set 1", "lists": "2 apps x 3 builds", "commit": "82fc3be", "dir": "r6b",
+      "items": 49, "requestLines": 35, "repeats": 8, "recallMerged": 4, "recallListed": 1,
+      "silentDuplicates": 3, "autoCorrect": 4, "falseAutoMerges": 9, "falseAutoMergeNote": "the same line under another heading, + for -, thumbs, £ for $, percent for pounds",
+      "triage": 17, "requestsFlagged": null, "junkUnflagged": 6, "requestsLost": 0, "requestsMergedAway": 9
+    },
+    {
+      "id": "blind2", "label": "Blind set 2", "lists": "2 apps x 3 builds", "commit": "a7a3e2e", "dir": "r7b",
+      "items": 44, "requestLines": 29, "repeats": 7, "recallMerged": 4, "recallListed": 3,
+      "silentDuplicates": 0, "autoCorrect": 4, "falseAutoMerges": 3, "falseAutoMergeNote": "1 request line (a \"!\" icon into a \"?\" icon item) and 2 junk lines (a name into a name)",
+      "triage": 19, "requestsFlagged": 4, "junkUnflagged": 8, "requestsLost": 0, "requestsMergedAway": 1
+    },
+    {
+      "id": "blind3", "label": "Blind set 3", "lists": "2 apps x 3 builds", "commit": "056d948", "dir": "r8b",
+      "items": 45, "requestLines": 42, "repeats": 8, "recallMerged": 0, "recallListed": 6,
+      "silentDuplicates": 1, "autoCorrect": 0, "falseAutoMerges": 0, "falseAutoMergeNote": "",
+      "triage": 26, "requestsFlagged": 8, "junkUnflagged": 7, "requestsLost": 11, "requestsMergedAway": 0
+    }
+  ]
+}

@@ -62,9 +62,9 @@ describe('parser: structure', () => {
     assert.deepEqual(texts('- first\n\n  second'), ['first', 'second']);
   });
   test('headings become tags: markdown, bold and colon', () => {
-    const { items } = parseFeedback('# Build 3\n## Home Page\n- a\n## Settings!\n- b\nProfile screen:\n- c\n**Checkout**\n- d');
+    const { items } = parseFeedback('# Mobile\n## Home Page\n- a\n## Settings!\n- b\nProfile screen:\n- c\n**Checkout**\n- d');
     assert.deepEqual(items.map((i) => i.tags), [
-      ['build-3', 'home-page'], ['build-3', 'settings'], ['build-3', 'profile-screen'], ['build-3', 'checkout'],
+      ['mobile', 'home-page'], ['mobile', 'settings'], ['mobile', 'profile-screen'], ['mobile', 'checkout'],
     ]);
   });
   test('a long line ending in a colon is an item, not a heading', () => {

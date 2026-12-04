@@ -241,10 +241,12 @@ describe('M2: parser junk does not become items', () => {
   test('SKILL.md and the triage output mention `remove` for junk', async () => {
     assert.match(SKILL_MD, /fixledger remove FB-\d+/);
     const dir = await project();
-    await cli(['add', '-'], { cwd: dir, input: '- Make the logo bigger\n' });
-    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- Make the logo smaller\n' });
+    await cli(['add', '-'], { cwd: dir, input: '- Logo with a blue frame\n' });
+    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- Logo with a red frame\n- Make the logo smaller\n' });
     const t = await cli(['triage'], { cwd: dir });
     assert.match(t.out, /fixledger remove FB-002 --reason/);
+    // an item with a sign of a problem in it is never offered for removal
+    assert.doesNotMatch(t.out, /fixledger remove FB-003/);
   });
   test('`add` notes confirmations as "confirmed working" instead of making items', async () => {
     const dir = await project();

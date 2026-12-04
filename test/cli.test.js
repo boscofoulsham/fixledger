@@ -170,7 +170,8 @@ describe('cli: add / list / show', () => {
     assert.match((await cli(['add', 'empty.txt'], { cwd: dir })).err, /no feedback items found/);
     const h = await cli(['add', 'hello.txt'], { cwd: dir });
     assert.equal(h.code, 2);
-    assert.match(h.err, /2 line\(s\) looked like greetings/);
+    assert.match(h.err, /all 2 lines were skipped/);
+    assert.match(fs.readFileSync(path.join(dir, ".fixledger/ledger.json"), "utf8"), /Hi team,/);
   });
   test('add --dry-run shows the parse and writes nothing', async () => {
     const dir = await project({ 'fb.txt': LIST1 });

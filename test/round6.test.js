@@ -317,7 +317,7 @@ describe('L4, L9: verify --only and the unknown-id warning', () => {
 describe('L3, L5, L6 and the wording of the docs', () => {
   const readme = fs.readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
   test('README documents the 5 MB limit, the test time, and what "same sentence" ignores', () => {
-    assert.match(readme, /5 MB/);
+    assert.match(readme, /5 MiB/);
     assert.match(readme, /one to three minutes/);
     assert.match(readme, /symbol/i);
     assert.match(readme, /fixledger split/);

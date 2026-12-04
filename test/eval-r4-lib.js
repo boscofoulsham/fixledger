@@ -204,3 +204,19 @@ export function evaluateR7(o = {}) {
 export function evaluateBlind7(o = {}) {
   return evaluateR4({ apps: APPS_BLIND7, dir: DIR_BLIND7, ...o });
 }
+
+// the round 8 reviewer lists (kb, ft, pw) and the round 8 blind set, written and measured once before the round 8 changes
+export const DIR_R8 = fileURLToPath(new URL('./fixtures/r8/specs/', import.meta.url));
+export const APPS_R8 = ['kb', 'ft', 'pw'];
+export const DIR_BLIND8 = fileURLToPath(new URL('./fixtures/r8b/specs/', import.meta.url));
+export const APPS_BLIND8 = ['sk', 'mb'];
+
+/** The round 8 reviewer lists (kb, ft, pw). */
+export function evaluateR8(o = {}) {
+  return evaluateR4({ apps: APPS_R8, dir: DIR_R8, ...o });
+}
+
+/** The round 8 blind set (sk, mb). */
+export function evaluateBlind8(o = {}) {
+  return evaluateR4({ apps: APPS_BLIND8, dir: DIR_BLIND8, ...o });
+}

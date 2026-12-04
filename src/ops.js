@@ -25,6 +25,25 @@ function log(item, entry) {
   item.history.push(entry);
 }
 
+/** How much of a pasted line the ledger keeps in a note or a trace entry: all of any real line (a limit only against abuse). */
+export const RAW_MAX = 20000;
+
+/**
+ * Everything about an item that a command can change, as it was before the command. Every event that changes an item
+ * carries one (`before`), so what a command did can be undone exactly (`split --event`) and read back later.
+ * @param {any} item @param {boolean} [withCheck] keep the whole check, not only the fact that there was one
+ */
+export function snap(item, withCheck = false) {
+  const s = { status: item.status, raised: item.raised ?? 1 };
+  if (item.aliases?.length) s.aliases = [...item.aliases];
+  if (item.detail?.length) s.detail = [...item.detail];
+  if (item.tags?.length) s.tags = [...item.tags];
+  for (const k of ['reported', 'suspect', 'wontfixReason', 'supersededBy', 'verifiedBuild']) if (item[k] !== undefined) s[k] = item[k];
+  if (item.triage) s.triage = true;
+  if (item.check) s.check = withCheck ? structuredClone(item.check) : true;
+  return s;
+}
+
 /** Next number for a merged-wording event of an item: `split <id> --event <n>` refers to it, so no pasted text is ever typed back. @param {any} item */
 function nextNo(item) {
   return Math.max(0, ...item.history.map((h) => h.no ?? 0)) + 1;
@@ -33,8 +52,10 @@ function nextNo(item) {
 /** @param {any} item @param {string} to @param {string} at @param {string} event @param {Partial<HistoryEntry>} [extra] */
 function setStatus(item, to, at, event, extra = {}) {
   const from = item.status;
+  const { before, ...rest } = extra;
+  const was = before ?? snap(item);
   item.status = to;
-  log(item, { at, event, ...extra, ...(from !== to ? { from, to } : {}) });
+  log(item, { at, event, ...rest, before: was, ...(from !== to ? { from, to } : {}) });
 }
 
 // ---------------------------------------------------------------- add
@@ -86,10 +107,13 @@ const BATCH_CANDIDATE_SCORE = 0.65;
 export function applyReraise(item, m) {
   const wasStatus = item.status;
   // What the item looked like before this repeat, so `split` can put it back exactly (even after `verify` ran).
-  const was = { status: item.status, ...(item.reported ? { reported: true } : {}), ...(item.suspect ? { suspect: true } : {}) };
-  item.raised += 1;
+  const before = snap(item);
+  const aliasesBefore = [...(item.aliases ?? [])];
+  const detailBefore = [...item.detail];
+  const by = Math.max(0, m.extra ?? 0) + 1;
+  item.raised += by;
   item.aliases ??= [];
-  if (m.text !== item.text && !item.aliases.includes(m.text)) item.aliases.push(m.text);
+  for (const a of [m.text, ...(m.aliases ?? [])]) if (a !== item.text && !item.aliases.includes(a)) item.aliases.push(a);
   if (item.aliases.length > MAX_ALIASES) item.aliases = item.aliases.slice(-MAX_ALIASES);
   for (const d of m.detail ?? []) if (!item.detail.includes(d)) item.detail.push(d);
   // A verified item the user says is broken again is "regressed (reported)": the user's word is the
@@ -98,7 +122,8 @@ export function applyReraise(item, m) {
   const next = reported ? 'regressed' : afterReraise(wasStatus);
   if (reported) item.reported = true;
   else if (wasStatus === 'verified' || (wasStatus === 'claimed' && item.check)) item.suspect = true;
-  log(item, { at: m.at, event: 're-raised', no: nextNo(item), source: m.source, note: `${reported ? 'reported broken, ' : ''}raised ${ordinal(item.raised)} time: ${m.text}`.slice(0, 300), ...(m.tags?.length ? { tags: m.tags } : {}), ...(m.raw ? { raw: m.raw.slice(0, 300) } : {}), was, ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
+  const added = { raised: by, aliases: item.aliases.filter((a) => !aliasesBefore.includes(a)), dropped: aliasesBefore.filter((a) => !item.aliases.includes(a)), detail: item.detail.filter((d) => !detailBefore.includes(d)) };
+  log(item, { at: m.at, event: 're-raised', no: nextNo(item), source: m.source, note: `${reported ? 'reported broken, ' : ''}raised ${ordinal(item.raised - by + 1)} time: ${m.text}`.slice(0, 300), ...(m.tags?.length ? { tags: m.tags } : {}), ...(m.raw ? { raw: m.raw.slice(0, RAW_MAX) } : {}), before, added, ...(m.linked ? { linked: m.linked } : {}), ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
   item.status = next;
   return wasStatus;
 }
@@ -217,7 +242,7 @@ export function addItems(doc, parsed, opts) {
     const sameText = inBatch?.auto && !p.unsure ? inBatch : null;
     const sectionClash = sameText ? sectionsDiffer(sameText.item.tags, tags) : false;
     if (sameText && !sectionClash && !splitOff(sameText.item, p.text)) {
-      log(sameText.item, { at: opts.at, event: 'repeated', no: nextNo(sameText.item), ...(tags.length ? { tags } : {}), ...(p.raw ? { raw: p.raw.slice(0, 300) } : {}), source: opts.source, note: `same line again in the same list (line ${p.line}): ${p.text}`.slice(0, 300) });
+      log(sameText.item, { at: opts.at, event: 'repeated', no: nextNo(sameText.item), ...(tags.length ? { tags } : {}), ...(p.raw ? { raw: p.raw.slice(0, RAW_MAX) } : {}), before: snap(sameText.item), source: opts.source, note: `same line again in the same list (line ${p.line}): ${p.text}`.slice(0, 300) });
       out.push({ action: 'merged', id: sameText.item.id, text: p.text, matchedText: sameText.item.text, score: sameText.score, message: `${sameText.item.id} duplicate within this list, merged` });
       continue;
     }
@@ -288,7 +313,7 @@ export function addItems(doc, parsed, opts) {
       created: opts.at,
       status: 'open',
       raised: 1,
-      history: [{ at: opts.at, event: 'added', source: opts.source, ...(p.line ? { line: p.line } : {}), ...(p.raw ? { raw: p.raw.slice(0, 300) } : {}) }],
+      history: [{ at: opts.at, event: 'added', source: opts.source, ...(p.line ? { line: p.line } : {}), ...(p.raw ? { raw: p.raw.slice(0, RAW_MAX) } : {}) }],
     };
     if (candidates.length || p.unsure) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, why: whyOf(c) })), ...(p.unsure ? { unsure: p.unsure, original: p.original ?? p.text } : {}) };
     work.items.push(item);
@@ -316,8 +341,8 @@ export function addItems(doc, parsed, opts) {
       source: opts.source,
       items: parsed.length,
       ...(t ? { lines: t.lineCount } : {}),
-      ...(t?.headings?.length ? { headings: t.headings.map((h) => ({ line: h.line, text: h.text.slice(0, 200) })) } : {}),
-      ...(t || unmatchedConfirmations.length ? { skipped: [...(t?.skipped ?? []).filter((k) => !k.confirmed).map((k) => ({ line: k.line, text: (k.raw ?? k.text).slice(0, 200), reason: k.reason })), ...unmatchedConfirmations.map((k) => ({ ...k, text: k.text.slice(0, 200) }))] } : {}),
+      ...(t?.headings?.length ? { headings: t.headings.map((h) => ({ line: h.line, text: h.text.slice(0, RAW_MAX) })) } : {}),
+      ...(t || unmatchedConfirmations.length ? { skipped: [...(t?.skipped ?? []).filter((k) => !k.confirmed).map((k) => ({ line: k.line, text: (k.raw ?? k.text).slice(0, RAW_MAX), reason: k.reason })), ...unmatchedConfirmations.map((k) => ({ ...k, text: k.text.slice(0, RAW_MAX) }))] } : {}),
     });
   }
   return { outcomes: out, hash, duplicateOf: null, confirmed };
@@ -328,7 +353,7 @@ export function addItems(doc, parsed, opts) {
  * @param {any} item @param {{at: string, source: string, line?: number, raw: string, why: string}} m
  */
 function noteConfirmation(item, m) {
-  log(item, { at: m.at, event: 'confirmed', source: m.source, note: `${m.why}${m.line ? ` (line ${m.line})` : ''}: ${m.raw}`.slice(0, 300) });
+  log(item, { at: m.at, event: 'confirmed', source: m.source, note: `${m.why}${m.line ? ` (line ${m.line})` : ''}: ${m.raw}`.slice(0, RAW_MAX) });
 }
 
 /** The thing a confirmation line is about: "login works now" -> "login". */
@@ -411,12 +436,13 @@ export function linkItems(doc, newIdInput, targetIdInput, at, opts = {}) {
   }
   const extra = Math.max(0, (item.raised ?? 1) - 1);
   const willRegress = target.status === 'verified' && Boolean(target.check);
-  const wasStatus = applyReraise(target, { text: item.text, detail: item.detail, tags: item.tags, source: item.source, at });
-  target.raised += extra;
-  for (const a of item.aliases ?? []) if (a !== target.text && !target.aliases.includes(a)) target.aliases.push(a);
+  // the line as the person typed it, and the whole linked item, so that `split --event` can bring it back exactly
+  const typed = item.history?.find((h) => h.event === 'added')?.raw ?? item.triage?.original ?? item.text;
+  const linked = structuredClone(item);
+  const wasStatus = applyReraise(target, { text: item.text, detail: item.detail, tags: item.tags, raw: typed, source: item.source, at, extra, aliases: item.aliases ?? [], linked });
   doc.items = doc.items.filter((i) => i.id !== item.id);
   doc.removed ??= [];
-  doc.removed.push({ id: item.id, text: item.text, at, reason: `linked to ${target.id}` });
+  doc.removed.push({ id: item.id, text: item.text, raw: typed, at, reason: `linked to ${target.id}`, item: linked });
   return { target, wasStatus, removed: item, willRegress, eventNo: target.history.at(-1)?.no };
 }
 
@@ -450,10 +476,11 @@ export function splitItem(doc, idInput, line, at, opts = {}) {
       throw new UserError(`${item.id} has no merged wording like "${line}". Wordings recorded for it: ${known}.`);
     }
   }
-  const text = ev && !alias ? strip(ev.note) : (alias ?? strip(ev?.note));
+  const text = ev && !alias ? (ev.linked?.text ?? strip(ev.note)) : (alias ?? strip(ev?.note));
   const key = identityKey(text);
+  const before = snap(item, true);
   if (alias) item.aliases = item.aliases.filter((a) => a !== alias);
-  if (ev && !alias && item.aliases?.length) {
+  if (ev && !alias && item.aliases?.length && !ev.added) {
     const a = item.aliases.find((x) => identityKey(x) === key);
     if (a) item.aliases = item.aliases.filter((x) => x !== a);
   }
@@ -462,40 +489,67 @@ export function splitItem(doc, idInput, line, at, opts = {}) {
     const later = item.history.slice(pos + 1);
     item.history = item.history.filter((h) => h !== ev);
     if (ev.event === 're-raised') {
-      item.raised = Math.max(1, item.raised - 1);
+      // Take back exactly what that event added: its raise count (a link brings the linked item's whole count), its
+      // aliases and its detail lines; wordings the alias limit pushed out come back.
+      const by = ev.added?.raised ?? 1;
+      item.raised = Math.max(1, item.raised - by);
+      if (ev.added) {
+        const gone = new Set(ev.added.aliases ?? []);
+        const kept = (item.aliases ?? []).filter((a) => !gone.has(a));
+        const back = (ev.added.dropped ?? []).filter((a) => !kept.includes(a));
+        item.aliases = [...back, ...kept].slice(-MAX_ALIASES);
+        const goneDetail = new Set(ev.added.detail ?? []);
+        item.detail = item.detail.filter((d) => !goneDetail.has(d));
+      }
+      if (item.aliases?.length === 0) delete item.aliases;
       // Put the item back exactly as it was before that repeat, unless something later has changed it for its own reasons:
       // another repeat or a new claim keeps the current state, a failing check still shows as failing.
       const moved = later.some((h) => h.event === 're-raised' || h.event === 'claimed' || h.event === 'wontfix');
-      const was = ev.was ?? (ev.from ? { status: ev.from } : null);
+      const was = ev.before ?? ev.was ?? (ev.from ? { status: ev.from } : null);
       if (was && !moved && item.status !== 'wontfix') {
         const failed = item.lastCheck?.outcome === 'fail' && later.some((h) => h.build && h.build === item.lastCheck.build);
         const back = failed ? afterCheck(was.status, 'fail') : was.status;
-        if (back !== item.status) log(item, { at, event: 'restored', from: item.status, to: back, note: `split: the repeat of "${text}" was a different request` });
+        if (back !== item.status) log(item, { at, event: 'restored', from: item.status, to: back, before, note: `split: the repeat of "${text}" was a different request` });
         item.status = back;
         if (was.reported) item.reported = true;
         else delete item.reported;
         if (was.suspect) item.suspect = true;
         else delete item.suspect;
+      } else if (!item.history.some((h) => h.event === 're-raised')) {
+        // nothing is raised again any more, so nothing is "re-raised while its check passed": no marker either
+        delete item.suspect;
+        delete item.reported;
       }
     }
   }
-  const fresh = {
-    id: formatId(doc.nextId++),
-    text,
-    detail: [],
-    // only the tags it was raised under, never the original's
-    tags: [...new Set(ev?.tags ?? [])],
-    source: ev?.source ?? item.source,
-    created: at,
-    status: 'open',
-    raised: 1,
-    // two requests a person has told apart never merge into each other automatically
-    notSame: [...new Set([item.text, ...(item.aliases ?? [])].map(identityKey))].filter((k) => k !== key),
-    history: [{ at, event: 'added', source: ev?.source ?? item.source, note: `split from ${item.id}: a different request` }],
-  };
+  const linked = ev?.linked;
+  const fresh = linked
+    ? {
+        ...structuredClone(linked),
+        id: formatId(doc.nextId++),
+        created: linked.created,
+        // two requests a person has told apart never merge into each other automatically
+        notSame: [...new Set([item.text, ...(item.aliases ?? [])].map(identityKey))].filter((k) => k !== key),
+        history: [...(linked.history ?? []), { at, event: 'restored', source: ev?.source ?? item.source, note: `split from ${item.id}: it had been linked there as a repeat (was ${linked.id}); a different request` }],
+      }
+    : {
+        id: formatId(doc.nextId++),
+        text,
+        detail: [],
+        // only the tags it was raised under, never the original's
+        tags: [...new Set(ev?.tags ?? [])],
+        source: ev?.source ?? item.source,
+        created: at,
+        status: 'open',
+        raised: 1,
+        // two requests a person has told apart never merge into each other automatically
+        notSame: [...new Set([item.text, ...(item.aliases ?? [])].map(identityKey))].filter((k) => k !== key),
+        history: [{ at, event: 'added', source: ev?.source ?? item.source, ...(ev?.raw ? { raw: ev.raw } : {}), note: `split from ${item.id}: a different request` }],
+      };
+  delete fresh.triage;
   item.notSame = [...new Set([...(item.notSame ?? []), key])].filter((k) => k !== identityKey(item.text));
   doc.items.push(fresh);
-  log(item, { at, event: 'split', note: `"${text}" split off as ${fresh.id}`.slice(0, 300) });
+  log(item, { at, event: 'split', before, note: `"${text}" split off as ${fresh.id}`.slice(0, 300) });
   return { item, fresh };
 }
 
@@ -506,8 +560,9 @@ export function splitItem(doc, idInput, line, at, opts = {}) {
 export function confirmNew(doc, idInput, at) {
   const item = getItem(doc, idInput);
   if (!item.triage) throw new UserError(`${item.id} is not waiting for triage`);
+  const before = snap(item);
   delete item.triage;
-  log(item, { at, event: 'triaged', note: 'confirmed as a distinct request' });
+  log(item, { at, event: 'triaged', before, note: 'confirmed as a distinct request' });
   return item;
 }
 
@@ -528,7 +583,7 @@ export function removeItems(doc, ids, opts) {
   const gone = new Set(items.map((i) => i.id));
   doc.items = doc.items.filter((i) => !gone.has(i.id));
   doc.removed ??= [];
-  for (const it of items) doc.removed.push({ id: it.id, text: it.text, at: opts.at, reason: opts.reason?.trim() || 'removed by hand', ...(it.detail?.length ? { detail: it.detail } : {}) });
+  for (const it of items) doc.removed.push({ id: it.id, text: it.text, raw: it.history?.find((h) => h.event === 'added')?.raw ?? it.triage?.original ?? it.text, at: opts.at, reason: opts.reason?.trim() || 'removed by hand', ...(it.detail?.length ? { detail: it.detail } : {}), item: structuredClone(it) });
   return items;
 }
 
@@ -552,10 +607,11 @@ export function setCheck(doc, idInput, check, at, opts = {}) {
   } else if (replaced && !opts.force) {
     throw new UserError(`${item.id} already has a check (${describeCheck(item.check)}). Add a second one that must also pass with --add, or replace it with --force. A "*" re-raise marker is only cleared by "fixledger check ${item.id} --confirm".`);
   }
+  const before = snap(item, true);
   item.check = check;
   delete item.lastCheck;
   const to = afterCheckSet(item.status);
-  log(item, { at, event: replaced ? 'check-replaced' : 'check-set', note: describeCheck(check).slice(0, 300), ...(to !== item.status ? { from: item.status, to } : {}) });
+  log(item, { at, event: replaced ? 'check-replaced' : 'check-set', before, note: describeCheck(check).slice(0, 300), ...(to !== item.status ? { from: item.status, to } : {}) });
   item.status = to;
   return { item, replaced };
 }
@@ -564,10 +620,11 @@ export function setCheck(doc, idInput, check, at, opts = {}) {
 export function removeCheck(doc, idInput, at) {
   const item = getItem(doc, idInput);
   if (!item.check) throw new UserError(`${item.id} has no check`);
+  const before = snap(item, true);
   delete item.check;
   delete item.lastCheck;
   const to = afterCheckRemoved(item.status);
-  log(item, { at, event: 'check-removed', ...(to !== item.status ? { from: item.status, to } : {}) });
+  log(item, { at, event: 'check-removed', before, ...(to !== item.status ? { from: item.status, to } : {}) });
   item.status = to;
   return item;
 }
@@ -582,7 +639,7 @@ export function claim(doc, idInput, opts) {
   const to = afterClaim(item.status, Boolean(item.check));
   const noop = item.status === 'verified';
   const commit = opts.commit ? `${opts.commit}${opts.dirty ? ' (+uncommitted changes)' : ''}` : undefined;
-  log(item, { at: opts.at, event: 'claimed', ...(opts.note ? { note: opts.note } : {}), ...(commit ? { commit } : {}), ...(!noop && to !== item.status ? { from: item.status, to } : {}) });
+  log(item, { at: opts.at, event: 'claimed', before: snap(item), ...(opts.note ? { note: opts.note } : {}), ...(commit ? { commit } : {}), ...(!noop && to !== item.status ? { from: item.status, to } : {}) });
   item.status = to;
   return { item, noop };
 }
@@ -591,8 +648,9 @@ export function claim(doc, idInput, opts) {
 export function wontfix(doc, idInput, reason, at) {
   if (!reason || !reason.trim()) throw new UserError('wontfix needs a reason: --reason "..."');
   const item = getItem(doc, idInput);
+  const before = snap(item);
   item.wontfixReason = reason.trim();
-  setStatus(item, 'wontfix', at, 'wontfix', { note: reason.trim() });
+  setStatus(item, 'wontfix', at, 'wontfix', { note: reason.trim(), before });
   return item;
 }
 
@@ -607,12 +665,14 @@ export function supersede(doc, newIdInput, oldIdInput, at) {
   if (fresh.id === old.id) throw new UserError('cannot supersede an item with itself');
   if (old.triage) throw new UserError(`${old.id} is waiting for triage; decide it first ("fixledger new ${old.id}")`);
   const reason = `superseded by ${fresh.id}, the user's later request: "${fresh.text.replace(/\s+/g, ' ').slice(0, 160)}"`;
+  const beforeOld = snap(old);
+  const beforeFresh = snap(fresh);
   old.wontfixReason = reason;
   old.supersededBy = fresh.id;
-  setStatus(old, 'wontfix', at, 'superseded', { note: reason.slice(0, 250) });
+  setStatus(old, 'wontfix', at, 'superseded', { note: reason.slice(0, 250), before: beforeOld });
   if (fresh.triage) {
     delete fresh.triage;
-    log(fresh, { at, event: 'triaged', note: `confirmed as a request that supersedes ${old.id}` });
+    log(fresh, { at, event: 'triaged', before: beforeFresh, note: `confirmed as a request that supersedes ${old.id}` });
   }
   return { old, fresh };
 }
@@ -630,12 +690,13 @@ export function withdraw(doc, idInput, quote, at, fromId) {
   if (from && from.id === item.id) throw new UserError('an item cannot withdraw itself');
   if (item.triage) throw new UserError(`${item.id} is waiting for triage; decide it first ("fixledger new ${item.id}")`);
   const reason = `withdrawn by the user: "${words.slice(0, 200)}"`;
+  const before = snap(item);
   item.wontfixReason = reason;
-  setStatus(item, 'wontfix', at, 'withdrawn', { note: reason.slice(0, 250) });
+  setStatus(item, 'wontfix', at, 'withdrawn', { note: reason.slice(0, 250), before });
   if (from) {
     doc.items = doc.items.filter((i) => i.id !== from.id);
     doc.removed ??= [];
-    doc.removed.push({ id: from.id, text: from.text, at, reason: `recorded as the withdrawal of ${item.id}` });
+    doc.removed.push({ id: from.id, text: from.text, raw: from.history?.find((h) => h.event === 'added')?.raw ?? from.triage?.original ?? from.text, item: structuredClone(from), at, reason: `recorded as the withdrawal of ${item.id}` });
   }
   return { item, from };
 }
@@ -644,9 +705,10 @@ export function withdraw(doc, idInput, quote, at, fromId) {
 export function reopen(doc, idInput, at, note) {
   const item = getItem(doc, idInput);
   if (item.status === 'open') throw new UserError(`${item.id} is already open`);
+  const before = snap(item);
   delete item.wontfixReason;
   delete item.supersededBy;
-  setStatus(item, 'open', at, 'reopened', note ? { note } : {});
+  setStatus(item, 'open', at, 'reopened', { ...(note ? { note } : {}), before });
   return item;
 }
 
@@ -710,11 +772,12 @@ export async function verify(doc, opts) {
   const skipped = [];
   for (const item of selected) {
     if (item.status === 'wontfix') continue;
+    const before = snap(item);
     if (!item.check) {
       // claimed without a check can never be "done"
       const to = item.status === 'claimed' ? 'unchecked' : item.status;
       const from = item.status;
-      if (!opts.dryRun && to !== from) setStatus(item, to, opts.at, 'unchecked', { build: opts.build });
+      if (!opts.dryRun && to !== from) setStatus(item, to, opts.at, 'unchecked', { build: opts.build, before });
       const r = { id: item.id, outcome: /** @type {const} */ ('none'), detail: 'no check', from, to: opts.dryRun ? from : to };
       results.push(r);
       opts.onResult?.(r);
@@ -764,7 +827,7 @@ export async function verify(doc, opts) {
     item.lastCheck = { build: opts.build, outcome: res.outcome, detail: res.detail.slice(0, 300) };
     if (res.outcome === 'pass') item.verifiedBuild = opts.build;
     if (to !== from) {
-      setStatus(item, to, opts.at, res.outcome === 'pass' ? 'verified' : to === 'regressed' ? 'regressed' : 'failed', { build: opts.build, note: res.detail.slice(0, 200) });
+      setStatus(item, to, opts.at, res.outcome === 'pass' ? 'verified' : to === 'regressed' ? 'regressed' : 'failed', { build: opts.build, note: res.detail.slice(0, 200), before });
     }
     if ((from === 'verified' && to === 'regressed') || reportedFail) newlyRegressed.push(item.id);
     if (res.outcome === 'skip') skipped.push(item.id);
