@@ -205,7 +205,7 @@ describe('L3, L4, L8: output, re-raised open items, redaction', () => {
     assert.match(v.out + v.err, /line 6/);
     assert.match(fs.readFileSync(path.join(dir, '.fixledger/LEDGER.md'), 'utf8'), /Error: expected 4 but got 5/);
   });
-  test('L4 (round 3 M2): a verified item the user reports broken is regressed (reported); a passing check keeps it open until a new claim', async () => {
+  test('L4 (round 3 M2): a verified item the user reports broken is regressed (reported); a passing check keeps it open until a different check passes', async () => {
     const dir = await project();
     await cli(['add', '-'], { cwd: dir, input: '- Remove the debug banner at the top\n' });
     await cli(['check', 'FB-001', '--cmd', 'true'], { cwd: dir });
@@ -221,10 +221,37 @@ describe('L3, L4, L8: output, re-raised open items, redaction', () => {
     assert.equal(it.suspect, true);
     const show = await cli(['show', 'FB-001'], { cwd: dir });
     assert.match(show.out, /check passes but you reported it broken/);
-    assert.match(show.out, /needs a new claim/);
+    assert.match(show.out, /still open, marked \*/);
     await cli(['claim', 'FB-001'], { cwd: dir });
     await cli(['verify'], { cwd: dir });
-    assert.equal((await items(dir))[0].status, 'verified');
+    assert.equal((await items(dir))[0].status, 'open', 'the same check passing again is not new evidence');
+    await cli(['check', 'FB-001', '--cmd', 'true && true', '--force'], { cwd: dir });
+    await cli(['claim', 'FB-001'], { cwd: dir });
+    await cli(['verify'], { cwd: dir });
+    it = (await items(dir))[0];
+    assert.equal(it.status, 'verified');
+    assert.ok(!it.suspect);
+  });
+  test('REVIEW-14 H4: the agent order claim-then-verify does not clear a reported regression', async () => {
+    const dir = await project();
+    const run = (...a) => cli(a, { cwd: dir });
+    await cli(['add', '-'], { cwd: dir, input: '- Save button does nothing\n' });
+    await run('check', 'FB-001', '--cmd', 'true');
+    await run('claim', 'FB-001');
+    await run('verify', '--build', 'b1');
+    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- Save button does nothing\n- Another thing\n' });
+    assert.equal((await items(dir))[0].status, 'regressed');
+    await run('claim', 'FB-001');
+    const v = await run('verify', '--build', 'b2', '--ci', '--allow-unchecked');
+    assert.equal(v.code, 1, v.out);
+    assert.match(v.out, /re-raised after verification/);
+    const it = (await items(dir))[0];
+    assert.equal(it.status, 'open');
+    assert.equal(it.suspect, true);
+    assert.ok(!it.reported);
+    assert.match((await run('list')).out, /open\*/);
+    // a person can still confirm that the check is right
+    assert.equal((await run('check', 'FB-001', '--confirm')).code, 0);
   });
   test('L8: AWS_SECRET_ACCESS_KEY and scheme://user:pass@ shapes are redacted', () => {
     assert.doesNotMatch(redact('AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'), /wJalr/);

@@ -324,11 +324,13 @@ describe('verify', () => {
     assert.equal(d.items[0].status, 'open');
     assert.equal(d.items[0].suspect, true);
     assert.match(d.items[0].lastCheck.detail, /check passes but you reported it broken/);
-    assert.match(d.items[0].lastCheck.detail, /needs a new claim/);
+    assert.match(d.items[0].lastCheck.detail, /still open, marked \*/);
     assert.equal(early.summary.verified, 0);
     claim(d, 'FB-001', { at: T });
     const run = await go(d, root, 'b2');
-    assert.equal(d.items[0].status, 'verified');
+    // the same check passing again proves nothing: it passed before the user reported the item
+    assert.equal(d.items[0].status, 'open');
+    assert.equal(d.items[0].suspect, true);
     assert.ok(ciFailures(run.summary, run).some((r) => /re-raised/.test(r)));
   });
 });

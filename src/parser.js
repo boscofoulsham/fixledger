@@ -11,7 +11,7 @@
 // Every non-blank line leaves a trace: an item (the line as typed is kept when it differs from the text), or an entry in `skipped`
 // with the reason.
 
-import { maskEmails, readRecords, wholeClosedWord, CLOSED_START } from './tables.js';
+import { maskEmails, readRecords, wholeClosedWord, startsClosed } from './tables.js';
 import { UserError } from './util.js';
 
 const ZERO_WIDTH = /[​-‏⁠﻿]/g;
@@ -34,9 +34,10 @@ export function slugTag(s) {
     .replace(/-+$/, '');
 }
 
-const MARKER = /^(?:[-*+•]|\d{1,4}[.)])\s+/;
+const MARKER = /^(?:[-*+•]|\d{1,4}[.)])(?:\s+|$)/;
 const CHECKBOX = /^\[[ xX]\]\s+/;
-const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+// only "## " and deeper are headings: a line that starts with a single "# " ("# of sets resets to 3") is a request
+const HEADING = /^(#{2,6})\s+(.*?)\s*#*\s*$/;
 
 // What a pasted chat or email looks like, to warn (never to skip): "[07.12.26 19:04]", "Name, [..]", "Name  9:58 AM", "On ... wrote:", "> quoted"
 const PASTED = [
@@ -47,6 +48,10 @@ const PASTED = [
   /^On .{6,120}\bwrote:?$/,
   /^-{2,}\s*(?:original|forwarded) message\s*-{2,}$/i,
   /^>/,
+  /^(?:Feedback|Comment|Screenshot|Screenshots)$/,
+  /^[A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2}\s?[AP]M$/,
+  /^(?:iOS|iPadOS|Android) \d+(?:\.\d+)*$/,
+  /^(?:Battery \d+%|Connection Type\b.*)$/,
   /^(?:From|Sent|To|Subject):\s/,
 ];
 
@@ -91,7 +96,8 @@ export function parseList(input) {
     const n = idx + 1;
     const h = typed.match(HEADING);
     if (h) {
-      const title = clean(h[2]);
+      // addresses are masked before the title becomes a tag, so the tag cannot carry one
+      const title = maskEmails(clean(h[2]));
       headingList.push({ line: n, text: typed });
       stack = stack.filter((x) => x.level < h[1].length);
       const slug = slugTag(title);
@@ -122,12 +128,14 @@ export function parseList(input) {
  * Parse a table: the cells of the named column(s) are the items.
  * @param {string} input
  * @param {{sep?: string, columns: string[], statusColumn?: string}} opts
- * @returns {{items: ParsedItem[], skipped: SkippedLine[], headings: [], lineCount: number, headers: string[]}}
+ * @returns {{items: ParsedItem[], skipped: SkippedLine[], headings: [], lineCount: number, headers: string[], warning?: string}}
  */
 export function parseTable(input, opts) {
   const text = String(input).replace(/^﻿/, '');
-  const first = text.split(/\r?\n/).find((l) => l.trim()) ?? '';
-  const sep = opts.sep ?? ((first.match(/\t/g) ?? []).length > (first.match(/,/g) ?? []).length ? '\t' : ',');
+  const first = text.split(/\r\n|\r|\n/).find((l) => l.trim()) ?? '';
+  const count = (ch) => first.split(ch).length - 1;
+  const semicolons = !opts.sep && count(';') > count(',') && count(';') > count('\t');
+  const sep = opts.sep ?? (semicolons ? ';' : count('\t') > count(',') ? '\t' : ',');
   const records = readRecords(text, sep);
   const lineCount = text.split(/\r\n|\r|\n/).filter((l) => l.trim()).length;
   /** @type {ParsedItem[]} */
@@ -154,7 +162,7 @@ export function parseTable(input, opts) {
   for (const rec of records.slice(1)) {
     const status = statusAt >= 0 ? (rec.cells[statusAt] ?? '') : '';
     const closed = statusAt >= 0 && wholeClosedWord(status);
-    const flag = statusAt >= 0 && !closed && CLOSED_START.test(status.trim()) ? `the status cell says "${status.slice(0, 60)}": closed, or still a request?` : undefined;
+    const flag = statusAt >= 0 && !closed && startsClosed(status) ? `the status cell says "${status.slice(0, 60)}": closed, or still a request?` : undefined;
     let any = false;
     for (const i of cols) {
       const cell = clean(rec.cells[i] ?? '');
@@ -173,6 +181,12 @@ export function parseTable(input, opts) {
     void any;
   }
   const out = { items, skipped, headings: [], lineCount, headers };
+  const notes = [];
+  if (semicolons) notes.push('the first row is separated by semicolons, so the table was read that way');
+  if (records.unclosedQuote) notes.push('a quote mark is never closed, so the rest of the file after it may be one cell');
+  const wide = records.slice(1).filter((r) => r.cells.length > headers.length).length;
+  if (wide) notes.push(`${wide} ${wide === 1 ? 'row has' : 'rows have'} more cells than the header row (an unquoted comma in a cell?), so a cell may be cut short`);
+  if (notes.length) out.warning = `Check the table: ${notes.join('; ')}`;
   maskAll(out);
   return out;
 }

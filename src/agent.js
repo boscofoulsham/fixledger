@@ -22,16 +22,22 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
 1. When the user gives you feedback, you convert it into a plain list FIRST, then add the list. \`fixledger add\` reads
    exactly two forms of input and understands nothing else: it does not read chats, emails, quotes, headers or confirmations.
    a. A plain list: ONE REQUEST PER LINE. A leading marker (\`-\`, \`*\`, \`•\`, \`1.\`) is taken off, blank lines are ignored, and
-      \`## Section\` headings set the place (a tag) of the lines below them. Every other line becomes an item.
-   b. A table: a .csv or .tsv file, or \`--csv\`, with the column(s) that hold requests named by you:
+      \`## Section\` headings (two to six \`#\`, then a space) set the place (a tag) of the lines below them. Every other line
+      becomes an item, including one that starts with a single \`# \` ("# of sets resets to 3" is a request, not a heading).
+   b. A table, ONLY when each cell of the request column(s) is already one request (a tracker export with one title per row, say).
+      A form or spreadsheet export whose answers can hold several requests ("The PDF cuts the last line. Also the cover page has
+      the wrong date") is NOT read this way: a cell is one item, so the second request would be lost inside the first. Convert
+      it like a chat (below): one line per request, answers split in two, the respondent's wording kept. When every cell is
+      one request, a .csv or .tsv file, or \`--csv\`, with the column(s) that hold requests named by you:
       \`fixledger add form.csv --column "What went wrong?" --column "What should we add?"\`. Optional
       \`--status-column "Status"\`: a row whose status cell is, as a WHOLE cell, Done, Closed, Fixed, Resolved, Completed, Won't fix
-      or Duplicate (capitals, punctuation and a trailing date do not matter) is noted "closed in tracker (<status>)" and not added;
-      any other status text ("Done - not for me") leaves the row an item, flagged with that text. Nothing is guessed: if you do
+      or Duplicate (capitals, curly or straight apostrophes, the marks . ! : ; , ( ) [ ] and a trailing date or version do not matter;
+      "wontfix" counts) is noted "closed in tracker (<status>)" and not added; any other status text ("Done - not for me",
+      "Resolved?") leaves the row an item, flagged with that text, because a status that is not plainly closed never closes a row. Nothing is guessed: if you do
       not know which column holds requests, run \`add --dry-run\` without \`--column\` to see the headers, or ask the user. Each
       non-empty cell is one item, an empty cell is skipped with a trace and a cell with line breaks is one item.
    Anything else (a chat export, an email, a TestFlight or App Store Connect copy, a Slack thread, a voice-note transcript, a
-   message from the user in conversation) is for you to convert into form (a). How to convert:
+   form export with compound answers, a message from the user in conversation) is for you to convert into form (a). How to convert:
    - One request per line. If a message asks for two things, write two lines. Split on "and", "also", "plus" and sentence
      boundaries when each part could be done or checked on its own; keep one line when the parts are one request.
    - Keep the tester's own wording. Cut only what is not the request: the greeting, the thanks, the sign-off, "I love the app
@@ -45,6 +51,9 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    - A tester who says something WORKS is not a list line. Run \`fixledger confirm FB-007 --note "<their words>"\`
      (find the id with \`fixledger list\` or \`show\`). It is written to the item's history and changes no status: only a passing
      check verifies an item. A tester who says something still fails IS a request: add the line.
+   - A reply that points at another message ("+1 to 2", "same here") is a line of its own: write what it points at in plain
+     words ("The share sheet should remember the last app", from the message it refers to), keeping the second tester's +1 as a
+     separate line so the count of people who asked is not lost. Drop "(edited)", "2 replies", reactions and similar labels.
    - Several people in one paste: one line per request, no names. A request with no clear ask ("hmm, the map") is a line
      only if the tester plainly meant something; if you cannot tell, ask the user before adding it.
    - Never invent a request, merge two testers' different requests into one, or drop a line you do not understand: ask.
@@ -123,11 +132,17 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
 8. Only then run \`fixledger claim FB-007 --note "what you changed"\`.
 9. Run \`fixledger verify\` before telling the user you are finished. Report its summary as it is:
    items that fail, regressed, or are claimed without a check are NOT done. An item the user raised
-   again after it was verified is "regressed (reported)": \`verify\` runs its check, and if the check
-   fails it is a real regression to fix. An item raised again stays open until you claim it again.
+   again after it was verified is "regressed (reported)": the user's word is the evidence. Do not claim it
+   and verify with the same check: it passed before the user reported the item, so it proves nothing, and
+   \`verify\` leaves the item open and marked \`*\` (and \`verify --ci\` fails). If the check now fails it is a
+   real regression to fix. If it still passes, the check is the problem: replace it with one that fails on
+   the user's report (\`fixledger check FB-007 ... --force\`, try it with \`--try\`), fix the code, claim,
+   then run \`fixledger verify\`. A different check that passes after the new claim clears the marker.
 10. An item marked \`*\` was raised again while its check passed (or the claim had not been verified),
    so the check may be testing the wrong thing. Strengthen it with \`fixledger check FB-007 ... --force\`
-   (or \`--add\`). Only the user clears the marker (\`check FB-007 --confirm\`); never run \`--confirm\`.
+   (or \`--add\`), claim, and verify: the marker clears only when a check different from the one that
+   passed before the report passes. The same check passing again never clears it. Only the user can
+   clear it otherwise (\`check FB-007 --confirm\`); never run \`--confirm\`.
 11. Never edit .fixledger/ledger.json or LEDGER.md by hand. Use the CLI.`;
 
 export const SKILL_MD = `---

@@ -47,7 +47,7 @@ export function snap(item, withCheck = false) {
   if (item.aliases?.length) s.aliases = [...item.aliases];
   if (item.detail?.length) s.detail = [...item.detail];
   if (item.tags?.length) s.tags = [...item.tags];
-  for (const k of ['reported', 'suspect', 'wontfixReason', 'supersededBy', 'verifiedBuild']) if (item[k] !== undefined) s[k] = item[k];
+  for (const k of ['reported', 'suspect', 'suspectCheck', 'wontfixReason', 'supersededBy', 'verifiedBuild']) if (item[k] !== undefined) s[k] = item[k];
   if (item.triage) s.triage = true;
   if (item.check) s.check = withCheck ? structuredClone(item.check) : true;
   return s;
@@ -131,6 +131,8 @@ export function applyReraise(item, m) {
   const next = reported ? 'regressed' : afterReraise(wasStatus);
   if (reported) item.reported = true;
   else if (wasStatus === 'verified' || (wasStatus === 'claimed' && item.check)) item.suspect = true;
+  // the check as it was when the user said it was broken: only a different check that passes later can answer that
+  if (item.reported || item.suspect) item.suspectCheck = JSON.stringify(item.check ?? null);
   const added = { raised: by, aliases: item.aliases.filter((a) => !aliasesBefore.includes(a)), dropped: aliasesBefore.filter((a) => !item.aliases.includes(a)), detail: item.detail.filter((d) => !detailBefore.includes(d)) };
   log(item, { at: m.at, event: 're-raised', no: nextNo(item), source: m.source, note: `${reported ? 'reported broken, ' : ''}raised ${ordinal(item.raised - by + 1)} time${m.via ? ` (${m.via})` : ''}: ${m.text}`.slice(0, 300), ...(m.tags?.length ? { tags: m.tags } : {}), ...(m.raw ? { raw: m.raw.slice(0, RAW_MAX) } : {}), before, added, ...(m.linked ? { linked: m.linked } : {}), ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
   item.status = next;
@@ -507,9 +509,12 @@ export function splitItem(doc, idInput, line, at, opts = {}) {
         else delete item.reported;
         if (was.suspect) item.suspect = true;
         else delete item.suspect;
+        if (was.suspectCheck !== undefined) item.suspectCheck = was.suspectCheck;
+        else delete item.suspectCheck;
       } else if (!item.history.some((h) => h.event === 're-raised')) {
         // nothing is raised again any more, so nothing is "re-raised while its check passed": no marker either
         delete item.suspect;
+        delete item.suspectCheck;
         delete item.reported;
       }
     }
@@ -797,25 +802,30 @@ export async function verify(doc, opts) {
     }
     const from = item.status;
     let to = afterCheck(from, res.outcome);
-    // A human raised this item again after it passed: a passing check alone does not undo that. It
-    // needs a new claim (after a fix) before it counts as verified again.
-    if (from === 'open' && item.suspect && res.outcome === 'pass') {
-      to = 'open';
-      res.detail = `${res.detail} (still open: raised again, needs a new claim)`;
-    }
-    // Reported broken by the user after it was verified: a failing check confirms it (a new regression);
-    // a passing check means the check and the user disagree, which is the one case where the check may be wrong.
+    // A human raised this item again after it passed (or after it was claimed with a check): the same check passing
+    // again proves nothing, because it passed before the user reported it. Only a DIFFERENT check (replaced or added
+    // after the report) that passes on a run after a new claim clears it; otherwise the item stays open and marked `*`
+    // until a person runs `check --confirm`. A failing check confirms the report.
     let reportedFail = false;
-    if (from === 'regressed' && item.reported && res.outcome !== 'skip') {
+    if ((item.reported || item.suspect) && res.outcome !== 'skip' && from !== 'wontfix') {
+      const wasReported = Boolean(item.reported);
       delete item.reported;
       if (res.outcome === 'fail') {
-        reportedFail = true;
-        res.detail = `${res.detail} (confirmed: reported broken and the check fails)`;
-      }
-      else {
+        // the check now fails, so it is not too weak: the marker has done its job
+        delete item.suspect;
+        delete item.suspectCheck;
+        if (wasReported) {
+          reportedFail = true;
+          res.detail = `${res.detail} (confirmed: reported broken and the check fails)`;
+        }
+      } else if (from === 'claimed' && item.suspectCheck !== undefined && item.suspectCheck !== JSON.stringify(item.check)) {
+        delete item.suspect;
+        delete item.suspectCheck;
+        res.detail = `${res.detail} (a new check passes after the report)`;
+      } else {
         to = 'open';
         item.suspect = true;
-        res.detail = `check passes but you reported it broken: the check may be testing the wrong thing (${res.detail}; still open, needs a new claim)`;
+        res.detail = `check passes but you reported it broken: the check may be testing the wrong thing (${res.detail}; still open, marked *: replace the check with "check ${item.id} ... --force", claim again and verify, or a person runs "check ${item.id} --confirm")`;
       }
     }
     item.lastCheck = { build: opts.build, outcome: res.outcome, detail: res.detail.slice(0, 300) };

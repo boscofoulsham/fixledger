@@ -57,7 +57,7 @@ export function readRecords(text, sep) {
           i += 1;
         } else quoted = false;
       } else {
-        if (c === '\n') line += 1;
+        if (c === '\n' || (c === '\r' && text[i + 1] !== '\n')) line += 1;
         cur += c;
       }
     } else if (c === '"' && atStart) {
@@ -67,7 +67,9 @@ export function readRecords(text, sep) {
       cells.push(cur);
       cur = '';
       atStart = true;
-    } else if (c === '\n') {
+    } else if (c === '\r' && text[i + 1] === '\n') {
+      // the line feed that follows ends the record
+    } else if (c === '\n' || c === '\r') {
       flush(i, i);
       line += 1;
       startLine = line;
@@ -77,19 +79,25 @@ export function readRecords(text, sep) {
     }
   }
   if (cur !== '' || cells.length > 0 || text.slice(from).trim()) flush(text.length, text.length);
+  // a quote that never closes swallows the rest of the file into one cell: the caller warns
+  Object.defineProperty(records, 'unclosedQuote', { value: quoted });
   return records;
 }
 
-const CLOSED_WORD = /^(?:closed|done|resolved|fixed|completed?)$|^(?:won'?t|wont) (?:fix|do)$|^duplicate$/i;
-/** The status cell starts with a closed word but says more ("Done - not for me"). */
-export const CLOSED_START = /^(?:closed|done|resolved|fixed|completed?|duplicate|won'?t (?:fix|do)|wont (?:fix|do))\b/i;
+const CLOSED_WORD = /^(?:closed|done|resolved|fixed|completed?)$|^(?:won'?t|wont) ?(?:fix|do)$|^duplicate$/i;
+const START_WORD = /^(?:closed|done|resolved|fixed|completed?|duplicate|won'?t ?(?:fix|do)|wont ?(?:fix|do))\b/i;
+/** Curly and other apostrophes and quotes become the plain ones, so "Won’t fix" is "Won't fix". @param {string} s */
+const fold = (s) => String(s).replace(/[’‘ʼ´`′]/g, "'").replace(/[“”„]/g, '"');
+/** The status cell starts with a closed word but says more, or is unsure of it ("Done - not for me", "Resolved?"). @param {string} cell */
+export const startsClosed = (cell) => START_WORD.test(fold(cell).trim());
 
 /**
- * Does the WHOLE status cell say closed? Capitals, punctuation, emoji and a trailing date or version in brackets do not count; any
- * other word in the cell means it does not ("Done - not for me", "Closed (still broken on iPad)"). @param {string} cell
+ * Does the WHOLE status cell say closed? Capitals, curly or straight apostrophes and quotes, the marks . ! : ; , ( ) [ ], emoji and
+ * a trailing date or version do not count. Anything else does: another word ("Done - not for me", "Closed (still broken on iPad)")
+ * or a question mark ("Resolved?"), so a status the tester was unsure of never closes a row. @param {string} cell
  */
 export function wholeClosedWord(cell) {
-  let t = String(cell).trim().replace(/\s*[-–,(]?\s*\(?(?:v?\d+(?:\.\d+)+|\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}|\d{1,2}\s+[A-Za-z]{3,9}\.?(?:\s+\d{2,4})?)\)?\s*$/, '');
-  t = t.replace(/[.!:;,()[\]]+/g, ' ').replace(/\p{Extended_Pictographic}|️/gu, ' ').replace(/\s+/g, ' ').trim();
+  let t = fold(cell).trim().replace(/\s*[-–,(]?\s*\(?(?:v?\d+(?:\.\d+)+|\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}|\d{1,2}\s+[A-Za-z]{3,9}\.?(?:\s+\d{2,4})?)\)?\s*$/, '');
+  t = t.replace(/[.!:;,()[\]"]+/g, ' ').replace(/\p{Extended_Pictographic}|️/gu, ' ').replace(/\s+/g, ' ').trim();
   return CLOSED_WORD.test(t);
 }

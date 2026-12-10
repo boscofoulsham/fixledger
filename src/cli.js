@@ -554,7 +554,7 @@ async function cmdAdd(args, ctx) {
   const asTable = Boolean(values.csv) || Boolean(ext);
   const columns = values.column ?? [];
   if (!asTable && (columns.length > 0 || values['status-column'])) throw new UserError('--column and --status-column read a table: add --csv, or give a .csv or .tsv file');
-  const parsed = asTable ? parseTable(text, { sep: ext === 'tsv' ? '\t' : ext === 'csv' ? ',' : undefined, columns, statusColumn: values['status-column'] }) : parseList(text);
+  const parsed = asTable ? parseTable(text, { sep: ext === 'tsv' ? '\t' : undefined, columns, statusColumn: values['status-column'] }) : parseList(text);
   const where = file && file !== '-' ? file : 'the input';
   if (parsed.lineCount === 0) throw new UserError(`no feedback items found in ${where}`);
   // Nothing became an item: the import is still written (every skipped line, as typed, is in the import record) and the exit is 2.
@@ -905,7 +905,7 @@ async function cmdShow(args, ctx) {
   if (item.triage?.unsure) ctx.out(`needs triage: check this one (${item.triage.unsure}). Original cell: ${JSON.stringify(item.triage.original ?? item.text)}. "fixledger new ${item.id}" keeps it as an open request.`);
   else if (item.triage) ctx.out(`needs triage: possibly a re-raise of ${item.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}. See "fixledger triage".`);
   if (item.aliases?.length) ctx.out(`also phrased as: ${item.aliases.map((a) => JSON.stringify(a)).join('; ')}`);
-  if (item.reported) ctx.out('note: reported broken by the user after it was verified. Run "fixledger verify": a failing check confirms the regression; a passing one means the check may be testing the wrong thing.');
+  if (item.reported) ctx.out(`note: reported broken by the user after it was verified. Run "fixledger verify": a failing check confirms the regression; a passing one means the check may be testing the wrong thing, and the item stays open, marked *, until a different check passes after a new claim or a person runs "check ${item.id} --confirm".`);
   if (item.suspect) ctx.out(`note: raised again by a human while its check passed or was only claimed; the check may be testing the wrong thing. Strengthen it (check ${item.id} ... --force), or a human runs "fixledger check ${item.id} --confirm" if it is right.`);
   if (item.wontfixReason) ctx.out(`wontfix reason: ${item.wontfixReason}`);
   ctx.out(`check: ${item.check ? describeCheck(item.check) : 'none'}${item.check?.timeout ? ` (timeout ${item.check.timeout}s)` : ''}`);
@@ -1010,6 +1010,7 @@ async function cmdCheck(args, ctx) {
       if (!it.suspect) throw new UserError(`${it.id} is not marked as re-raised after verification`);
       const before = snap(it);
       delete it.suspect;
+      delete it.suspectCheck;
       it.history.push({ at, event: 'check-confirmed', before, note: 'human reviewed the check after a re-raise' });
       return it;
     });

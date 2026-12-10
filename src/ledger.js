@@ -137,7 +137,7 @@ export function loadLedger(root) {
 }
 
 const TOP_ORDER = ['version', 'nextId', 'items', 'builds', 'imports', 'removed'];
-const ITEM_ORDER = ['id', 'text', 'detail', 'tags', 'aliases', 'source', 'created', 'status', 'raised', 'suspect', 'reported', 'supersededBy', 'triage', 'check', 'lastCheck', 'verifiedBuild', 'wontfixReason', 'history'];
+const ITEM_ORDER = ['id', 'text', 'detail', 'tags', 'aliases', 'source', 'created', 'status', 'raised', 'suspect', 'suspectCheck', 'reported', 'supersededBy', 'triage', 'check', 'lastCheck', 'verifiedBuild', 'wontfixReason', 'history'];
 const CHECK_ORDER = ['type', 'checks', 'cmd', 'glob', 'contains', 'notContains', 'regex', 'ignoreCase', 'all', 'allowNoFiles', 'url', 'expectStatus', 'bodyContains', 'bodyNotContains', 'route', 'state', 'noIssue', 'textVisible', 'anyState', 'report', 'timeout'];
 const HISTORY_ORDER = ['at', 'event', 'build', 'source', 'commit', 'note', 'from', 'to'];
 const LAST_ORDER = ['build', 'outcome', 'detail'];
