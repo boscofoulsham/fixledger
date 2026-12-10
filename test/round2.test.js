@@ -7,12 +7,8 @@ import { test, describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { RULES, SKILL_MD, AGENTS_SNIPPET } from '../src/agent.js';
 import { errorLine, redact, runCheck } from '../src/checks.js';
-import { emptyLedger } from '../src/ledger.js';
 import { compare } from '../src/match.js';
-import { addItems, linkItems } from '../src/ops.js';
-import { parseFeedback } from '../src/parser.js';
-import { evaluateR2, junkCheck, readSpec, APPS } from './eval-r2-lib.js';
-import { cli, loadSlack, project, tmpDir, write } from './helpers.js';
+import { cli, project, tmpDir, write } from './helpers.js';
 
 const json = (r) => JSON.parse(r.out);
 const items = async (dir) => json(await cli(['list', '--json'], { cwd: dir }));
@@ -132,130 +128,6 @@ describe('H2: pasted text never goes through a shell', () => {
   });
 });
 
-describe('M1: a repeat is not silent, and `link` works on any item', () => {
-  const r2 = evaluateR2();
-  test(`recall@3 is at least 95% on the reviewer's 4 apps (measured ${(r2.recallAt3 * 100).toFixed(1)}%: ${r2.autoCorrect + r2.triageHit} of ${r2.reraises})`, () => {
-    assert.ok(r2.recallAt3 >= 0.95, `recall ${r2.recallAt3}`);
-  });
-  test(`items with no candidate at all are at most 2% of repeats (measured ${r2.noCandidates.length} of ${r2.reraises})`, () => {
-    assert.ok(r2.noCandidateRate <= 0.02, r2.noCandidates.join('\n'));
-  });
-  test('no false automatic merges, nothing hidden by the parser', () => {
-    assert.deepEqual(r2.autoWrong, []);
-    assert.deepEqual(r2.hidden, []);
-  });
-  test('negation is a label, not a score penalty ("Remember me checkbox doesn\'t work")', () => {
-    const doc = emptyLedger();
-    addItems(doc, parseFeedback('- Remember me checkbox must keep me signed in\n- Other thing entirely\n').items, { source: 's', at: '2026-12-01T10:00:00Z' });
-    const { outcomes } = addItems(doc, parseFeedback("- Remember me checkbox doesn't work\n").items, { source: 't', at: '2026-12-02T10:00:00Z' });
-    assert.equal(outcomes[0].action, 'needs-triage');
-    assert.equal(outcomes[0].candidates[0].id, 'FB-001');
-    assert.ok(outcomes[0].candidates[0].score >= 0.5, String(outcomes[0].candidates[0].score));
-  });
-  test('an item sharing only a rare keyword still gets a candidate, labelled "shares only"', () => {
-    const doc = emptyLedger();
-    addItems(doc, parseFeedback('- The tuner needle jumps around\n- Footer year is wrong\n- Header logo is blurry\n- Menu is slow\n- Dark theme flashes white\n').items, { source: 's', at: '2026-12-01T10:00:00Z' });
-    const { outcomes } = addItems(doc, parseFeedback('- Calibration for the tuner please\n').items, { source: 't', at: '2026-12-02T10:00:00Z' });
-    assert.equal(outcomes[0].action, 'needs-triage');
-    assert.equal(outcomes[0].candidates[0].id, 'FB-001');
-    assert.match(outcomes[0].candidates[0].why, /shares only: tuner/);
-  });
-  test('link merges a duplicate that was added without a "?" (any open item without a check)', async () => {
-    const dir = await project();
-    await cli(['add', '-'], { cwd: dir, input: '- Export to CSV is missing\n- Footer year is wrong\n' });
-    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- Wrap long titles in cards\n' });
-    const r = await cli(['link', 'FB-003', 'FB-001'], { cwd: dir });
-    assert.equal(r.code, 0, r.err);
-    const list = await items(dir);
-    assert.deepEqual(list.map((i) => i.id), ['FB-001', 'FB-002']);
-    assert.equal(list[0].raised, 2);
-  });
-  test('link refuses to drop a check or a verified status unless --force, and never targets a pending item', async () => {
-    const dir = await project();
-    await cli(['add', '-'], { cwd: dir, input: '- Alpha request is broken\n- Beta request is broken\n' });
-    await cli(['check', 'FB-002', '--cmd', 'true'], { cwd: dir });
-    const refused = await cli(['link', 'FB-002', 'FB-001'], { cwd: dir });
-    assert.equal(refused.code, 2);
-    assert.match(refused.err, /has a check; merging it/);
-    assert.match(refused.err, /--force/);
-    assert.equal((await items(dir)).length, 2);
-    const forced = await cli(['link', 'FB-002', 'FB-001', '--force'], { cwd: dir });
-    assert.equal(forced.code, 0, forced.err);
-    assert.equal((await items(dir)).length, 1);
-    const doc = emptyLedger();
-    addItems(doc, parseFeedback('- Make the logo bigger\n').items, { source: 's', at: '2026-12-01T10:00:00Z' });
-    addItems(doc, parseFeedback('- Make the logo smaller\n').items, { source: 't', at: '2026-12-02T10:00:00Z' });
-    assert.ok(doc.items[1].triage);
-    assert.throws(() => linkItems(doc, 'FB-001', 'FB-002', '2026-12-03T10:00:00Z'), /waiting for triage/);
-  });
-  test('L6: `triage --more` lists further candidates', async () => {
-    const dir = await project();
-    const base = ['home', 'settings', 'profile', 'login', 'about'].map((p) => `- Make the logo bigger on the ${p} page`);
-    await cli(['add', '-'], { cwd: dir, input: base.join('\n') + '\n' });
-    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- Make the logo smaller on the home page\n' });
-    const short = await cli(['triage'], { cwd: dir });
-    const more = await cli(['triage', '--more'], { cwd: dir });
-    const count = (s) => (s.match(/^ {4}FB-\d+ \(score/gm) ?? []).length;
-    assert.ok(count(more.out) > count(short.out), `${count(short.out)} vs ${count(more.out)}`);
-    assert.match(short.out, /triage --more/);
-  });
-  test('L1: 1000 items into an empty ledger, and 30 into a 3000-item ledger, are fast (measured 4 s, 14 s, 0.2 s)', () => {
-    const words = ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliet', 'kilo', 'lima', 'mike', 'november', 'oscar', 'papa', 'quebec', 'romeo', 'sierra', 'tango', 'uniform', 'victor', 'whiskey', 'xray', 'yankee', 'zulu'];
-    const mk = (i) => `Make the ${words[i % 26]} ${words[(i * 7 + 3) % 26]} ${words[(i * 11 + 5) % 26]} screen ${i} handle ${words[(i * 3) % 26]} input`;
-    const list = (n) => parseFeedback(Array.from({ length: n }, (_, i) => `- ${mk(i)}`).join('\n')).items;
-    let t = Date.now();
-    addItems(emptyLedger(), list(1000), { source: 'big', at: '2026-12-01T10:00:00Z' });
-    const first = Date.now() - t;
-    assert.ok(first < 30000 * loadSlack(), `1000 items took ${first} ms`);
-    const doc = emptyLedger();
-    addItems(doc, list(3000), { source: 'huge', at: '2026-12-01T10:00:00Z' });
-    t = Date.now();
-    addItems(doc, parseFeedback(Array.from({ length: 30 }, (_, i) => `- Fix the ${words[i % 26]} ${words[(i * 5) % 26]} thing ${i + 9000}`).join('\n')).items, { source: 'more', at: '2026-12-02T10:00:00Z' });
-    const second = Date.now() - t;
-    assert.ok(second < 10000 * loadSlack(), `30 items into 3000 took ${second} ms`);
-  });
-});
-
-describe('M2: parser junk does not become items', () => {
-  const lines = (s) => parseFeedback(s).items.map((i) => i.text);
-  test('title lines, sign-offs and confirmations are skipped', () => {
-    assert.deepEqual(lines('Tunewell build 2 notes\n- Needle is jittery\nta x\n'), ['Needle is jittery']);
-    assert.deepEqual(lines('- Needle is jittery\nthanks!! more next week\n'), ['Needle is jittery']);
-    const p = parseFeedback('- Needle is jittery\n- favicon fixed 👍\n- the header logo is fixed ✅\n');
-    assert.deepEqual(p.items.map((i) => i.text), ['Needle is jittery']);
-    assert.ok(p.skipped.length >= 2);
-  });
-  test('real requests that look similar stay items', () => {
-    assert.deepEqual(lines('- health endpoint returns 500\n- Build 3 crashes on launch\n- Favicon is not fixed 👎\n'), ['health endpoint returns 500', 'Build 3 crashes on launch', 'Favicon is not fixed 👎']);
-  });
-  for (const name of ['m1', 'm2', ...APPS.flatMap((a) => [1, 2, 3].map((b) => `${a}${b}`))]) {
-    test(`labelled list ${name}: no junk becomes an item and no request is lost`, () => {
-      const j = junkCheck(name);
-      assert.deepEqual(j.junkAsItems, []);
-      assert.deepEqual(j.hidden, []);
-    });
-  }
-  test('the labelled lists are non-trivial', () => {
-    assert.ok(readSpec('m1').lines.length > 15 && readSpec('m2').lines.length > 15);
-  });
-  test('SKILL.md and the triage output mention `remove` for junk', async () => {
-    assert.match(SKILL_MD, /fixledger remove FB-\d+/);
-    const dir = await project();
-    await cli(['add', '-'], { cwd: dir, input: '- Logo with a blue frame\n' });
-    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- Logo with a red frame\n- Make the logo smaller\n' });
-    const t = await cli(['triage'], { cwd: dir });
-    assert.match(t.out, /fixledger remove FB-002 --reason/);
-    // an item with a sign of a problem in it is never offered for removal
-    assert.doesNotMatch(t.out, /fixledger remove FB-003/);
-  });
-  test('`add` notes confirmations as "confirmed working" instead of making items', async () => {
-    const dir = await project();
-    const r = await cli(['add', '-'], { cwd: dir, input: '- Needle is jittery\n- favicon fixed 👍\n' });
-    assert.match(r.out, /confirmed working/);
-    assert.equal((await items(dir)).length, 1);
-  });
-});
-
 describe('M3 and M4: screensweep checks against real screensweep output', () => {
   const setup = (name = 'buggy') => {
     const dir = tmpDir();
@@ -339,7 +211,7 @@ describe('L3, L4, L8: output, re-raised open items, redaction', () => {
     await cli(['check', 'FB-001', '--cmd', 'true'], { cwd: dir });
     await cli(['claim', 'FB-001'], { cwd: dir });
     await cli(['verify'], { cwd: dir });
-    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: 'Still broken:\n- Remove the debug banner at the top\n' });
+    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '## Still broken\n- Remove the debug banner at the top\n' });
     let it = (await items(dir))[0];
     assert.equal(it.status, 'regressed');
     assert.equal(it.reported, true);

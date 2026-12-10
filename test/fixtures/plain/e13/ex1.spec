@@ -1,0 +1,5 @@
+- Export to PDF cuts off the last page  ## N:pdf-cut
+- Search ignores accents (café vs cafe)  ## N:accents
+- Notifications arrive in the wrong time zone  ## N:tz
+- Add a "mark all as read" button  ## N:mark-all
+- The settings icon overlaps the title on small phones  ## N:icon-overlap

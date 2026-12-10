@@ -69,16 +69,15 @@ describe('e2e: the bundled demo, driven step by step with the binary', () => {
   };
   const run = (dir, ...args) => spawnCli(args, { cwd: dir, env: { NO_COLOR: '1' } });
 
-  test('list 1 parses to exactly 11 items with the right tags, skipping greeting and thanks', async () => {
+  test('list 1 parses to exactly 11 items with the right tags', async () => {
     const dir = setup();
     await run(dir, 'init');
     const r = await run(dir, 'add', 'feedback-build-1.txt', '--json');
     const j = JSON.parse(r.out);
     assert.equal(j.counts.added, 11);
-    assert.deepEqual(j.skipped.map((s) => s.reason), ['intro', 'sign-off']);
+    assert.deepEqual(j.skipped, []);
     const items = JSON.parse((await run(dir, 'list', '--json')).out);
-    assert.equal(items[2].text, 'Make the "Add recipe" button bigger on phones');
-    assert.deepEqual(items[2].detail, ['at least 44px tall']);
+    assert.equal(items[2].text, 'Make the "Add recipe" button bigger on phones, at least 44px tall');
     assert.deepEqual(items.map((i) => i.tags[0]), ['home-screen', 'home-screen', 'home-screen', 'home-screen', 'recipe-page', 'recipe-page', 'recipe-page', 'recipe-page', 'settings', 'settings', 'settings']);
   });
 

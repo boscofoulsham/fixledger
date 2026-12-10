@@ -1,0 +1,11 @@
+- login, except on iPad  ## N:login-ipad
+- dark mode (mostly)  ## N:dark-mostly
+- timer reset on lock — on iPhone at least  ## N:timer-iphone
+- receipts — partially  ## N:receipts-partial
+- sync, kind of  ## N:sync-kindof
+- export, sort of  ## N:export-sortof
+- photo upload half works  ## N:upload-half
+- calendar fixed for me, not for Kit  ## N:calendar-kit
+- calendar starts on Sunday for Veldmark users  ## R:calendar-sunday
+- receipts go to my old email address  ## R:receipts-email
+- rest timer skips the last 5 seconds  ## R:rest-skip

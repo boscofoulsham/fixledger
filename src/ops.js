@@ -2,7 +2,6 @@
 
 import { runCheck, checkProblem, describeCheck, redact } from './checks.js';
 import { createHash } from 'node:crypto';
-import { problemSignal } from './parser.js';
 import { AUTO_THRESHOLD, CandidateIndex, MAX_CANDIDATES, TRIAGE_THRESHOLD, buildWeights, identityKey, normalise, rankCandidates } from './match.js';
 import { formatId, normaliseId } from './ledger.js';
 import { afterCheck, afterCheckRemoved, afterCheckSet, afterClaim, afterReraise, STATUSES, STATUS_ORDER } from './status.js';
@@ -72,7 +71,7 @@ function setStatus(item, to, at, event, extra = {}) {
 
 /**
  * @typedef {{
- *   action: 'added'|'re-raised'|'needs-triage'|'already-imported'|'merged'|'confirmed'|'quoted-skipped',
+ *   action: 'added'|'re-raised'|'needs-triage'|'already-imported'|'merged',
  *   id: string, text: string, raised?: number, matchedText?: string, score?: number,
  *   status?: string, message: string, wasStatus?: string,
  *   candidates?: {id: string, score: number, text: string, blockers: string[]}[]
@@ -102,8 +101,6 @@ export function reraiseNote(item, wasStatus) {
   }
 }
 
-// "Still happening for me on 1.3": a reply that says the quoted problem is still there
-const STILL_REPLY = /\b(?:still (?:happening|happens|broken|failing|fails|crash\w*|not|there|the same|an issue|a problem|doesn'?t|does not|isn'?t|can'?t|won'?t|wrong|bad|slow|no)|not (?:fixed|working|resolved)|isn'?t fixed|wasn'?t fixed|(?:happens|happened|breaks|broke|crashes|crashed|fails|failed) again|same (?:here|for me|as before|issue|problem|thing)|no change|(?:didn'?t|did not) (?:work|help|fix))\b/i;
 const MAX_ALIASES = 6;
 /** Once a ledger holds more than twice this many items, one new item is compared with the best-sharing 80 only. */
 const NEAR_LIMIT = 80;
@@ -213,8 +210,7 @@ export function addItems(doc, parsed, opts) {
     const item = c.match ? work.items.find((i) => i.id === c.match.id) : null;
     const typed = opts.confirmed?.[k]?.raw ?? c.text;
     if (item && opts.confirmed?.[k]?.closed) noteClosed(item, { at: opts.at, source: opts.source, line: c.line, raw: typed, status: opts.confirmed[k].status });
-    else if (item) noteConfirmation(item, { at: opts.at, source: opts.source, line: c.line, raw: typed, why: 'confirmation line' });
-    else unmatchedConfirmations.push({ line: c.line, text: typed, reason: opts.confirmed?.[k]?.closed ? 'closed row of a table that matches no item' : 'confirmation that matches no item' });
+    else unmatchedConfirmations.push({ line: c.line, text: typed, reason: 'closed row of a table that matches no item' });
   });
   const weights = buildWeights([...work.items.map((i) => i.text), ...parsed.map((p) => p.text)]);
   const index = new CandidateIndex(work.items);
@@ -226,69 +222,9 @@ export function addItems(doc, parsed, opts) {
   /** @type {AddOutcome[]} */
   const out = [];
   const batchIds = new Set();
-  // The tracked items that the quoted lines just above matched: a reply that says "still happening" is about them
-  /** @type {{id: string, line: number}[]} */
-  let quoteRun = [];
-  for (const p0 of parsed) {
-    let p = p0;
-    const run = quoteRun;
-    quoteRun = [];
+  for (const p of parsed) {
     const tags = [...new Set([...p.tags, ...(opts.extraTags ?? [])])];
     const near = index.query(p.text, NEAR_LIMIT);
-    // A line quoted in an email is skipped only when the same text is already in the ledger (the parser checks the paste itself);
-    // otherwise it stays a flagged item, because it may be a complaint nobody has recorded. The same goes for a line below
-    // "On ... wrote:" that has no ">" in front of it: it is a quote only if the text is already tracked, else the sender's own words.
-    if (p.quoted) {
-      const wants = confirmKeys(p.text);
-      const item = wants.length ? work.items.find((i) => !batchIds.has(i.id) && [i.text, ...(i.aliases ?? [])].some((t) => wants.includes(confirmKey(t)))) : null;
-      if (item) {
-        unmatchedConfirmations.push({ line: p.line, text: p.raw ?? p.original ?? p.text, reason: `quoted email content (the same text is already in the ledger as ${item.id})` });
-        out.push({ action: 'quoted-skipped', id: item.id, text: p.text, status: item.status, message: `quoted email text, the same as ${item.id}: skipped` });
-        quoteRun = [...run, { id: item.id, line: p.line }];
-        continue;
-      }
-    }
-    // A reply under a quote of tracked items that says "still happening" is about the quoted item: it is raised again (verified
-    // becomes regressed), and the reply is a triage item whose first candidate is that item. With several quoted items it is a
-    // question: which one?
-    /** @type {any[]|null} */
-    let forced = null;
-    /** @type {{id: string, no: number}|undefined} */
-    let replyTo;
-    let replyRaised = '';
-    if (run.length > 0 && !p.quoted && p.text.split(/\s+/).length <= 18 && STILL_REPLY.test(p.text) && p.line - run[run.length - 1].line <= 6) {
-      const ids = [...new Set(run.map((r) => r.id).reverse())];
-      forced = ids.map((id) => work.items.find((i) => i.id === id)).filter(Boolean);
-      if (forced.length === 1) {
-        const target = forced[0];
-        const wasStatus = applyReraise(target, { text: p.text, noAlias: true, via: 'a reply under the quote of it', raw: p.raw ?? p.original ?? p.text, source: opts.source, at: opts.at });
-        replyTo = { id: target.id, no: target.history.at(-1).no };
-        replyRaised = `${target.id} re-raised (${ordinal(target.raised)} time) by this reply under its quote — ${reraiseNote(target, wasStatus)}`;
-        index.add(target);
-        p = { ...p, unsure: `a reply under the quote of ${target.id}, which is raised again now: the same problem (link it), or something else?`, gated: true };
-      } else if (forced.length > 1) p = { ...p, unsure: `a reply under the quotes of ${forced.map((f) => f.id).join(', ')}: which one is it about?`, gated: true };
-    }
-    // A line under "Fixed:", "Done" or a tick heading is a confirmation only when it is the same sentence as an item that is
-    // already tracked (or one of its aliases; case and a trailing "." or emoji do not matter) and nothing else is in it. It
-    // never changes a status. Every other line stays an ordinary item, flagged: it may be a problem that is still open.
-    if (p.confirmUnder) {
-      const wants = confirmKeys(p.text);
-      const item = wants.length ? work.items.find((i) => !batchIds.has(i.id) && [i.text, ...(i.aliases ?? [])].some((t) => wants.includes(confirmKey(t)))) : null;
-      if (item) {
-        noteConfirmation(item, { at: opts.at, source: opts.source, line: p.line, raw: p.raw ?? p.original ?? p.text, why: `under "${p.confirmUnder}"` });
-        out.push({ action: 'confirmed', id: item.id, text: p.text, score: 1, status: item.status, message: `${item.id} confirmed working by the user (under "${p.confirmUnder}", the same wording); no status change` });
-        continue;
-      }
-    }
-    // A line of praise about something that is verified ("dark mode 😍😍", "paid ✅") is a confirmation, never a repeat.
-    if (p.unsure && /^(?:looks like a confirmation|ends with a tick)/.test(p.unsure) && !problemSignal(p.text)) {
-      const hit = rankCandidates(confirmSubject(p.text), near.filter((i) => !batchIds.has(i.id)), { weights, minScore: 0.5, limit: 1 })[0];
-      if (hit && ['verified', 'claimed'].includes(hit.item.status)) {
-        noteConfirmation(hit.item, { at: opts.at, source: opts.source, line: p.line, raw: p.raw ?? p.original ?? p.text, why: 'a line of praise' });
-        out.push({ action: 'confirmed', id: hit.item.id, text: p.text, score: hit.score, status: hit.item.status, message: `${hit.item.id} confirmed working by the user (a line of praise); no status change` });
-        continue;
-      }
-    }
     const batch = near.filter((i) => batchIds.has(i.id));
     const inBatch = rankCandidates(p.text, batch, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD, limit: 1 })[0];
     // Inside one list the same line is merged only under the same heading: "Login button does nothing" under
@@ -337,11 +273,6 @@ export function addItems(doc, parsed, opts) {
       }
     }
     const top = ranked.find((c) => c.auto) ?? ranked[0];
-    // The same sentence as a verified or claimed item, under a heading, with no sign of a problem in it, is not a report that it is
-    // broken: it may be a confirmation or a plain repeat of a wish. It is flagged with that item as the first candidate.
-    if (!p.unsure && top?.auto && ['verified', 'claimed'].includes(top.item.status) && tags.length > 0 && !problemSignal(p.text)) {
-      p = { ...p, unsure: `the same sentence as ${top.item.id} (${top.item.status}) under a heading, with no sign of a problem in it: a confirmation, a repeat, or broken again?`, gated: true };
-    }
     if (!p.unsure && top?.auto && top.score >= (opts.autoThreshold ?? AUTO_THRESHOLD)) {
       const item = top.item;
       const wasStatus = applyReraise(item, { text: p.text, detail: p.detail, tags, raw: p.raw, source: opts.source, at: opts.at });
@@ -361,8 +292,7 @@ export function addItems(doc, parsed, opts) {
     }
     const id = formatId(work.nextId++);
     batchIds.add(id);
-    const forcedCands = (forced ?? []).map((f) => ({ item: f, score: 1, auto: false, blockers: [`reply under the quote of ${f.id}`], shared: [], via: f.text }));
-    const candidates = [...forcedCands, ...ranked.filter((c) => !forcedCands.some((f) => f.item.id === c.item.id))].slice(0, MAX_CANDIDATES);
+    const candidates = ranked.slice(0, MAX_CANDIDATES);
     const whyOf = (c) => `${why(c)}${batchIds.has(c.item.id) && c.item.id !== id ? `${why(c) ? '; ' : ''}earlier in this list` : ''}`;
     const item = {
       id,
@@ -375,7 +305,7 @@ export function addItems(doc, parsed, opts) {
       raised: 1,
       history: [{ at: opts.at, event: 'added', source: opts.source, ...(p.line ? { line: p.line } : {}), ...(p.raw ? { raw: p.raw.slice(0, RAW_MAX) } : {}) }],
     };
-    if (candidates.length || p.unsure) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, why: whyOf(c) })), ...(p.unsure ? { unsure: p.unsure, original: p.original ?? p.text, ...(p.gated ? { gated: true } : {}), ...(replyTo ? { replyTo } : {}) } : {}) };
+    if (candidates.length || p.unsure) item.triage = { at: opts.at, candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, why: whyOf(c) })), ...(p.unsure ? { unsure: p.unsure, original: p.original ?? p.text, ...(p.gated ? { gated: true } : {}) } : {}) };
     work.items.push(item);
     index.add(item);
     if (candidates.length || p.unsure) {
@@ -390,8 +320,7 @@ export function addItems(doc, parsed, opts) {
         text: p.text,
         status: 'open',
         candidates: candidates.map((c) => ({ id: c.item.id, score: c.score, text: c.item.text, blockers: c.blockers, shared: c.shared, why: whyOf(c) })),
-        ...(replyRaised ? { reraised: replyTo, reraisedNote: replyRaised } : {}),
-        message: `${id} added; needs triage: might be a re-raise of ${candidates.map((c) => c.item.id).join(', ')}${replyRaised ? `. ${replyRaised}` : ''}`,
+        message: `${id} added; needs triage: might be a re-raise of ${candidates.map((c) => c.item.id).join(', ')}`,
       });
     } else out.push({ action: 'added', id, text: p.text, status: 'open', message: `${id} added` });
   }
@@ -419,43 +348,20 @@ function noteClosed(item, m) {
   log(item, { at: m.at, event: 'closed-in-tracker', source: m.source, note: `closed in tracker (${m.status || 'closed'})${m.line ? `, line ${m.line}` : ''}: ${m.raw}`.slice(0, RAW_MAX) });
 }
 
-function noteConfirmation(item, m) {
-  log(item, { at: m.at, event: 'confirmed', source: m.source, note: `${m.why}${m.line ? ` (line ${m.line})` : ''}: ${m.raw}`.slice(0, RAW_MAX) });
-}
-
-/** A sentence with the list marker, trailing punctuation and emoji taken off, in lower case. */
-export function confirmKey(text) {
-  // a line over 20 000 characters is never folded (and never costs regex time); one over 400 is compared by its hash
-  if (String(text).length > 20000) return '';
-  const chars = Array.from(identityKey(String(text)).replace(/^\[[ xX✓✔]\]\s+/, '').trim().toLowerCase());
-  const tail = /^(?:[\s.,;:!?…✓✔☑✅]|\uFE0F|\u200D|\p{Extended_Pictographic})$/u;
-  let e = chars.length;
-  while (e > 0 && tail.test(chars[e - 1])) e -= 1;
-  const k = chars.slice(0, e).join('').trim();
-  return k.length > 400 ? `#${createHash('sha1').update(k).digest('hex')}` : k;
-}
-
-/** The folded line, and the same with a closing "works now" / "fixed" taken off ("Login works now" is a reply to "Login"). */
-export function confirmKeys(text) {
-  const k = confirmKey(text);
-  const bare = k.replace(/\s+(?:is |are |now )*(?:works?|working|fixed|done|sorted|resolved)(?:\s+(?:now|too|already|properly|fine))?$/, '').trim();
-  return [...new Set([k, bare])].filter(Boolean);
-}
-
-/** The thing a confirmation line is about: "login works now" -> "login". */
-export function confirmSubject(text) {
-  const t = text
-    .replace(/(?:\p{Extended_Pictographic}|\uFE0F|\u200D|[✓✔☑✅])/gu, ' ')
-    .replace(/~~/g, ' ')
-    .replace(/\b(?:thanks|thank you|thx|cheers|ta|ty|now|works?|working|fixed|resolved|sorted|done|is|are|has been|have been)\b/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return t || text;
+/**
+ * `fixledger confirm`: a tester said this works. It is written to the item's history with the person's words; no status changes
+ * and nothing is verified by it.
+ * @param {any} doc @param {string} idInput @param {{at: string, note?: string}} opts
+ */
+export function confirmItem(doc, idInput, opts) {
+  const item = getItem(doc, idInput);
+  log(item, { at: opts.at, event: 'confirmed', source: 'confirm', note: (opts.note ?? '').slice(0, RAW_MAX) });
+  return item;
 }
 
 /**
- * Lines the user confirmed as working (a "Fixed:" section, a struck-through or ticked line): each is matched
- * against the ledger for display only. Nothing is re-raised and no status changes.
+ * Closed rows of a table (the status column says closed): each is matched against the ledger for display only. Nothing is
+ * re-raised, nothing is confirmed and no status changes.
  * @param {any} doc @param {{line: number, text: string, closed?: boolean}[]} lines
  */
 export function matchConfirmations(doc, lines) {
@@ -463,7 +369,7 @@ export function matchConfirmations(doc, lines) {
   const index = new CandidateIndex(doc.items);
   const weights = buildWeights(doc.items.map((i) => i.text));
   return lines.map((l) => {
-    const subject = confirmSubject(l.text);
+    const subject = l.text;
     const top = rankCandidates(subject, index.query(subject, NEAR_LIMIT), { weights, minScore: 0.5, limit: 1 })[0];
     return { line: l.line, text: l.text, ...(l.closed ? { closed: true, status: l.status } : {}), match: top ? { id: top.item.id, status: top.item.status, score: top.score } : null };
   });
@@ -525,15 +431,6 @@ export function linkItems(doc, newIdInput, targetIdInput, at, opts = {}) {
   // the line as the person typed it, and the whole linked item, so that `split --event` can bring it back exactly
   const typed = item.history?.find((h) => h.event === 'added')?.raw ?? item.triage?.original ?? item.text;
   const linked = structuredClone(item);
-  // the reply under a quote of the target was already counted when it was added: linking it again is not a second report
-  const replyTo = item.triage?.replyTo;
-  if (replyTo && replyTo.id === target.id && target.history.some((h) => h.no === replyTo.no && h.event === 're-raised')) {
-    const wasStatus = target.status;
-    doc.items = doc.items.filter((i) => i.id !== item.id);
-    doc.removed ??= [];
-    doc.removed.push({ id: item.id, text: item.text, raw: typed, at, reason: `linked to ${target.id} (its reply under a quote, already counted as event #${replyTo.no})`, item: linked });
-    return { target, wasStatus, removed: item, willRegress: false, eventNo: replyTo.no };
-  }
   const wasStatus = applyReraise(target, { text: item.text, detail: item.detail, tags: item.tags, raw: typed, source: item.source, at, extra, aliases: item.aliases ?? [], linked });
   doc.items = doc.items.filter((i) => i.id !== item.id);
   doc.removed ??= [];

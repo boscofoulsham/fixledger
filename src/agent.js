@@ -19,53 +19,64 @@ export const MARK_END = '<!-- fixledger:end -->';
 export const RULES = `Every fix the user asks for is tracked in .fixledger/ledger.json. The commands below are written as
 \`fixledger ...\`; if it is not installed globally, run \`npx fixledger ...\` instead (same arguments).
 
-1. When the user pastes a feedback list: first run \`fixledger verify\` if the ledger already has checks,
-   so a regression is recorded as one before the new list changes anything. Then NEVER pass the pasted
-   text through a shell: quotes, \`$\` and backticks in it would be changed or executed (a backticked word
-   runs as a command). Write the list to a NEW file with your file-writing tool, for example
-   \`.fixledger/inbox/<date>-<n>.txt\` (a different name for each paste; the inbox is git-ignored), then run
-   \`fixledger add .fixledger/inbox/<date>-<n>.txt\`. Add \`--dry-run\` first if unsure. If you have no file tool
-   and must use a shell, use a quoted heredoc, with the delimiter on a line of its own:
-   \`cat <<'FIXLEDGER_EOF' | fixledger add -\` ... \`FIXLEDGER_EOF\`. A paste that is byte-identical to one imported earlier the same day is skipped (
-   \`add\` says "byte-identical"); anything else is processed, so a list sent again later, with "Still broken:" above
-   it, or with ticks changed, records its items as raised again. Use \`--reimport\` only when the user really sent the same text again.
-2. Nothing the user pasted is dropped without a trace: each line becomes an item (possibly flagged "?"), a repeat of an
-   item, a confirmation note on the item it is about, or an entry under "Lines that did not become items" in
-   LEDGER.md (greetings, headings, separators, chat system lines such as "You sent" or "Liked a message", sign-offs,
-   table header rows). \`add\` also prints each skipped line with its reason: read that list once; a request in it
-   should be added by hand. A line is an unflagged item only when it clearly reads as a request or a problem. A name,
-   a title, a reply, a bare remark or a short phrase with no verb in it is added with a "?" and the question "is this a
-   request?" with its original text. Such lines that are junk: \`fixledger remove FB-031 --reason "not a request"\`; a line
-   that is a request stays: \`fixledger new FB-031\`. Never link or claim junk. \`--owner <name>\` (or "owner" in
-   config.json) skips the acknowledgements the list owner sent in a chat ("thanks", "on it", "fixed in build 14"; WhatsApp,
-   \`[hh:mm] name: text\`, or the header line above a message in Teams, Slack and Discord; the name must match the whole name (capitals do not matter)), up to
-   the next line that looks like any header, recognised or not, or a blank line; any other line from the owner is an item
-   flagged "from the list owner — request?". One gate decides every line that would stop being an item (a confirmation under
-   any heading, a sign-off, a greeting, a title, a heading, the owner's reply): a line stops being an item only when the
-   whole line matches a narrow shape for its class and nothing is left over; a title is "<App> build 4 feedback" and nothing
-   after it, a heading is a tag only when it is a short noun phrase with no verb or number, and a line with a sign of a
-   problem, or thanks or cheers after a sentence that reads as a problem ("The logo is blurry, thanks"), stays an item,
-   flagged at most. Never \`remove\` an item that has such a sign in it unless a person says it is not a
-   request. If every line of a paste is skipped, \`add\` still records them (as typed) and exits 2: read them. A heading opens a confirmation block only when the whole heading is a completion phrase ("Fixed:", "Fixed in 1.3:", "Done:", "Fixed for me:", "Confirmed fixed:", "These work now:"); "Fixed in 1.5 but still happening for me:" or any heading with a contrast or a problem word is a problem heading, and its lines are items or re-raises. A line under "Fixed:", "Done" or a tick heading is a confirmation only if
-   it is the same sentence as an item already in the ledger (its text or an alias; list marker, capitals, trailing
-   punctuation and emoji do not matter) or a bare "fixed" or "works" reply, with nothing else in it; every other line there is kept
-   as an item flagged "under Fixed: — confirmation or still a problem?", and the block ends at any blank line, heading-like
-   line, line that starts with a negation or status word, or change of chat sender. Elsewhere a line is taken as a confirmation
-   ("works now", praise, a struck-through line) only when it has no sign of a problem: any negation, "now",
-   "still", "again", "twice", "wrong", "broken", "bug", "error", "crash", "missing", a count with "x" or "times", a
-   question mark or a request verb makes it a request or a flagged item instead. CSV is read only when asked: a .csv or .tsv file, add --csv, or a tab-separated paste; a plain paste that merely looks like CSV is read
-   line by line (a hint is printed). In table mode a column is metadata only if every non-empty value has a strict format (email, date or
-   time, number or rating, URL, version, id); every other free-text column is items, one per answer (the question is kept as its detail),
-   whatever the question says; identical answers in a column are one item with a count. A row is closed only if the WHOLE status cell is
-   a closed word (Done, Closed, Fixed, Resolved, Completed, Won't fix, Duplicate); "Done - not for me" is an item flagged with the status
-   text. A closed row is noted "closed in tracker (<status>)", never "confirmed working". Email addresses are masked (a***@example.com)
-   everywhere. Metadata fields (Device:, OS:, Build:), App Store Connect feedback metadata (also "Feedback from Name (email)"), Telegram
-   [In reply to] and [Forwarded from] lines and Slack thread lines are skipped with a reason, as are tester remarks with nothing to act
-   on ("Nothing went wrong", "Not tested yet", "All good"). An unmarked line under "On ... wrote:" or in a forwarded body is new content
-   and is never skipped for matching a tracked item; a quote (">") of a tracked item followed by "still happening" raises that item again. A confirmation is written to the
-   history of the item it matches, with the line as typed, and no status changes; \`remove\` refuses an item that has
-   detail lines (sub-items) unless you pass \`--force\`: read them first, because they can be requests. A numbered section
-   is a tag only when each line under it is a full request; a heading that says something (a verb, a number: "Checkout takes 40 seconds") is an item, and a line that reads as a request is never turned into a tag.
+1. When the user gives you feedback, you convert it into a plain list FIRST, then add the list. \`fixledger add\` reads
+   exactly two forms of input and understands nothing else: it does not read chats, emails, quotes, headers or confirmations.
+   a. A plain list: ONE REQUEST PER LINE. A leading marker (\`-\`, \`*\`, \`•\`, \`1.\`) is taken off, blank lines are ignored, and
+      \`## Section\` headings set the place (a tag) of the lines below them. Every other line becomes an item.
+   b. A table: a .csv or .tsv file, or \`--csv\`, with the column(s) that hold requests named by you:
+      \`fixledger add form.csv --column "What went wrong?" --column "What should we add?"\`. Optional
+      \`--status-column "Status"\`: a row whose status cell is, as a WHOLE cell, Done, Closed, Fixed, Resolved, Completed, Won't fix
+      or Duplicate (capitals, punctuation and a trailing date do not matter) is noted "closed in tracker (<status>)" and not added;
+      any other status text ("Done - not for me") leaves the row an item, flagged with that text. Nothing is guessed: if you do
+      not know which column holds requests, run \`add --dry-run\` without \`--column\` to see the headers, or ask the user. Each
+      non-empty cell is one item, an empty cell is skipped with a trace and a cell with line breaks is one item.
+   Anything else (a chat export, an email, a TestFlight or App Store Connect copy, a Slack thread, a voice-note transcript, a
+   message from the user in conversation) is for you to convert into form (a). How to convert:
+   - One request per line. If a message asks for two things, write two lines. Split on "and", "also", "plus" and sentence
+     boundaries when each part could be done or checked on its own; keep one line when the parts are one request.
+   - Keep the tester's own wording. Cut only what is not the request: the greeting, the thanks, the sign-off, "I love the app
+     but", time stamps, names, e-mail addresses, device and version lines, "Sent from my iPhone". Do not rewrite a complaint as a
+     feature, correct the grammar, or add detail the tester did not give. If you need the context (a version, a device) to
+     understand the request, put it in the line in plain words ("on iPad, ...") or under a \`## Section\` heading.
+   - Drop what asks for nothing: praise, "thanks, will try it", "no issues", "not tested yet", the founder's own replies and
+     acknowledgements, quoted text from earlier messages (the tester's own new words are the request, not the quote above them).
+   - A line that repeats something already in the ledger still goes in the list, in the tester's words: \`add\` finds repeats. Do
+     not skip it because you think it is tracked, and do not decide yourself that it is the same request.
+   - A tester who says something WORKS is not a list line. Run \`fixledger confirm FB-007 --note "<their words>"\`
+     (find the id with \`fixledger list\` or \`show\`). It is written to the item's history and changes no status: only a passing
+     check verifies an item. A tester who says something still fails IS a request: add the line.
+   - Several people in one paste: one line per request, no names. A request with no clear ask ("hmm, the map") is a line
+     only if the tester plainly meant something; if you cannot tell, ask the user before adding it.
+   - Never invent a request, merge two testers' different requests into one, or drop a line you do not understand: ask.
+   Example, a chat paste (invented):
+     \`[07.12.26 19:04] Pip: hi! loving the timer so far\` / \`[07.12.26 19:05] Pip: the pause button does nothing on my iPad and
+     the sound is too quiet. also can you add a dark mode?\` / \`[07.12.26 19:09] Pip: sorry, ignore the pause thing, it works now\`
+     becomes the list \`The pause button does nothing on my iPad\` / \`The sound is too quiet\` / \`Can you add a dark mode?\` and
+     then \`fixledger confirm FB-0xx --note "Pip: it works now"\` for the pause item once it is added (or, if the user withdrew a
+     request, \`withdraw\`).
+   Example, an e-mail reply (invented): "Hi, thanks for build 4. Export still crashes for me, and could the share sheet
+     remember the last app? Cheers, Ana <ana@example.com>" becomes \`Export still crashes\` and \`Could the share sheet remember
+     the last app?\`.
+   Example, a TestFlight feedback copy (invented): the lines "Feedback from Dev (dev@example.com)", "App version 1.4 (12)",
+     "iPhone, iOS 18", "Submitted 3 Dec 2026" are metadata: drop them, keep the tester's sentence ("Map pin drifts when I
+     zoom"), and put the device in the line only if it matters ("Map pin drifts when I zoom, iPhone").
+   Then write the list to a NEW file with your file-writing tool, for example \`.fixledger/inbox/<date>-<n>.txt\` (a different
+   name for each paste; the inbox is git-ignored), and run \`fixledger add .fixledger/inbox/<date>-<n>.txt\`. NEVER pass the pasted
+   text through a shell: quotes, \`$\` and backticks in it would be changed or executed (a backticked word runs as
+   a command). If you have no file tool and must use a shell, use a quoted heredoc, with the delimiter on a line of its own:
+   \`cat <<'FIXLEDGER_EOF' | fixledger add -\` ... \`FIXLEDGER_EOF\`. Add \`--dry-run\` first if unsure. If the ledger already has
+   checks, run \`fixledger verify\` BEFORE \`add\`, so a regression is recorded as one before the new list changes anything. A paste
+   that is byte-identical to one imported earlier the same day is skipped (\`add\` says "byte-identical"); anything else is
+   processed, so a list sent again later records its items as raised again. Use \`--reimport\` only when the user really sent the
+   same text again. If \`add\` prints a warning that lines look like a pasted chat or email, you skipped the conversion: the lines
+   were added as items; \`remove\` them and add the converted list.
+2. Nothing in the file is dropped without a trace: each non-blank line becomes an item, a repeat of an item, or an entry under
+   "Lines that did not become items" in LEDGER.md (a separator, a table header row, an empty cell, a closed row). \`add\` prints
+   each skipped line with its reason: read that list once. A line is an item whatever it says, so check the list before you
+   add it. Email addresses are masked (a***@example.com) before anything is stored or shown, whether they are in the list or in a
+   flag such as \`--source\`, \`--note\`, \`--reason\` or \`--quote\`; the flags of \`check\` define code and are stored as written. \`remove\`
+   deletes items that should not exist (for example a line that was not a request); \`remove\` refuses an item that has
+   detail lines unless you pass \`--force\`.
 3. Triage BEFORE you work on anything. Run \`fixledger triage --format compact\`: one line per pending
    item with its candidates, their status and what is doubtful about them. Write one decision per line
    to a file and apply them together with \`fixledger triage --decide <file>\`:
@@ -80,14 +91,14 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    item is not listed, run \`fixledger triage --more\` and \`fixledger list\` before choosing "new". Do not
    start work while \`fixledger triage\` lists items. A duplicate you spot later can still be merged with
    \`fixledger link\`. Only the same sentence is merged automatically: byte-identical after trimming the line and a
-   leading list marker (- * • 1.), and under the same section context (the same place headings; generic headings such as
-   "Still broken" do not count, and a short line above a list that the parser flagged as a probable heading does). Nothing
+   leading list marker (- * • 1.), and under the same section context (the same \`##\` place headings; generic headings such as
+   "Still broken" do not count). Nothing
    is folded: case, punctuation, accents, spacing, symbols, emoji and digits all count, so "the ? icon" and "the ! icon",
    "To Buy" and "To buy", "+" and "-", and "10%" and "£10" are different requests. The same line under a different
    heading ("iPhone" and "Android"), or under none, is a candidate that says "same text, different section". Every
    other plausible repeat is added with a "?" and candidates for you to decide, so expect a lot of triage: that is by design.
-   \`verify --ci\` fails while any item waits for triage. A line of praise that is added as an item instead of a
-   confirmation note: remove it, and never link it, because \`link\` onto a verified item marks it regressed. If a merge was wrong (by \`add\` or \`link\`),
+   \`verify --ci\` fails while any item waits for triage. A line that is not a request (praise, a remark) that was
+   added as an item: remove it (praise belongs in \`fixledger confirm\`), and never link it, because \`link\` onto a verified item marks it regressed. If a merge was wrong (by \`add\` or \`link\`),
    undo it: \`fixledger show FB-007\` numbers each repeat (#3), then \`fixledger split FB-007 --event 3\`. \`link\` prints that
    command for you; never type pasted text into a shell command. Split makes that wording an item of its own, tagged
    only with the headings it was raised under, and puts FB-007 back exactly as it was before that repeat (a verified item

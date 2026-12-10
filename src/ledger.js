@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { maskDeep } from './tables.js';
 import { UserError } from './util.js';
 import { killActiveChildren } from './checks.js';
 import { STATUS_ORDER } from './status.js';
@@ -111,7 +112,6 @@ export function loadConfig(root) {
     if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw new Error('not an object');
     if (cfg.matchThreshold !== undefined && !(cfg.matchThreshold > 0 && cfg.matchThreshold <= 1)) throw new Error('matchThreshold must be in (0, 1]');
     if (cfg.timeoutSeconds !== undefined && !(cfg.timeoutSeconds > 0)) throw new Error('timeoutSeconds must be positive');
-    if (cfg.owner !== undefined && (typeof cfg.owner !== 'string' || !cfg.owner.trim())) throw new Error('owner must be a non-empty string');
     return cfg;
   } catch (e) {
     throw new UserError(`.fixledger/config.json: ${/** @type {Error} */ (e).message}`);
@@ -196,7 +196,8 @@ export function atomicWrite(file, content) {
 export function saveLedger(root, doc, renderMd) {
   const p = ledgerPaths(root);
   fs.mkdirSync(p.dir, { recursive: true });
-  const text = serialize(doc);
+  // email addresses are masked in everything stored; a check defines code and is stored as written
+  const text = serialize(maskDeep(doc, (path) => path.includes('check')));
   let existing = null;
   try {
     existing = fs.readFileSync(p.ledger, 'utf8');

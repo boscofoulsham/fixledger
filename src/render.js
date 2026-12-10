@@ -55,13 +55,13 @@ export function renderLedgerMd(doc) {
       const box = status === 'verified' ? '[x]' : '[ ]';
       const raised = (it.raised ?? 1) > 1 ? ` — raised ${it.raised} times` : '';
       lines.push(`- ${box} **${it.id}** ${oneLine(it.text)}${it.suspect ? ' *' : ''}${it.triage ? ' ?' : ''}${raised}`);
-      if (it.triage?.unsure) lines.push(`  - needs triage: is this a request? (${it.triage.unsure}). Original line: "${oneLine(it.triage.original ?? it.text)}"`);
+      if (it.triage?.unsure) lines.push(`  - needs triage: check this one (${it.triage.unsure}). Original cell: "${oneLine(it.triage.original ?? it.text)}"`);
       else if (it.triage) lines.push(`  - needs triage: possibly a re-raise of ${it.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}`);
       if (it.reported) lines.push('  - reported broken by the user after it was verified; run "fixledger verify" to see whether its check fails too');
       if (it.aliases?.length) lines.push(`  - also phrased as: ${it.aliases.map((a) => `"${oneLine(a)}"`).join('; ')}`);
       for (const d of it.detail ?? []) lines.push(`  - ${oneLine(d)}`);
       for (const h of it.history ?? []) {
-        if (h.event === 'confirmed') lines.push(`  - confirmed working by the user, status unchanged: ${oneLine(String(h.note ?? ''))}`);
+        if (h.event === 'confirmed') lines.push(`  - confirmed working by the user, status unchanged${h.note ? `: ${oneLine(String(h.note))}` : ''}`);
         else if (h.event === 'closed-in-tracker') lines.push(`  - ${oneLine(String(h.note ?? ''))}; not confirmed by a tester, status unchanged`);
       }
       const meta = [`source: ${it.source}`];
@@ -80,7 +80,7 @@ export function renderLedgerMd(doc) {
   }
   const left = (doc.imports ?? []).filter((i) => i.skipped?.length || i.headings?.length);
   if (left.length) {
-    lines.push('## Lines that did not become items', '', 'Every pasted line is accounted for: as an item, a repeat, a confirmation note on an item, or one of these.', '');
+    lines.push('## Lines that did not become items', '', 'Every line of the input is accounted for: as an item, a repeat, a closed-row note on an item, or one of these.', '');
     for (const imp of left) {
       lines.push(`- ${imp.source} (${imp.lines ?? '?'} lines)`);
       for (const h of imp.headings ?? []) lines.push(`  - line ${h.line}, heading: ${oneLine(h.text)}`);

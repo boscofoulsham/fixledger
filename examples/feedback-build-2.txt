@@ -1,5 +1,3 @@
-Build 2 notes
-
 ## Home screen
 - Remove the debug banner at the top
 - Make the "Add recipe" button smaller on desktop

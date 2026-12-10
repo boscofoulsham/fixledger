@@ -1,0 +1,24 @@
+- Still can't see my part on the rehearsal page (I'm in the basses)  ## R:show-part
+- Register loads fast now, but ticking a name scrolls back to the top every time  ## N:register-scroll
+- PDFs still open in a new tab  ## R:pdf-new-tab
+- Reminder email arrived at 3am again  ## R:reminder-3am
+- export to gridsheet please  ## R:attendance-export
+- Section messages: can altos reply to the whole section too?  ## N:section-reply
+- Repertoire still sorted under T  ## R:sort-the
+- Concerts in a different colour - yes but red is a bit alarming, maybe purple  ## N:concert-purple
+- invite link still dies after 10 min  ## R:invite-expiry
+- Subs paid column is there but shows last term's payments  ## N:subs-wrong-term
+- Zoë is still ZoÃ« on the register  ## R:accent-names
+- practice tracks stop when the iPhone locks  ## R:audio-lock
+- Please change "Concert" back to "Gig", the members voted for Gig  ## S:gig-back>gig-concert
+- Duplicate rehearsal copies the date as well so I end up with two on the same day  ## N:dup-same-date
+- Car share list please, the Wexley concert is in 2 weeks  ## R:car-share
+- Android icon still cropped  ## R:android-icon
+- dark mode please!!  ## R:dark-mode
+- phone numbers still visible to everyone  ## R:hide-phones
+- one person, two parts - still not possible  ## R:two-parts
+- Can the register be printed? Margaret again  ## R:print-register
+- Hinzufügen: Kalender-Export für Glint Kalender bitte (from our German member Jens)  ## N:gcal-export
+- The reminder email should say which venue  ## N:reminder-venue
+- Make the attendance register remember the last section I filtered by  ## N:register-filter
+- Sopprano typo is still on signup  ## R:sopprano

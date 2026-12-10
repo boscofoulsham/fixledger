@@ -1,6 +1,0 @@
-- Calendar export skips all-day events  ## N:allday@e
-- The map pin drifts when zooming  ## N:pin-drift@e
-- Profile photo upload fails on mobile data  ## N:photo-upload@e
-- Reminders fire an hour late  ## N:reminder-late@e
-- Offline mode loses unsaved notes  ## N:offline-notes@e
-- Share sheet is missing on iPad  ## N:share-ipad@e

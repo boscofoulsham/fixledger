@@ -1,0 +1,5 @@
+- Barcode scanner should beep on success  ## R:scanner-beep
+- Price labels print at 90% of the size  ## N:label-90
+- Shelf count still shows − when the shelf is empty  ## R:shelf-zero
+- Search ignores the author name still, on Orders too  ## R:search-author-orders
+- Price labels print at £90 of the size  ## N:label-gbp90

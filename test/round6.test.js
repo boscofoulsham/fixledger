@@ -1,15 +1,11 @@
 // Regression tests for the round 6 review (REVIEW-6): one block per finding. Each fails on 82fc3be.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import { test, describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { RULES, SKILL_MD } from '../src/agent.js';
 import { compare, identityKey } from '../src/match.js';
-import { emptyLedger } from '../src/ledger.js';
-import { addItems } from '../src/ops.js';
-import { parseFeedback } from '../src/parser.js';
-import { APPS_BLIND, APPS_R4, APPS_R5, APPS_R6, DIR_BLIND, DIR_R5, DIR_R6, evaluateBlind, evaluateR6, readR4 } from './eval-r4-lib.js';
+import { parseList as parseFeedback } from '../src/parser.js';
 import { cli, project, spawnCli, tmpDir, write } from './helpers.js';
 
 const json = (r) => JSON.parse(r.out);
@@ -88,7 +84,7 @@ describe('H1: split undoes a wrong merge, and re-adding does not merge it again'
   });
   test('an exact wording that was merged wrongly is not merged again after a split', async () => {
     const dir = await verified(['Login button does nothing']);
-    await cli(['add', '-'], { cwd: dir, input: 'Still broken:\n- Login button does nothing\n' });
+    await cli(['add', '-'], { cwd: dir, input: '## Still broken\n- Login button does nothing\n' });
     assert.equal((await items(dir))[0].raised, 2);
     const s = await cli(['split', 'FB-001', 'Login button does nothing'], { cwd: dir });
     assert.equal(s.code, 0, s.err);
@@ -97,7 +93,7 @@ describe('H1: split undoes a wrong merge, and re-adding does not merge it again'
     assert.equal(list[0].status, 'verified');
     assert.equal(list[0].raised, 1);
     // the two are marked as different requests: the same wording is no longer merged automatically into either
-    const again = await cli(['add', '-', '--json'], { cwd: dir, input: 'Round 3:\n- Login button does nothing\n' });
+    const again = await cli(['add', '-', '--json'], { cwd: dir, input: '## Round 3\n- Login button does nothing\n' });
     const out = json(again);
     assert.equal(out.outcomes[0].action, 'needs-triage', again.out);
     const after = await items(dir);
@@ -149,16 +145,16 @@ describe('H2: the same line under another heading, or with another leading emoji
   test('across builds: a generic heading ("Still broken:") is not a different section', async () => {
     const dir = await project();
     await cli(['add', '-'], { cwd: dir, input: '- Login button does nothing\n' });
-    const r = await cli(['add', '-', '--json'], { cwd: dir, input: 'Still broken:\n- Login button does nothing\n' });
+    const r = await cli(['add', '-', '--json'], { cwd: dir, input: '## Still broken\n- Login button does nothing\n' });
     assert.equal(json(r).outcomes[0].action, 're-raised', r.out);
     // fail-closed (round 7): an item under a place heading is not merged by a line under no place
     const other = await project();
     await cli(['add', '-'], { cwd: other, input: '## Settings\n- Login button does nothing\n' });
-    const r2 = await cli(['add', '-', '--json'], { cwd: other, input: 'Still broken:\n- Login button does nothing\n' });
+    const r2 = await cli(['add', '-', '--json'], { cwd: other, input: '## Still broken\n- Login button does nothing\n' });
     assert.equal(json(r2).outcomes[0].action, 'needs-triage', r2.out);
   });
   test('a leading emoji is kept, and two lines that differ by it are two items (L1)', async () => {
-    const p = parseFeedback('[08/12/2026, 20:35:55] Dev: 👎 should ask why you cannot make it\n[08/12/2026, 20:36:55] Dev: 👍 button on the match post does nothing\n');
+    const p = parseFeedback('👎 should ask why you cannot make it\n👍 button on the match post does nothing\n');
     assert.deepEqual(p.items.map((i) => i.text), ['👎 should ask why you cannot make it', '👍 button on the match post does nothing']);
     const dir = await project();
     await cli(['add', '-'], { cwd: dir, input: '* 🔥 reaction does nothing\n* ❤️ reaction does nothing\n' });
@@ -166,117 +162,9 @@ describe('H2: the same line under another heading, or with another leading emoji
   });
 });
 
-describe('invariant: every request line ends up as an item, an alias, a recorded repeat or a flagged line', () => {
-  const sets = [
-    ...APPS_R4.map((a) => ['r4', undefined, a]),
-    ...APPS_R5.map((a) => [DIR_R5, DIR_R5, a]),
-    ...APPS_R6.map((a) => [DIR_R6, DIR_R6, a]),
-    ...APPS_BLIND.map((a) => [DIR_BLIND, DIR_BLIND, a]),
-  ];
-  test('over every fixture list: nothing is merged away without a record', () => {
-    let lines = 0;
-    for (const [, dir, app] of sets) {
-      const doc = emptyLedger();
-      for (const b of [1, 2, 3]) {
-        const name = `${app}${b}`;
-        if (!fs.existsSync(path.join(dir ?? fileURLToPath(new URL('./fixtures/r4/specs/', import.meta.url)), `${name}.spec`))) continue;
-        const { text } = readR4(name, dir);
-        const parsed = parseFeedback(text);
-        const before = doc.items.length;
-        const { outcomes } = addItems(doc, parsed.items, { source: `${name}.txt`, at: `2026-12-0${b}T10:00:00Z`, rawText: text });
-        assert.equal(outcomes.length, parsed.items.length);
-        const added = doc.items.length - before;
-        let accounted = 0;
-        outcomes.forEach((o, i) => {
-          lines += 1;
-          if (o.action === 'added' || o.action === 'needs-triage') accounted += 1;
-          else if (o.action === 're-raised') {
-            const it = doc.items.find((x) => x.id === o.id);
-            assert.ok(it.history.some((h) => h.event === 're-raised'), `${name}: ${parsed.items[i].text}`);
-            // an automatic re-raise is the same sentence
-            assert.equal(identityKey(parsed.items[i].text), identityKey(o.matchedText), `${name}: ${parsed.items[i].text} ~ ${o.matchedText}`);
-          } else if (o.action === 'merged') {
-            const it = doc.items.find((x) => x.id === o.id);
-            assert.ok(it.history.some((h) => h.event === 'repeated' && h.note.includes(parsed.items[i].text.slice(0, 40))), `${name}: ${parsed.items[i].text}`);
-          } else assert.ok(['confirmed', 'quoted-skipped'].includes(o.action), o.action);
-        });
-        assert.equal(added, accounted, name);
-      }
-    }
-    assert.ok(lines > 800);
-  });
-});
-
 // ------------------------------------------------------------------------------------------------ M1
 
-describe('M1: chat, title and label lines that are not requests', () => {
-  const skipped = ['[Sticker]', '[Photo]', '[Voice message]', '[08/12/2026, 20:31:40] Kofi: [Voice note]', "[01/12/2026, 21:25:30] Marco: ok that's enough for tonight cheers all 🍻", 'night all ⚽💤', '⚽ Kickabout – build 3 feedback'];
-  for (const line of skipped) {
-    test(`skipped: ${line}`, () => {
-      const p = parseFeedback(`${line}\n- something is slow here\n`);
-      assert.ok(!p.items.some((i) => i.text.includes(line.replace(/^.*?: /, ''))), JSON.stringify(p.items.map((i) => i.text)));
-    });
-  }
-  const flagged = ["[08/12/2026, 20:31:40] Kofi: 😂 it's fate", 'STUDIO iPAD (front desk mode)', 'cloudvault toggle stays on 👍 👍', 'dark mode 😍😍'];
-  for (const line of flagged) {
-    test(`flagged, not dropped: ${line}`, () => {
-      const p = parseFeedback(`${line}\n- something is slow here\n`);
-      assert.equal(p.items.length, 2);
-      assert.ok(p.items[0].unsure, line);
-    });
-  }
-  test('"✨ New" is a heading like "🐛 Bugs"', () => {
-    const p = parseFeedback('✨ New\n- Barcode scanner should beep on success\n\n🐛 Bugs\n- Shelf count shows a dash\n');
-    assert.deepEqual(p.items.map((i) => [i.text, i.tags[0]]), [['Barcode scanner should beep on success', 'new'], ['Shelf count shows a dash', 'bugs']]);
-  });
-  test('requests with an emoji or a bracket are still items', () => {
-    const p = parseFeedback('- add a share button 🙌\n- make the dial bigger 🙏\n- Export to CSV [new]\n- the login is slow 😩\n');
-    assert.equal(p.items.length, 4);
-    assert.equal(p.items[0].unsure, undefined);
-    assert.equal(p.items[1].unsure, undefined);
-  });
-  const R6 = evaluateR6();
-  const BLIND = evaluateBlind();
-  test('review-6 lists: 0 lost, unflagged junk below 2%, 0 false automatic merges', () => {
-    assert.equal(R6.lost.length, 0, R6.lost.join('\n'));
-    assert.ok((R6.junkPlain.length + R6.junkTriageUnflagged.length) / R6.items < 0.02, `${R6.junkPlain} ${R6.junkTriageUnflagged}`);
-    assert.equal(R6.autoWrong.length, 0);
-    assert.ok(R6.recallAt3 >= 0.95, String(R6.recallAt3));
-  });
-  test('the blind set (bk, gw): 0 lost, 0 false merges, unflagged junk below 3%', () => {
-    assert.equal(BLIND.lost.length, 0, BLIND.lost.join('\n'));
-    assert.equal(BLIND.autoWrong.length, 0);
-    assert.ok((BLIND.junkPlain.length + BLIND.junkTriageUnflagged.length) / BLIND.items < 0.03);
-  });
-});
-
 // ------------------------------------------------------------------------------------------------ M2
-
-describe('M2: praise about a verified item is a confirmation, never "likely a repeat"', () => {
-  test('"dark mode 😍😍" and "paid ✅ ... 🙌🙌" are listed as confirmed working and change nothing', async () => {
-    const dir = await verified(['Add dark mode to the app', 'The subs list should show who has paid ✅ / not paid ❌']);
-    const r = await cli(['add', '-'], { cwd: dir, input: '- dark mode 😍😍\n- subs list showing who has paid ✅ 🙌🙌\n- price on the class list 👌\n' });
-    assert.doesNotMatch(r.out, /likely a repeat/);
-    assert.match(r.out, /confirmed working \(not an item; FB-001, verified, status unchanged\)/);
-    assert.match(r.out, /confirmed working \(not an item; FB-002, verified, status unchanged\)/);
-    const list = await items(dir);
-    assert.ok(list.slice(0, 2).every((i) => i.status === 'verified' && i.raised === 1));
-  });
-  test('a praise line that matches nothing verified stays a flagged item', async () => {
-    const dir = await project();
-    const r = await cli(['add', '-', '--json'], { cwd: dir, input: '- dark mode 😍😍\n- another request here\n' });
-    const out = json(r);
-    assert.equal(out.outcomes[0].action, 'needs-triage');
-    assert.match(out.outcomes[0].unsure, /confirmation/);
-  });
-  test('link onto a verified item warns that it marks it regressed, and says how to undo it', async () => {
-    const dir = await verified(['Add dark mode to the app']);
-    await cli(['add', '-'], { cwd: dir, input: '- dark mode is great, but the toggle label is odd\n' });
-    const l = await cli(['link', 'FB-002', 'FB-001'], { cwd: dir });
-    assert.match(l.out, /warning: FB-001 was verified/);
-    assert.match(l.out, /regressed \(reported\)/);
-  });
-});
 
 // ------------------------------------------------------------------------------------------------ L
 

@@ -1,0 +1,4 @@
+- Calendar export skips all-day events  ## R:allday
+- The map pin drifts when zooming  ## R:pin-drift
+- Share sheet is missing on iPad  ## R:share-ipad
+- Reminders fire an hour late  ## R:reminder-late

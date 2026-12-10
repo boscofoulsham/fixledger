@@ -7,14 +7,10 @@ import { VERSION, assertLedgerInsideRepo, checkFromFlags } from '../src/cli.js';
 import { ledgerPaths } from '../src/ledger.js';
 import { cli, project, serve, tmpDir, write } from './helpers.js';
 
-const LIST1 = `Hi Claude,
-
-## Home
+const LIST1 = `## Home
 - The page title should say "Recipe Box"
 - Remove the debug banner at the top
 - Make the header sticky
-
-Thanks!
 `;
 
 const json = (r) => JSON.parse(r.out);
@@ -137,7 +133,7 @@ describe('cli: add / list / show', () => {
     const r = await cli(['add', 'fb.txt'], { cwd: dir });
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /FB-001  added +The page title should say "Recipe Box"/);
-    assert.match(r.out, /3 added, 0 re-raised\. Skipped 2 non-item lines\./);
+    assert.match(r.out, /3 added, 0 re-raised\./);
     const l = await cli(['list'], { cwd: dir });
     assert.match(l.out, /^FB-001  open +The page title/m);
     assert.equal(l.out.trim().split('\n').length, 3);
@@ -163,7 +159,7 @@ describe('cli: add / list / show', () => {
     assert.match(r.err, /nothing to read/);
   });
   test('add: missing file, directory, empty and greeting-only input', async () => {
-    const dir = await project({ 'empty.txt': '\n\n', 'hello.txt': 'Hi team,\nThanks!\n' });
+    const dir = await project({ 'empty.txt': '\n\n', 'hello.txt': '---\n***\n' });
     fs.mkdirSync(path.join(dir, 'adir'));
     assert.match((await cli(['add', 'nope.txt'], { cwd: dir })).err, /cannot read nope\.txt: no such file/);
     assert.match((await cli(['add', 'adir'], { cwd: dir })).err, /is not a file/);
@@ -171,7 +167,7 @@ describe('cli: add / list / show', () => {
     const h = await cli(['add', 'hello.txt'], { cwd: dir });
     assert.equal(h.code, 2);
     assert.match(h.err, /all 2 lines were skipped/);
-    assert.match(fs.readFileSync(path.join(dir, ".fixledger/ledger.json"), "utf8"), /Hi team,/);
+    assert.match(fs.readFileSync(path.join(dir, ".fixledger/ledger.json"), "utf8"), /\*\*\*/);
   });
   test('add --dry-run shows the parse and writes nothing', async () => {
     const dir = await project({ 'fb.txt': LIST1 });
@@ -179,7 +175,7 @@ describe('cli: add / list / show', () => {
     const r = await cli(['add', 'fb.txt', '--dry-run'], { cwd: dir });
     assert.match(r.out, /Dry run: nothing written/);
     assert.match(r.out, /FB-001  would add/);
-    assert.match(r.out, /skipped line 1 \(greeting\)/);
+    assert.match(r.out, /FB-003  would add/);
     assert.equal(fs.readFileSync(path.join(dir, '.fixledger/ledger.json'), 'utf8'), before);
   });
   test('add --json, --source, --tag, --threshold', async () => {
@@ -354,7 +350,7 @@ describe('cli: check / claim / wontfix / reopen', () => {
     assert.match((await cli(['reopen', 'FB-001'], { cwd: dir })).err, /already open/);
   });
   test('--confirm clears the suspect marker', async () => {
-    const dir = await project({ 'fb.txt': '- Make the header sticky\n', 'two.txt': 'Still broken:\n- Make the header sticky\n' });
+    const dir = await project({ 'fb.txt': '- Make the header sticky\n', 'two.txt': '## Still broken\n- Make the header sticky\n' });
     await cli(['add', 'fb.txt'], { cwd: dir });
     await cli(['check', 'FB-001', '--cmd', 'true'], { cwd: dir });
     await cli(['claim', 'FB-001'], { cwd: dir });

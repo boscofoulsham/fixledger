@@ -13,8 +13,9 @@ import { runDemo } from './demo.js';
 import { gitDirty, gitHead, gitTopLevel } from './git.js';
 import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, normaliseId, saveLedger, withLock, atomicWrite } from './ledger.js';
 import { AUTO_THRESHOLD, TRIAGE_THRESHOLD } from './match.js';
-import { addItems, ciFailures, claim, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, selectItems, reraiseNote, snap, removeCheck, removeItems, reopen, setCheck, splitItem, supersede, verify, withdraw, wontfix } from './ops.js';
-import { complaintShape, parseFeedback } from './parser.js';
+import { addItems, ciFailures, claim, confirmItem, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, selectItems, reraiseNote, snap, removeCheck, removeItems, reopen, setCheck, splitItem, supersede, verify, withdraw, wontfix } from './ops.js';
+import { parseList, parseTable } from './parser.js';
+import { maskEmails } from './tables.js';
 import { renderLedgerMd, reportJson, reportText, statusText } from './render.js';
 import { STATUSES } from './status.js';
 import { UserError, colourEnabled, makePaint, nowIso, ordinal, plural, truncate } from './util.js';
@@ -31,7 +32,8 @@ Usage: fixledger <command> [options]
 
 Commands:
   init [--agent]            create .fixledger/ (--agent also writes a Claude Code skill and an AGENTS.md section)
-  add [file|-]              parse a pasted feedback list into items; merges obvious repeats, flags possible ones
+  add [file|-]              add a plain list (one request per line) or a table (--csv --column); merges obvious repeats, flags possible ones
+  confirm FB-031            a tester said it works: note it on the item (no status change)
   triage                    list items that may be an earlier item raised again
   link FB-031 FB-007        FB-031 is the same request as FB-007: record it as raised again
   new FB-031                FB-031 is a different request: clear its triage flag
@@ -75,39 +77,44 @@ Safe to re-run: an existing ledger is never touched.
 `,
   add: `Usage: fixledger add [file|-] [options]
 
-Parses a pasted feedback list (file, "-" or piped stdin) into items. Handles bullets (- * \u2022),
-numbering (1. 1) a.), checkboxes, plain lines, nested sub-bullets (kept as detail), headings
-(become tags), chat and tracker pastes, and skips greetings, sign-offs, chat system lines and metadata
-lines. Nothing is dropped without a trace: every pasted line becomes an item (possibly flagged "?"), a
-repeat, a confirmation note on the item it is about, or an entry under "Lines that did not become items"
-in LEDGER.md (and the "imports" list of ledger.json).
-If every line is skipped, the import is still recorded and the exit is 2.
+Adds feedback to the ledger. It reads exactly two forms of input.
+
+1. A plain list: one request per line. A leading marker (- * \u2022 1. 1)) and a checkbox are taken off, blank lines are
+   ignored, and "## Section" headings set the place (a tag) of the lines below them. Every other line is an item. There is
+   no chat, email, quote or confirmation parsing: turn messy feedback (chats, emails, TestFlight, forms) into this list
+   first, one request per line, in the tester's own words. The instructions from "fixledger init --agent" tell your coding
+   agent how. A line that looks like a pasted chat or email is still added, with one warning.
+2. A table: a .csv or .tsv file, or any input with --csv. Name the column(s) that hold requests with --column "<header>"
+   (repeatable). Nothing is guessed. Each non-empty cell is an item; an empty cell is skipped with a trace; a cell with line
+   breaks is one item. With --status-column "<header>" a row whose status is, as a WHOLE cell, Done, Closed, Fixed, Resolved,
+   Completed, Won't fix or Duplicate (capitals, punctuation and a trailing date do not matter) is not added: it is noted as
+   "closed in tracker (<status>)" on the item it matches. Any other status text (Done - not for me) leaves the row an item,
+   flagged with that text.
 
 Each new item is compared with the existing items in two tiers:
-  - the same sentence is recorded as "re-raised": the same characters after trimming the line and a
-    leading list marker (- * \u2022 1.), under the same heading. Case, punctuation, accents, symbols and
-    emoji all count, so "the ? icon" and "the ! icon" are different sentences;
-  - a plausible repeat, or an exact match under another heading, is added as a new item marked "?" with its
-    top 3 candidates. Run "fixledger triage", then "fixledger link" or "fixledger new" for each.
-    verify --ci fails while any item needs triage.
-A line that does not clearly read as a request or a problem (a name, a title, a reply, a short remark) is
-added flagged "?" too: it is "is this a request?", never an unflagged item. A line is taken as a confirmation
-("works now", praise) only when it has no sign of a problem in it (no "now", "still", "again", "twice",
-"wrong", "broken", negation, question mark, request verb, count with "x" or "times"); a confirmation is
-written to the history of the item it matches, with the line as typed, and changes no status.
-A paste that is byte-identical to one already imported the same day is not imported again (a double
-paste); anything else, including the same items under "Still broken:" or on a later day, is processed.
-Use --reimport to import an identical paste anyway.
+  - the same sentence is recorded as "re-raised": the same characters after trimming the line and a leading list marker,
+    under the same heading. Case, punctuation, accents, symbols and emoji all count;
+  - a plausible repeat, or an exact match under another heading, is added as a new item marked "?" with its top 3
+    candidates. Run "fixledger triage", then "fixledger link" or "fixledger new" for each. verify --ci fails while any item
+    needs triage.
+A tester who says something works is not a line of the list: run "fixledger confirm FB-007 --note ..." instead.
+A paste that is byte-identical to one already imported the same day is not imported again; use --reimport to import it anyway.
+Email addresses are masked (a***@example.com) before anything is stored or shown.
 
   --source <label>    where the list came from (default: the file name, or "paste <date>")
   --tag <tag>         add a tag to every new item (repeatable)
-  --threshold <0.75-1>  kept for old scripts: automatic merging is exact identity only, so it changes nothing
-                      (default ${AUTO_THRESHOLD}, or matchThreshold in .fixledger/config.json)
+  --csv               read the input as a table (a .csv or .tsv file is read as one without it)
+  --column <header>   a table column that holds requests (repeatable; the whole header, capitals do not matter)
+  --status-column <header>   a table column that says whether the row is closed
   --reimport          import a paste even though a byte-identical one was imported today
-  --csv               read the input as a CSV table (a .csv or .tsv file is read as one without it)
-  --owner <name>      the list owner's name (or "owner" in config.json): chat lines sent by them are not requests
-  --dry-run           show the parse and the matches, write nothing
+  --threshold <0.75-1>  kept for old scripts: automatic merging is exact identity only, so it changes nothing
+  --dry-run           show what would happen, write nothing
   --json              machine-readable output
+`,
+  confirm: `Usage: fixledger confirm FB-007 [FB-008 ...] [--note "<the tester's words>"]
+
+A tester said this works. It is written to the item's history, with the note, and changes nothing else: no status moves
+and nothing is verified (only a passing check verifies). Use it instead of putting "X works now" in a list.
 `,
   supersede: `Usage: fixledger supersede FB-new FB-old
 
@@ -145,8 +152,8 @@ up to 10, and "fixledger list" shows everything.
                         FB-034 supersedes FB-010      (FB-034 cancels FB-010)
                         FB-035 withdraws FB-010       (FB-035 is the user's withdrawal of FB-010)
 
-Items marked "is this a request?" are lines the parser could not classify (a greeting with chat, a
-title, a lone name): "new" keeps one, "remove" deletes it.
+Items marked "check this one" are table rows whose status cell starts with a closed word but says more
+("Done - not for me"): "new" keeps one as an open request, "remove" deletes it.
 
 Exit code is 0; the list is empty when nothing is pending.
 `,
@@ -285,7 +292,7 @@ detected, a borderline one goes to triage), verify again. Works in a temporary d
 /** Parse args for one command; user-facing errors only. */
 function parse(cmd, args, options, allowPositionals = true) {
   try {
-    return parseArgs({
+    const r = parseArgs({
       args,
       allowPositionals,
       strict: true,
@@ -296,6 +303,16 @@ function parse(cmd, args, options, allowPositionals = true) {
         ...options,
       },
     });
+    // Email addresses typed in a flag (--source, --tag, --note, --reason, --quote, --build ...) are masked before anything is
+    // stored or printed. The flags of `check` define code (a command, a text to search for): they are stored as written.
+    if (cmd !== 'check') {
+      for (const [k, v] of Object.entries(r.values)) {
+        if (k === 'dir') continue;
+        if (typeof v === 'string') r.values[k] = maskEmails(v);
+        else if (Array.isArray(v)) r.values[k] = v.map((x) => (typeof x === 'string' ? maskEmails(x) : x));
+      }
+    }
+    return r;
   } catch (e) {
     const full = /** @type {Error} */ (e).message;
     const amb = /Option '(--[\w-]+)' argument is ambiguous/.exec(full);
@@ -380,8 +397,8 @@ export async function main(argv, ioIn = {}) {
   // pasted text is shown as text: a control character (an escape sequence that sets the terminal title or clears the screen) is shown as U+FFFD; only our own colour codes pass
   // eslint-disable-next-line no-control-regex
   const safe = (s) => String(s).replace(/\u001b(?!\[[0-9;]*m)|[\u0000-\u0008\u000b-\u001a\u001c-\u001f\u007f-\u009f]/g, '\ufffd');
-  const out = (s = '') => io.stdout.write(`${safe(s)}\n`);
-  const err = (s = '') => io.stderr.write(`${safe(s)}\n`);
+  const out = (s = '') => io.stdout.write(`${safe(maskEmails(s))}\n`);
+  const err = (s = '') => io.stderr.write(`${safe(maskEmails(s))}\n`);
   const ctx = { io, paint, out, err };
   try {
     const [first, ...rest] = argv;
@@ -511,7 +528,8 @@ async function cmdAdd(args, ctx) {
     threshold: { type: 'string' },
     reimport: { type: 'boolean' },
     csv: { type: 'boolean' },
-    owner: { type: 'string' },
+    column: { type: 'string', multiple: true },
+    'status-column': { type: 'string' },
     'dry-run': { type: 'boolean' },
     json: { type: 'boolean' },
   });
@@ -532,19 +550,21 @@ async function cmdAdd(args, ctx) {
     defaultSource = `paste ${at.slice(0, 10)}`;
   }
   const threshold = values.threshold !== undefined ? parseNumber('threshold', values.threshold, { min: AUTO_THRESHOLD, max: 1 }) : Math.max(config.matchThreshold ?? AUTO_THRESHOLD, AUTO_THRESHOLD);
-  const owner = (values.owner ?? config.owner)?.toString().trim() || undefined;
-  const asTable = Boolean(values.csv) || (Boolean(file) && file !== '-' && /\.(?:csv|tsv)$/i.test(file));
-  const parsed = parseFeedback(text, { owner, csv: asTable });
+  const ext = file && file !== '-' ? /\.(csv|tsv)$/i.exec(file)?.[1]?.toLowerCase() : undefined;
+  const asTable = Boolean(values.csv) || Boolean(ext);
+  const columns = values.column ?? [];
+  if (!asTable && (columns.length > 0 || values['status-column'])) throw new UserError('--column and --status-column read a table: add --csv, or give a .csv or .tsv file');
+  const parsed = asTable ? parseTable(text, { sep: ext === 'tsv' ? '\t' : ext === 'csv' ? ',' : undefined, columns, statusColumn: values['status-column'] }) : parseList(text);
   const where = file && file !== '-' ? file : 'the input';
   if (parsed.lineCount === 0) throw new UserError(`no feedback items found in ${where}`);
   // Nothing became an item: the import is still written (every skipped line, as typed, is in the import record) and the exit is 2.
   const nothing = parsed.items.length === 0 && !parsed.skipped.some((x) => x.confirmed);
-  const undecoded = (text.match(/\uFFFD/g) ?? []).length;
+  const undecoded = (text.match(/�/g) ?? []).length;
   const dry = Boolean(values['dry-run']);
   const explicit = values.source?.trim();
   let source = explicit || defaultSource;
-  const confirmedLines = parsed.skipped.filter((x) => x.confirmed).map((x) => ({ line: x.line, text: x.subject ?? x.text, raw: x.raw, ...(/^closed row/.test(x.reason) ? { closed: true, status: x.closedValue } : {}) }));
-  const opts = { source, at, autoThreshold: threshold, triageThreshold: TRIAGE_THRESHOLD, dryRun: dry, extraTags: values.tag, reimport: Boolean(values.reimport), rawText: text, confirmed: confirmedLines, trace: { lineCount: parsed.lineCount, skipped: parsed.skipped, headings: parsed.headings } };
+  const closedRows = parsed.skipped.filter((x) => x.closed).map((x) => ({ line: x.line, text: x.subject ?? x.text, raw: x.raw, closed: true, status: x.closedValue }));
+  const opts = { source, at, autoThreshold: threshold, triageThreshold: TRIAGE_THRESHOLD, dryRun: dry, extraTags: values.tag, reimport: Boolean(values.reimport), rawText: text, confirmed: closedRows, trace: { lineCount: parsed.lineCount, skipped: parsed.skipped, headings: parsed.headings } };
 
   const run = (doc) => {
     if (!explicit) opts.source = source = uniqueSource(doc, defaultSource);
@@ -553,10 +573,10 @@ async function cmdAdd(args, ctx) {
   const result = dry ? run(loadLedger(root)) : await mutate(root, ctx, run);
   const { outcomes, duplicateOf } = result;
 
-  const counts = { added: 0, 're-raised': 0, 'needs-triage': 0, merged: 0, 'already-imported': 0, confirmed: 0, 'quoted-skipped': 0 };
+  const counts = { added: 0, 're-raised': 0, 'needs-triage': 0, merged: 0, 'already-imported': 0 };
   for (const o of outcomes) counts[o.action] += 1;
   if (values.json) {
-    ctx.out(JSON.stringify({ dryRun: dry, source, autoThreshold: threshold, outcomes, skipped: parsed.skipped, confirmed: [...(result.confirmed ?? []), ...outcomes.filter((o) => o.action === 'confirmed').map((o) => ({ text: o.text, match: { id: o.id, status: o.status, score: o.score } }))], counts, duplicateOf }, null, 2));
+    ctx.out(JSON.stringify({ dryRun: dry, source, autoThreshold: threshold, outcomes, skipped: parsed.skipped, closedInTracker: result.confirmed ?? [], counts, duplicateOf, ...(parsed.warning ? { warning: parsed.warning } : {}) }, null, 2));
     return nothing && !duplicateOf ? 2 : 0;
   }
   if (duplicateOf) {
@@ -572,9 +592,8 @@ async function cmdAdd(args, ctx) {
     if (o.action === 'added') ctx.out(`  ${ctx.paint('green', '+')} ${o.id}  ${dry ? 'would add' : 'added'}      ${shown}${tags}`);
     else if (o.action === 'needs-triage') {
       if (o.unsure) {
-        ctx.out(`  ${ctx.paint('yellow', '?')} ${o.id}  ${dry ? 'would add' : 'added'}, is this a request? (${o.unsure})  ${shown}${tags}`);
-        for (const c of o.candidates) ctx.out(ctx.paint('grey', `      if it is a request it may repeat ${c.id} (score ${c.score}): "${truncate(c.text, 70)}"${c.why ? ` [${c.why}]` : ''}`));
-        if (o.reraisedNote) ctx.out(ctx.paint('yellow', `  ! ${dry ? `${o.reraisedNote} (dry run)` : o.reraisedNote}`));
+        ctx.out(`  ${ctx.paint('yellow', '?')} ${o.id}  ${dry ? 'would add' : 'added'}, check this one (${o.unsure})  ${shown}${tags}`);
+        for (const c of o.candidates) ctx.out(ctx.paint('grey', `      it may repeat ${c.id} (score ${c.score}): "${truncate(c.text, 70)}"${c.why ? ` [${c.why}]` : ''}`));
       } else {
         ctx.out(`  ${ctx.paint('yellow', '?')} ${o.id}  ${dry ? 'would add' : 'added'}, needs triage  ${shown}${tags}`);
         for (const c of o.candidates) ctx.out(ctx.paint('grey', `      maybe ${c.id} (score ${c.score}): "${truncate(c.text, 70)}"${c.why ? ` [${c.why}]` : ''}`));
@@ -583,34 +602,40 @@ async function cmdAdd(args, ctx) {
     } else if (o.action === 're-raised') {
       ctx.out(`  ${ctx.paint('yellow', '!')} ${ctx.paint('yellow', dry ? `${o.message} (dry run)` : o.message)}`);
       ctx.out(ctx.paint('grey', `      "${truncate(p.text, 70)}" matches "${truncate(o.matchedText ?? '', 70)}" (score ${o.score})`));
-    } else if (o.action === 'confirmed') {
-      // listed with the other confirmations below
     } else ctx.out(`  = ${o.message}: ${truncate(p.text, 70)}`);
   });
-  const underQuote = outcomes.filter((o) => o.reraisedNote).length;
-  const parts = [`${counts.added + counts['needs-triage']} ${dry ? 'to add' : 'added'}`, `${counts['re-raised']} re-raised${underQuote ? ` (and ${underQuote} raised again by a reply under a quote)` : ''}`];
-  const unsureN = outcomes.filter((o) => o.unsure && !o.gated).length;
-  const gatedN = outcomes.filter((o) => o.unsure && o.gated).length;
+  const parts = [`${counts.added + counts['needs-triage']} ${dry ? 'to add' : 'added'}`, `${counts['re-raised']} re-raised`];
+  const unsureN = outcomes.filter((o) => o.unsure).length;
   const likelyN = outcomes.filter((o) => o.likely).length;
-  if (counts['needs-triage'] - unsureN - gatedN > 0) parts.push(`${counts['needs-triage'] - unsureN - gatedN} of the new ones need triage${likelyN ? ` (${likelyN} ${likelyN === 1 ? 'looks like a repeat' : 'look like repeats'} of earlier items)` : ''}`);
-  if (unsureN) parts.push(`${unsureN} may not be requests at all`);
-  if (gatedN) parts.push(`${gatedN} kept because ${gatedN === 1 ? 'it says' : 'they say'} something (a title, heading, sign-off, confirmation or the owner's line with a problem or a request in it)`);
+  if (counts['needs-triage'] - unsureN > 0) parts.push(`${counts['needs-triage'] - unsureN} of the new ones need triage${likelyN ? ` (${likelyN} ${likelyN === 1 ? 'looks like a repeat' : 'look like repeats'} of earlier items)` : ''}`);
+  if (unsureN) parts.push(`${unsureN} to check`);
   if (counts.merged) parts.push(`${counts.merged} merged within the list`);
-  const confirmedAll = [
-    ...(result.confirmed ?? []).map((c) => ({ text: c.text, line: c.line, match: c.match, closed: c.closed, status: c.status })),
-    ...outcomes.filter((o) => o.action === 'confirmed').map((o) => ({ text: o.text, line: undefined, match: { id: o.id, status: o.status } })),
-  ];
-  const skippedN = parsed.skipped.length + counts.confirmed + counts['quoted-skipped'];
-  ctx.out(`${parts.join(', ')}.${skippedN ? ` Skipped ${plural(skippedN, 'non-item line')}.` : ''}`);
-  // What was left out is listed, so a request that was mistaken for chatter can be seen and added by hand.
-  for (const c of confirmedAll) {
+  const skippedN = parsed.skipped.length;
+  ctx.out(`${parts.join(', ')}.${skippedN ? ` Skipped ${plural(skippedN, 'line')}.` : ''}`);
+  for (const c of result.confirmed ?? []) {
     const where = c.match ? `${c.match.id}, ${c.match.status}, status unchanged` : 'matches no item';
-    ctx.out(ctx.paint('grey', `  ${c.closed ? `closed in tracker${c.status ? ` (${truncate(c.status, 40)})` : ''} (not an item; the tracker marks it closed, nobody confirmed it` : 'confirmed working (not an item'}; ${where}): "${truncate(c.text, 70)}"`));
+    ctx.out(ctx.paint('grey', `  closed in tracker${c.status ? ` (${truncate(c.status, 40)})` : ''} (not an item; the tracker marks it closed, nobody confirmed it; ${where}): "${truncate(c.text, 70)}"`));
   }
-  if (parsed.hint) ctx.out(ctx.paint('yellow', `Hint: ${parsed.hint}.`));
+  if (parsed.warning) ctx.out(ctx.paint('yellow', `Warning: ${parsed.warning}.`));
   for (const k of parsed.skipped.filter((x) => !x.confirmed)) ctx.out(ctx.paint('grey', `  skipped line ${k.line} (${k.reason}): ${truncate(k.text, 70)}`));
   if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage --format compact" and decide each "?" item before working on any of them.'));
-  if (nothing) throw new UserError(`no feedback items found in ${where}: all ${plural(parsed.lineCount, 'line')} were skipped (greetings, headings, separators, sign-offs, chat metadata${parsed.skipped.some((k) => /list owner/.test(k.reason)) ? ", the list owner's acknowledgements" : ''}); they are listed above${dry ? '' : ' and written, as typed, to the import record (LEDGER.md, "Lines that did not become items")'}. If one of them is a request, add it again as its own line.`);
+  if (nothing) throw new UserError(`no feedback items found in ${where}: all ${plural(parsed.lineCount, 'line')} were skipped; they are listed above${dry ? '' : ' and written, as typed, to the import record (LEDGER.md, "Lines that did not become items")'}. If one of them is a request, add it again as its own line.`);
+  return 0;
+}
+
+async function cmdConfirm(args, ctx) {
+  const { values, positionals } = parse('confirm', args, { ...WRITE_OPTS, note: { type: 'string' }, json: { type: 'boolean' } });
+  const e = early('confirm', values, ctx);
+  if (e !== null) return e;
+  if (positionals.length === 0) throw new UserError('confirm needs at least one item id, e.g. fixledger confirm FB-007 --note "works on my phone"');
+  const { root } = locate(values, ctx, { write: true });
+  const at = nowIso(ctx.io.env);
+  const done = await mutate(root, ctx, (doc) => {
+    for (const id of positionals) getItem(doc, id);
+    return positionals.map((id) => confirmItem(doc, id, { at, note: values.note?.trim() || undefined }));
+  });
+  if (values.json) ctx.out(JSON.stringify(done.map((i) => ({ id: i.id, status: i.status }))));
+  else for (const i of done) ctx.out(`${i.id}: confirmed by the user, noted in its history. Status stays ${i.status}${i.status === 'verified' ? '' : ' (only a passing check verifies it)'}.`);
   return 0;
 }
 
@@ -625,8 +650,8 @@ function triageHints(item, candidates, ctx, more) {
   const out = [];
   const opposite = candidates.find((c) => /possible (?:over-correction\/)?opposite/.test(c.why ?? ''));
   const withdrawal = WITHDRAWAL.test(item.text);
-  // a line the gate kept (it says something) is never offered for removal, whatever complaintShape thinks of its words
-  const complaint = item.triage?.gated === true || complaintShape(item.text);
+  // a row the status column flagged is never offered for removal
+  const complaint = item.triage?.gated === true;
   if (unsure) {
     out.push(`    a request, keep it:    fixledger new ${item.id}`);
     if (!complaint) out.push(`    not a request:         fixledger remove ${item.id} --reason "..."`);
@@ -635,7 +660,7 @@ function triageHints(item, candidates, ctx, more) {
   } else {
     out.push(`    same request:      fixledger link ${item.id} ${first ? first.id : 'FB-xxx'}`);
     out.push(`    different request: fixledger new ${item.id}`);
-    if (!complaint) out.push(`    not a request (greeting, title, "X works now", sign-off): fixledger remove ${item.id} --reason "..."`);
+    if (!complaint) out.push(`    added by mistake (not a request): fixledger remove ${item.id} --reason "..."`);
   }
   if (opposite) out.push(`    asks for the opposite of ${opposite.id}: after "fixledger new ${item.id}", run fixledger supersede ${item.id} ${opposite.id}`);
   if (withdrawal) out.push(`    withdraws an earlier request: fixledger withdraw FB-xxx --quote "<their words>" --from ${item.id}`);
@@ -681,7 +706,7 @@ async function cmdTriage(args, ctx) {
   for (const { item, candidates } of pending) {
     ctx.out('');
     ctx.out(`${ctx.paint('yellow', '?')} ${item.id}  ${truncate(item.text.replace(/\s+/g, ' '), 100)}`);
-    if (item.triage?.unsure) ctx.out(ctx.paint('yellow', `    is this a request? ${item.triage.unsure}. Original line: ${JSON.stringify(item.triage.original ?? item.text)}`));
+    if (item.triage?.unsure) ctx.out(ctx.paint('yellow', `    check this one: ${item.triage.unsure}. Original cell: ${JSON.stringify(item.triage.original ?? item.text)}`));
     for (const c of candidates) {
       const text = c.text ?? c.target.text;
       const status = c.status ?? c.target.status;
@@ -877,7 +902,7 @@ async function cmdShow(args, ctx) {
   ctx.out(`  ${item.text}`);
   for (const d of item.detail) ctx.out(`    - ${d}`);
   ctx.out(`source: ${item.source}   created: ${item.created}   raised: ${item.raised}x${item.tags.length ? `   tags: ${item.tags.join(', ')}` : ''}`);
-  if (item.triage?.unsure) ctx.out(`needs triage: is this a request? (${item.triage.unsure}). Original line: ${JSON.stringify(item.triage.original ?? item.text)}. "fixledger new ${item.id}" keeps it${item.triage.gated === true || complaintShape(item.text) ? '. It has a sign of a problem in it: do not remove it unless a person has read it and says it is not a request' : `, "fixledger remove ${item.id}" deletes it`}.`);
+  if (item.triage?.unsure) ctx.out(`needs triage: check this one (${item.triage.unsure}). Original cell: ${JSON.stringify(item.triage.original ?? item.text)}. "fixledger new ${item.id}" keeps it as an open request.`);
   else if (item.triage) ctx.out(`needs triage: possibly a re-raise of ${item.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}. See "fixledger triage".`);
   if (item.aliases?.length) ctx.out(`also phrased as: ${item.aliases.map((a) => JSON.stringify(a)).join('; ')}`);
   if (item.reported) ctx.out('note: reported broken by the user after it was verified. Run "fixledger verify": a failing check confirms the regression; a passing one means the check may be testing the wrong thing.');
@@ -1259,6 +1284,7 @@ async function cmdDemo(args, ctx) {
 const COMMANDS = {
   init: cmdInit,
   add: cmdAdd,
+  confirm: cmdConfirm,
   list: cmdList,
   ls: cmdList,
   show: cmdShow,

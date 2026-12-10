@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test, describe } from 'node:test';
 import { emptyLedger } from '../src/ledger.js';
 import { addItems, ciFailures, claim, getItem, removeCheck, reopen, selectItems, setCheck, summarize, verify, wontfix } from '../src/ops.js';
-import { parseFeedback } from '../src/parser.js';
+import { parseList as parseFeedback } from '../src/parser.js';
 import { renderLedgerMd, reportJson, reportText, buildLine } from '../src/render.js';
 import { tmpDir, write } from './helpers.js';
 
@@ -35,7 +35,7 @@ describe('add / re-raise', () => {
     const [near] = add(d, '- remove the debug banner at the top!', 'list-1b');
     assert.equal(near.action, 'needs-triage');
     d.items.pop();
-    const [o] = add(d, 'Still broken:\n- Remove the debug banner at the top', 'list-2');
+    const [o] = add(d, '## Still broken\n- Remove the debug banner at the top', 'list-2');
     assert.equal(o.action, 're-raised');
     assert.equal(o.message, 'FB-001 re-raised (2nd time) — still failing');
     assert.equal(d.items.length, 1);
@@ -62,7 +62,7 @@ describe('add / re-raise', () => {
       add(d, '- Login button colour is wrong');
       d.items[0].status = status;
       if (hasCheck) d.items[0].check = { type: 'cmd', cmd: 'true' };
-      add(d, 'Still broken:\n- Login button colour is wrong', 'list-2');
+      add(d, '## Still broken\n- Login button colour is wrong', 'list-2');
       assert.equal(d.items[0].status, expectStatus, status);
       assert.equal(Boolean(d.items[0].suspect), suspect, `${status} suspect`);
     }
@@ -71,16 +71,10 @@ describe('add / re-raise', () => {
     const d = ledger();
     add(d, '- Support Internet Explorer');
     wontfix(d, 'FB-001', 'out of scope', T);
-    const [o] = add(d, 'Still broken:\n- Support Internet Explorer', 'list-2');
+    const [o] = add(d, '## Still broken\n- Support Internet Explorer', 'list-2');
     assert.equal(o.action, 're-raised');
     assert.equal(d.items[0].status, 'wontfix');
     assert.match(o.message, /wontfix \(out of scope\).*reopen FB-001/);
-  });
-  test('detail from the new mention is merged into the item', () => {
-    const d = ledger();
-    add(d, '- Fix the footer');
-    add(d, '- Fix the footer\n  - on mobile too', 'list-2');
-    assert.deepEqual(d.items[0].detail, ['on mobile too']);
   });
   test('distinct-but-similar items are added, not merged', () => {
     const d = ledger();
@@ -320,7 +314,7 @@ describe('verify', () => {
     const { root, d } = setup();
     claim(d, 'FB-001', { at: T });
     await go(d, root, 'b1');
-    add(d, 'Still broken:\n- The page should say alpha', 'list-2');
+    add(d, '## Still broken\n- The page should say alpha', 'list-2');
     // round 3 M2: the user's report makes it "regressed (reported)", not a suspect check yet
     assert.equal(d.items[0].status, 'regressed');
     assert.equal(d.items[0].reported, true);

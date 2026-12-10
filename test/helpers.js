@@ -85,12 +85,3 @@ export async function project(files = {}) {
   if (r.code !== 0) throw new Error(r.err);
   return dir;
 }
-
-/**
- * parseFeedback for tests that paste a CSV: the user would pass --csv when the parser hints that the paste looks like one, so the
- * wrapper does the same. Any other paste is read exactly as it is.
- * @param {(t: string, o?: any) => any} parse
- */
-export function csvAware(parse) {
-  return (t, o = {}) => parse(t, { csv: Boolean(parse(t, {}).hint), ...o });
-}

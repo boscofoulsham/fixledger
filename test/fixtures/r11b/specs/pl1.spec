@@ -1,8 +1,0 @@
-Submission ID,Respondent ID,Submitted at,Which screen were you on?,What went wrong?,What feature would you like us to add next?,Do you have any other feedback?,Email  ## J
-bR4tY1,kP20aq,2026-12-03 18:14:03,Guest list,Invites show as sent but nobody gets them,Let guests choose a dish from a list,,imogen.vale@example.com  ## D~Guest list || N:invite-notsent~Invites show || N:dish-pick~Let guests choose || J~imogen.vale
-cH77dE,2mNs8z,2026-12-03 19:02:41,Menu,The allergy tags disappear when I reorder dishes,Print the menu as a PDF,Really useful for our supper club!,  ## D~Menu || N:allergy-tags~allergy tags || N:menu-pdf~Print the menu || C~Really useful
-fG31hJ,7vBx4c,2026-12-04 07:20:15,Shopping split,Splitting a bill by 3 leaves pennies over,,Nothing else,sol.reyes@example.com  ## D~Shopping split || N:split-pennies~Splitting a bill || J~Nothing else || J~sol.reyes
-kL90mN,5tRq2w,2026-12-04 12:44:09,Guest list,I can't add a guest who has no email,Add guests from my phone contacts,"The invite page is too bright at night, a dark theme would be good",  ## D~Guest list || N:guest-noemail~add a guest || N:contacts-import~phone contacts || N:dark-theme~too bright
-pQ56rS,8wEa6u,2026-12-04 20:31:58,Menu,Nothing,Dishes should be reorderable by dragging,,tomas.keil@example.com  ## D~Menu || J~Nothing || N:menu-drag~reorderable by dragging || J~tomas.keil
-tU13vW,1cHj9k,2026-12-05 09:09:09,Shopping split,"The total is wrong when a guest leaves early  ## D~Shopping split || N:total-wrong~The total is wrong
-Tax is counted twice on the second page",Show who owes what in one list,Brilliant,  ## N:tax-twice~Tax is counted twice || N:owes-list~Show who owes || C~Brilliant

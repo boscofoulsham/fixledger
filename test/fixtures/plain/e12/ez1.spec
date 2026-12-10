@@ -1,0 +1,5 @@
+- Search results ignore accents  ## N:accents
+- Export to CSV loses the header row  ## N:csv-header
+- Push notifications arrive twice  ## N:push-twice
+- Login loops on the second device  ## N:login-loop
+- Dark mode toggle resets after restart  ## N:dark-reset

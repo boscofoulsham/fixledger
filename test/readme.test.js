@@ -20,7 +20,7 @@ describe('README figures are generated and checked', () => {
     const block = text.match(/<!-- generated:tables -->\n([\s\S]*?)<!-- \/generated:tables -->/)[1];
     const tables = block.split(/\n\s*\n/).map((t) => t.split('\n').filter((l) => l.startsWith('|')));
     const rows = tables.filter((t) => t.length > 2);
-    assert.equal(rows.length, 2);
+    assert.equal(rows.length, 1);
     for (const t of rows) {
       const cells = (l) => l.split(/(?<!\\)\|/).length - 2;
       for (const l of t) assert.equal(cells(l), cells(t[0]), l);

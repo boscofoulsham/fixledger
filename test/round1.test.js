@@ -34,7 +34,7 @@ describe('H1: "already imported" is decided by content, never by the source labe
   test('a paste that differs at all (a heading) is processed, and its repeats are counted', async () => {
     const dir = await project();
     await cli(['add', '-', '--source', 'one'], { cwd: dir, input: '- The alpha page is broken\n- The beta page is broken\n' });
-    const r = await cli(['add', '-', '--source', 'two'], { cwd: dir, input: 'Still broken:\n- The alpha page is broken\n- The beta page is broken\n' });
+    const r = await cli(['add', '-', '--source', 'two'], { cwd: dir, input: '## Still broken\n- The alpha page is broken\n- The beta page is broken\n' });
     assert.match(r.out, /FB-001 re-raised \(2nd time\)/);
     assert.equal((await items(dir)).length, 2);
     assert.equal((await items(dir))[0].raised, 2);
@@ -210,7 +210,7 @@ describe('M5: only a human clears the re-raise marker', () => {
     await cli(['add', '-', '--source', 'b1'], { cwd: dir, input: '- Make the header sticky\n' });
     await cli(['check', 'FB-001', '--grep', 'a.txt', '--contains', 'ok'], { cwd: dir });
     await cli(['verify'], { cwd: dir });
-    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: 'Still broken:\n- Make the header sticky\n' });
+    await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '## Still broken\n- Make the header sticky\n' });
     await cli(['verify'], { cwd: dir }); // its check still passes, so the user and the check disagree: open*
     return dir;
   };
@@ -285,7 +285,7 @@ describe('L2: agent instructions carry what an agent needs', () => {
     assert.match(RULES, /NEVER pass the pasted\s+text through a shell/);
     assert.match(RULES, /\.fixledger\/inbox\/<date>-<n>\.txt/);
     assert.match(RULES, /cat <<'FIXLEDGER_EOF' \| fixledger add -/);
-    assert.match(RULES, /fixledger remove FB-031/);
+    assert.match(RULES, /fixledger confirm FB-007/);
     assert.match(RULES, /triage --more/);
     assert.doesNotMatch(RULES, /user 20\d\d-\d\d-\d\d/);
     assert.match(RULES, /fixledger list.*--status open,failing,regressed/);
