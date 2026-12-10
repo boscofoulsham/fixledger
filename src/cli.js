@@ -571,6 +571,7 @@ async function cmdAdd(args, ctx) {
       if (o.unsure) {
         ctx.out(`  ${ctx.paint('yellow', '?')} ${o.id}  ${dry ? 'would add' : 'added'}, is this a request? (${o.unsure})  ${shown}${tags}`);
         for (const c of o.candidates) ctx.out(ctx.paint('grey', `      if it is a request it may repeat ${c.id} (score ${c.score}): "${truncate(c.text, 70)}"${c.why ? ` [${c.why}]` : ''}`));
+        if (o.reraisedNote) ctx.out(ctx.paint('yellow', `  ! ${dry ? `${o.reraisedNote} (dry run)` : o.reraisedNote}`));
       } else {
         ctx.out(`  ${ctx.paint('yellow', '?')} ${o.id}  ${dry ? 'would add' : 'added'}, needs triage  ${shown}${tags}`);
         for (const c of o.candidates) ctx.out(ctx.paint('grey', `      maybe ${c.id} (score ${c.score}): "${truncate(c.text, 70)}"${c.why ? ` [${c.why}]` : ''}`));
@@ -583,7 +584,8 @@ async function cmdAdd(args, ctx) {
       // listed with the other confirmations below
     } else ctx.out(`  = ${o.message}: ${truncate(p.text, 70)}`);
   });
-  const parts = [`${counts.added + counts['needs-triage']} ${dry ? 'to add' : 'added'}`, `${counts['re-raised']} re-raised`];
+  const underQuote = outcomes.filter((o) => o.reraisedNote).length;
+  const parts = [`${counts.added + counts['needs-triage']} ${dry ? 'to add' : 'added'}`, `${counts['re-raised']} re-raised${underQuote ? ` (and ${underQuote} raised again by a reply under a quote)` : ''}`];
   const unsureN = outcomes.filter((o) => o.unsure && !o.gated).length;
   const gatedN = outcomes.filter((o) => o.unsure && o.gated).length;
   const likelyN = outcomes.filter((o) => o.likely).length;

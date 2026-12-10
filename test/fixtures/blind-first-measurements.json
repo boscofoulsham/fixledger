@@ -30,6 +30,13 @@
       "items": 51, "requestLines": 30, "repeats": 11, "recallMerged": 0, "recallListed": 10,
       "silentDuplicates": 1, "autoCorrect": 0, "falseAutoMerges": 0, "falseAutoMergeNote": "",
       "triage": 37, "requestsFlagged": 5, "junkUnflagged": 4, "requestsLost": 2, "requestsMergedAway": 0
+    },
+    {
+      "id": "blind6", "label": "Blind set 6", "lists": "3 apps x 3 builds", "commit": "a6ac680", "dir": "r11b",
+      "items": 108, "requestLines": 48, "repeats": 18, "recallMerged": 3, "recallListed": 11,
+      "silentDuplicates": 4, "autoCorrect": 3, "falseAutoMerges": 0, "falseAutoMergeNote": "two junk lines were merged into earlier junk items",
+      "triage": 64, "requestsFlagged": 11, "junkUnflagged": 24, "requestsLost": 1, "requestsMergedAway": 11,
+      "note": "Measured once with the round 11 evaluator on a6ac680, before any change to src. 6 of the 24 junk lines are screen-column cells counted against raw-row items, an attribution artefact of the evaluator. After the measurement the label of one line (fw2 line 6, a Won't fix tracker row) was changed from a request to a closed row, because the specification says closed rows are skipped."
     }
   ]
 }

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { evaluate } from './eval-lib.js';
 import { evaluateR2 } from './eval-r2-lib.js';
-import { evaluateBlind, evaluateBlind7, evaluateBlind8, evaluateBlind9, evaluateBlind10, evaluateR4, evaluateR5, evaluateR6, evaluateR7, evaluateR8, evaluateR9, evaluateR10 } from './eval-r4-lib.js';
+import { evaluateBlind, evaluateBlind7, evaluateBlind8, evaluateBlind9, evaluateBlind10, evaluateR4, evaluateR5, evaluateR6, evaluateR7, evaluateR8, evaluateR9, evaluateR10, evaluateR11, evaluateBlind11 } from './eval-r4-lib.js';
 
 const README = fileURLToPath(new URL('../README.md', import.meta.url));
 export const BLIND = JSON.parse(fs.readFileSync(fileURLToPath(new URL('./fixtures/blind-first-measurements.json', import.meta.url)), 'utf8'));
@@ -50,6 +50,7 @@ export function columns() {
     column('Round 8 lists', '3 apps x 3 builds', evaluateR8(), 'r4'),
     column('Round 9 lists', '3 apps x 3 builds', evaluateR9(), 'r4'),
     column('Round 10 lists', '3 apps x 3 builds', evaluateR10(), 'r4'),
+    column('Round 11 lists', '3 apps x 3 builds', evaluateR11(), 'r4'),
   ];
 }
 
@@ -60,6 +61,7 @@ export function blindNow() {
     ['blind3', evaluateBlind8()],
     ['blind4', evaluateBlind9()],
     ['blind5', evaluateBlind10()],
+    ['blind6', evaluateBlind11()],
   ];
 }
 
@@ -103,10 +105,11 @@ export function renderNotes() {
   const r8 = by['Round 8 lists'];
   const r9 = by['Round 9 lists'];
   const r10 = by['Round 10 lists'];
+  const r11 = by['Round 11 lists'];
   const auto = (c) => `${c.merged} of ${c.repeats}`;
   return [
-    `Automatic merging is only for byte-identical sentences under the same heading, so on realistic lists it merges little (${auto(r5)} repeats on the round 5 lists, ${auto(r7)} on the round 7 lists, ${auto(r8)} on the round 8 lists, ${auto(r9)} on the round 9 lists, ${auto(r10)} on the round 10 lists).`,
-    `Nearly every repeat is therefore a decision: after the first build, ${r5.later} items on the round 5 lists went to triage, ${r7.later} on the round 7 lists, ${r8.later} on the round 8 lists and ${r9.later} on the round 9 lists and ${r10.later} on the round 10 lists (the "after the first build" row).`,
+    `Automatic merging is only for byte-identical sentences under the same heading, so on realistic lists it merges little (${auto(r5)} repeats on the round 5 lists, ${auto(r7)} on the round 7 lists, ${auto(r8)} on the round 8 lists, ${auto(r9)} on the round 9 lists, ${auto(r10)} on the round 10 lists, ${auto(r11)} on the round 11 lists).`,
+    `Nearly every repeat is therefore a decision: after the first build, ${r5.later} items on the round 5 lists went to triage, ${r7.later} on the round 7 lists, ${r8.later} on the round 8 lists and ${r9.later} on the round 9 lists ${r10.later} on the round 10 lists and ${r11.later} on the round 11 lists (the "after the first build" row).`,
   ].join(' ');
 }
 

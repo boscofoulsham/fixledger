@@ -46,17 +46,21 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    after it, a heading is a tag only when it is a short noun phrase with no verb or number, and a line with a sign of a
    problem, or thanks or cheers after a sentence that reads as a problem ("The logo is blurry, thanks"), stays an item,
    flagged at most. Never \`remove\` an item that has such a sign in it unless a person says it is not a
-   request. If every line of a paste is skipped, \`add\` still records them (as typed) and exits 2: read them. A line under "Fixed:", "Done" or a tick heading is a confirmation only if
+   request. If every line of a paste is skipped, \`add\` still records them (as typed) and exits 2: read them. A heading opens a confirmation block only when the whole heading is a completion word ("Fixed:", "Fixed in 1.3:", "Done:", "Sorted:"); "Fixed in 1.5 but still happening for me:" or any heading with a contrast or a problem word is a problem heading, and its lines are items or re-raises. A line under "Fixed:", "Done" or a tick heading is a confirmation only if
    it is the same sentence as an item already in the ledger (its text or an alias; list marker, capitals, trailing
    punctuation and emoji do not matter) or a bare "fixed" or "works" reply, with nothing else in it; every other line there is kept
    as an item flagged "under Fixed: — confirmation or still a problem?", and the block ends at any blank line, heading-like
    line, line that starts with a negation or status word, or change of chat sender. Elsewhere a line is taken as a confirmation
    ("works now", praise, a struck-through line) only when it has no sign of a problem: any negation, "now",
    "still", "again", "twice", "wrong", "broken", "bug", "error", "crash", "missing", a count with "x" or "times", a
-   question mark or a request verb makes it a request or a flagged item instead. In a form or tracker export every free-text column of a
-   row is its own item (the question is kept as its detail); metadata fields (Device:, OS:, Build:), Slack thread lines are skipped
-   with a reason; a quoted email is skipped only when its text is already earlier in the paste or in the ledger, and any other quoted
-   line is kept as a flagged item. A confirmation is written to the
+   question mark or a request verb makes it a request or a flagged item instead. In a form or tracker export (any CSV with a header row: Tally, Glint Forms or Sheets, Boardly, Linear, Trackr) a column is
+   metadata only if its values are metadata-shaped (dates, emails, ids, numbers and ratings, device and OS strings, yes and no, a short
+   enum repeated across rows); every other free-text column is items, one per answer (the question is kept as its detail), whatever
+   the question says; email addresses are stripped from item text, and a row closed by any status column (Done, Closed, Fixed,
+   Resolved, Won't fix) is skipped with a trace. Metadata fields (Device:, OS:, Build:), App Store Connect feedback metadata, Telegram
+   [In reply to] and [Forwarded from] lines and Slack thread lines are skipped with a reason; a quoted email line is skipped only when
+   its text is already earlier in the paste or in the ledger, an unmarked line under "On ... wrote:" or in a forwarded body is new
+   content, and a quote of a tracked item followed by "still happening" raises that item again. A confirmation is written to the
    history of the item it matches, with the line as typed, and no status changes; \`remove\` refuses an item that has
    detail lines (sub-items) unless you pass \`--force\`: read them first, because they can be requests. A numbered section
    is a tag only when each line under it is a full request; a heading that says something (a verb, a number: "Checkout takes 40 seconds") is an item, and a line that reads as a request is never turned into a tag.

@@ -27,5 +27,5 @@ Bug	FERRY-144	Child fares for 13-15 year olds still charged as adults	OPEN	Mediu
 Bug	FERRY-145	Terms footer link fixed but the privacy link is still the 2023 one	OPEN	Low  ## N:privacy-old
 Task	FERRY-146	Remove the vessel name line from the summary, the client says it confuses people	OPEN	Low  ## S:no-vessel-name>vessel-name
 Bug	FERRY-147	Session timeout during payment	OPEN	Highest  ## R:session-payment
-Story	FERRY-148	Won't do: Pellow-Corvale-Brennock through-booking, client dropped the route	WON'T DO	Low  ## W:multi-leg
+Story	FERRY-148	Won't do: Pellow-Corvale-Brennock through-booking, client dropped the route	WON'T DO	Low  ## C
 Bug	FERRY-149	Vehicle height still accepts -2	OPEN	Low  ## R:vehicle-negative

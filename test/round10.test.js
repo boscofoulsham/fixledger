@@ -208,14 +208,16 @@ describe('H3: every free-text column of a form row is a candidate line', () => {
     assert.ok(!texts(p).some((t) => t.includes('@example.com')), 'no raw CSV row became an item');
     assert.ok(p.skipped.some((k) => /form row with no free-text answer/.test(k.reason)));
   });
-  test('a quoted cell that runs over two lines is one answer', () => {
+  test('a quoted cell that runs over two lines is read line by line (round 11: one answer per line)', () => {
     const p = parseFeedback('Timestamp,Email address,What should we fix?,What do you like?\n03/12/2026 10:02:11,a@example.com,"Date picker shows Ostrand format\nand the year is wrong",Nice\n03/12/2026 10:03:11,b@example.com,Save button missing,\n');
-    assert.ok(texts(p).includes('Date picker shows Ostrand format and the year is wrong'), JSON.stringify(texts(p)));
-    assert.ok(!texts(p).includes('and the year is wrong'));
+    assert.ok(texts(p).includes('Date picker shows Ostrand format'), JSON.stringify(texts(p)));
+    assert.ok(texts(p).includes('and the year is wrong'), JSON.stringify(texts(p)));
+    assert.ok(!texts(p).some((t) => /@example\.com/.test(t)));
   });
-  test('a column about the person or the device is not a question ("Which screen?", "How likely ... (1-10)")', () => {
+  test('round 11: a column is metadata by the shape of its values, not by its question ("How likely ... (1-10)" is a rating, "Which screen?" free text is items)', () => {
     const p = parseFeedback(CSV(H(['Which screen?', 'What should we fix?', 'How likely are you to recommend us? (1-10)']), ['03/12/2026 10:02:11,a@example.com,Classes,Slots are in UTC,8']));
-    assert.deepEqual(texts(p), ['Slots are in UTC']);
+    assert.deepEqual(texts(p), ['Classes', 'Slots are in UTC']);
+    assert.ok(p.items[0].unsure, 'a lone short answer is flagged, not hidden');
   });
   test('findable in add, triage, list, show and LEDGER.md (the second column is not hidden)', async () => {
     const dir = await project();
@@ -244,8 +246,8 @@ describe('H3: every free-text column of a form row is a candidate line', () => {
     assert.ok(p.items[1].unsure && p.items[1].gated);
   });
   test('the README describes it', () => {
-    assert.match(README, /every free-text column of a form export/);
-    assert.match(RULES, /every free-text column of a/);
+    assert.match(README, /every other free-text column/i);
+    assert.match(RULES, /every other free-text column/);
   });
 });
 
@@ -269,29 +271,30 @@ describe('M1: metadata, thread lines, quoted email, group notices and status hea
   });
   test('quoted email is skipped only when its text is already earlier in the paste or in the ledger; any other quoted line is a flagged item', () => {
     const a = parseFeedback('Hi Cecily,\n1. Scanning crashes\n2. Notes get cut off\nCheers,\nInes\n\nOn Mon, 7 Dec 2026 at 09:14, Cecily Hart <cecily@example.com> wrote:\nHi Ines, build 1 is attached.\nScanning crashes\nPlease reply with anything you spot.\n');
-    assert.deepEqual(texts(a), ['Scanning crashes', 'Notes get cut off', 'Hi Ines, build 1 is attached.', 'Please reply with anything you spot.']);
-    assert.deepEqual(a.items.filter((i) => /^quoted in an email/.test(i.unsure ?? '')).map((i) => i.text), ['Hi Ines, build 1 is attached.', 'Please reply with anything you spot.']);
+    assert.deepEqual(texts(a), ['Scanning crashes', 'Notes get cut off', 'build 1 is attached.', 'Please reply with anything you spot.']);
+    assert.equal(a.items.filter((i) => /^quoted in an email/.test(i.unsure ?? '')).length, 0, 'round 11: unmarked text under "On ... wrote:" is new content');
     assert.ok(a.skipped.some((k) => /^quoted email content \(the same text is earlier in this paste\)/.test(k.reason) && k.text === 'Scanning crashes'));
     const o = parseFeedback('From: Pim <pim@example.com>\nSent: Thursday, 3 December 2026 08:12\nTo: Ferrylog <b@example.com>\nSubject: RE: build 2\n\nHad a go. Mostly better but:\n1. The QR ticket still does not show offline\n2. Gate scanner cannot read the ticket\n\nFrom: Freya Lund <freya@example.com>\nSent: Wednesday, 2 December 2026 17:30\nTo: Ferrylog testers\nSubject: Ferrylog build 2 is ready\n\nFixed in this build: the date picker.\nThe QR ticket still does not show offline\nPlease reply with anything you spot.\n');
     assert.ok(texts(o).includes('The QR ticket still does not show offline'));
     assert.ok(texts(o).includes('Fixed in this build: the date picker.'));
     assert.equal(o.items.filter((i) => i.text === 'The QR ticket still does not show offline').length, 1, 'the repeated quote is skipped');
     assert.equal(o.skipped.filter((k) => /^email header line/.test(k.reason)).length, 8);
+    assert.ok(texts(o).includes('Gate scanner cannot read the ticket'));
     const g = parseFeedback('- Login is slow\n> Hi, build 3 is up.\n> Login is slow\n> Please test the share sheet.\n- Dark mode resets\n');
     assert.deepEqual(texts(g), ['Login is slow', 'Hi, build 3 is up.', 'Please test the share sheet.', 'Dark mode resets']);
   });
   test('two emails pasted back to back: the second one is not lost', () => {
     const p = parseFeedback('From: Pim <pim@example.com>\nSent: Thursday, 3 December 2026 08:12\nTo: Beta <b@example.com>\nSubject: Build 2\n\nThe QR ticket does not show offline\nSeat map is unreadable in dark mode\n\nFrom: Rosa <rosa@example.com>\nSent: Thursday, 3 December 2026 09:40\nTo: Beta <b@example.com>\nSubject: Build 2\n\nReturn date picker lets me pick a date before the outward trip\nPrices show in euros even though I set pounds\n');
     for (const t of ['Return date picker lets me pick a date before the outward trip', 'Prices show in euros even though I set pounds', 'The QR ticket does not show offline']) assert.ok(texts(p).includes(t), t);
-    assert.ok(p.items.filter((i) => /^quoted in an email/.test(i.unsure ?? '')).length >= 2);
+    assert.equal(p.skipped.filter((k) => /^email header line/.test(k.reason)).length, 8);
   });
   test('a forwarded email with new complaints keeps every complaint', () => {
     const p = parseFeedback('FYI, a tester sent this:\n\n---------- Forwarded message ---------\nFrom: Dagny <d@example.com>\nSent: Thursday, 3 December 2026 08:12\nTo: Beta <b@example.com>\nSubject: Build 3\n\nCan\'t change the passenger name after booking\nPush notification for the delay arrived 20 minutes after we sailed\n');
     for (const t of ["Can't change the passenger name after booking", 'Push notification for the delay arrived 20 minutes after we sailed']) {
       const i = p.items.find((x) => x.text === t);
       assert.ok(i, t);
-      assert.ok(i.unsure);
     }
+    assert.ok(p.skipped.some((k) => /Forwarded message/.test(k.text)), 'the forward banner is skipped with a trace');
   });
   test('a reply whose quote repeats earlier lines: the repeats are skipped, the rest is kept', () => {
     const p = parseFeedback('The QR ticket still does not show offline\nTimetable is blank on Sundays\n\nOn Thu, 3 Dec 2026 at 08:12, Pim <p@example.com> wrote:\n> The QR ticket still does not show offline\n> Gate scanner cannot read the ticket\n');
@@ -303,12 +306,13 @@ describe('M1: metadata, thread lines, quoted email, group notices and status hea
     const paste = 'Timetable is blank on Sundays\n\nOn Thu, 3 Dec 2026 at 08:12, Pim <p@example.com> wrote:\nThe QR ticket does not show offline.\nGate scanner cannot read the ticket\n';
     const { outcomes } = addItems(doc, parseFeedback(paste).items, { source: 'b', at: T, rawText: paste });
     assert.deepEqual(outcomes.map((o) => o.action), ['added', 'quoted-skipped', 'needs-triage']);
-    assert.ok(doc.items.some((i) => i.text === 'Gate scanner cannot read the ticket' && i.triage?.unsure));
+    assert.ok(doc.items.some((i) => i.text === 'Gate scanner cannot read the ticket' && !i.triage?.unsure), 'new content under the quote header, not flagged');
     assert.ok(!doc.items.some((i) => i.id !== 'FB-001' && i.text.startsWith('The QR ticket')));
   });
   test('a new message after a blank line ends the quoted region', () => {
     const p = parseFeedback('On Mon, 7 Dec 2026 at 09:14, Cecily Hart <c@example.com> wrote:\nHi Ines.\n\n[04/12/2026, 12:20:31] Greta: Lane booking forgets my time\n');
-    assert.deepEqual(texts(p), ['Hi Ines.', 'Lane booking forgets my time']);
+    assert.deepEqual(texts(p), ['Lane booking forgets my time']);
+    assert.ok(p.skipped.some((k) => k.text === 'Hi Ines.'));
     assert.ok(!p.items.find((i) => i.text.startsWith('Lane')).unsure);
   });
   test('WhatsApp notices sent under the group name (iOS and Android) are skipped; without the invisible mark they are items', () => {
@@ -338,8 +342,8 @@ describe('M1: metadata, thread lines, quoted email, group notices and status hea
   test('the README describes it', () => {
     assert.match(README, /TestFlight and crash-report fields/);
     assert.match(README, /Last reply 2 hours ago/);
-    assert.match(README, /skipped only when the same text is already earlier in the paste or in the ledger/);
-    assert.match(RULES, /quoted email is skipped only when/);
+    assert.match(README, /skipped as quoted only when its text is already earlier in the paste or in the ledger/);
+    assert.match(RULES, /quoted email line is skipped only when/);
     assert.match(README, /also when the group's own name is shown as the sender/);
   });
 });

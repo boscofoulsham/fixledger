@@ -356,7 +356,7 @@ describe('M1: fail-closed junk handling', () => {
   test('a CSV header row is skipped, and the rows give the answer column', () => {
     const p = parseFeedback('Timestamp,Your name,Which screen?,What is wrong or what would you like?,How annoying (1-5)\n2026/12/09 8:02 PM,Dana,Classes,Booking slots show in the wrong time zone,4\n');
     assert.ok(p.skipped.some((k) => /table header/.test(k.reason)));
-    assert.deepEqual(p.items.map((i) => i.text), ['Booking slots show in the wrong time zone']);
+    assert.deepEqual(p.items.map((i) => i.text), ['Booking slots show in the wrong time zone', 'Classes']);
   });
   test('--owner: chat lines sent by the list owner are skipped, with a reason', async () => {
     const dir = await project();

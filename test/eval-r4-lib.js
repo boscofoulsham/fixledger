@@ -53,15 +53,27 @@ export function readR4(name, dir = DIR) {
     // "@cK" after a form row's label: the request is in the Kth cell of the row (round 10)
     const colM = i >= 0 ? l.slice(i + 5).match(/@c(\d+)/) : null;
     const label = i >= 0 ? l.slice(i + 5).trim().replace(/@c\d+/, '').replace(/@e$/, '') : '?';
-    const [kind, rest] = label.split(':');
-    let key = rest;
-    let old;
-    if (kind === 'S' && rest) [key, old] = rest.split('>');
-    if (kind === 'W') {
-      old = rest;
-      key = undefined;
-    }
-    return { content: label === 'B' ? '' : i >= 0 ? l.slice(0, i) : l, label, kind, key, old, ...(colM ? { col: Number(colM[1]) } : {}) };
+    const one = (lab) => {
+      const [kind, rest] = lab.split(':');
+      let key = rest;
+      let old;
+      if (kind === 'S' && rest) [key, old] = rest.split('>');
+      if (kind === 'W') {
+        old = rest;
+        key = undefined;
+      }
+      return { kind, key, old };
+    };
+    // round 11: "N:key~snippet || D~snippet || J~snippet" labels several cells of one row; each names the text that holds it
+    const multi = label.includes('~') || label.includes(' || ');
+    const subs = multi
+      ? label.split(' || ').map((part) => {
+          const [lab, snippet] = part.split('~');
+          return { ...one(lab.trim()), snippet: snippet?.trim() };
+        })
+      : undefined;
+    const first = subs ? subs[0] : one(label);
+    return { content: label === 'B' ? '' : i >= 0 ? l.slice(0, i) : l, label, kind: subs ? 'MULTI' : first.kind, key: first.key, old: first.old, ...(subs ? { subs } : {}), ...(colM ? { col: Number(colM[1]) } : {}) };
   });
   return { text: `${lines.map((l) => l.content).join('\n')}\n`, lines };
 }
@@ -94,16 +106,41 @@ export function evaluateR4(o = {}) {
       const detailTexts = new Set(parsed.items.flatMap((p) => p.detail.map((d) => d.trim())));
       const decisions = [];
       const closers = [];
+      // round 11: a line labelled "N:key~snippet || D~snippet" becomes one virtual line per cell; the items of the row that no cell names are junk
+      const claimed = new Set();
+      const expanded = [];
+      const extras = [];
       lines.forEach((L, idx) => {
-        const n = idx + 1;
+        if (!L.subs) {
+          expanded.push({ ...L, n: idx + 1 });
+          return;
+        }
+        const onLine = byLine.get(idx + 1) ?? [];
+        const has = (h, sn) => h.p.text.toLowerCase().includes(sn.toLowerCase());
+        for (const sub of L.subs) {
+          const mine = [...onLine, ...[...byLine.values()].flat()].filter((h) => !claimed.has(h) && sub.snippet && has(h, sub.snippet));
+          // the cell that IS the snippet wins over an item that merely contains it ("Menu" against "Print the menu as a PDF")
+          const exact = mine.find((h) => h.p.text.trim().toLowerCase() === (sub.snippet ?? '').toLowerCase());
+          const hit = exact ?? mine.find((h) => h.p.text.trim().toLowerCase().startsWith((sub.snippet ?? '').toLowerCase())) ?? (REQUEST.test(sub.kind) ? mine[0] : undefined);
+          if (hit) claimed.add(hit);
+          const snip = sub.snippet ?? '';
+          const inDetail = !hit && parsed.items.some((p) => p.text.toLowerCase().includes(snip.toLowerCase()) || p.detail.some((d) => d.toLowerCase().includes(snip.toLowerCase())) || (p.raw ?? '').includes(snip));
+          expanded.push({ ...L, ...sub, label: `${sub.kind}~${snip}`, content: snip || L.content, n: idx + 1, hits: hit ? [hit] : [], foldedIn: inDetail });
+        }
+        extras.push(...onLine.map((h) => ({ L, h, n: idx + 1 })));
+      });
+      for (const { L, h, n } of extras) if (!claimed.has(h)) expanded.push({ ...L, kind: 'J', key: undefined, old: undefined, label: 'J(extra)', content: h.p.text, n, hits: [h] });
+      expanded.forEach((L) => {
+        const n = L.n;
         if (L.label === 'B' || !L.content.trim()) return;
         const lineIsRequest = REQUEST.test(L.kind);
-        const hitsAll = byLine.get(n) ?? [];
+        const hitsAll = L.hits ?? byLine.get(n) ?? [];
         const isRequest = lineIsRequest;
         if (!lineIsRequest) t.chatLines += 1;
         if (hitsAll.length === 0) {
           if (isRequest) {
-            if ([...detailTexts].some((d) => L.content.includes(d.slice(0, 25)) || d.includes(L.content.trim().slice(0, 25)))) t.folded.push(`${name}:${n} ${L.content.trim()}`);
+            if (L.foldedIn) t.folded.push(`${name}:${n} ${L.content.trim()}`);
+            else if ([...detailTexts].some((d) => L.content.includes(d.slice(0, 25)) || d.includes(L.content.trim().slice(0, 25)))) t.folded.push(`${name}:${n} ${L.content.trim()}`);
             else t.lost.push(`${name}:${n} ${L.content.trim()}`);
           }
           return;
@@ -305,4 +342,28 @@ export function evaluateR10Edge(o = {}) {
 /** The round 10 blind set (pd, cl). */
 export function evaluateBlind10(o = {}) {
   return evaluateR4({ apps: APPS_BLIND10, dir: DIR_BLIND10, ...o });
+}
+
+// the round 11 reviewer lists (sp, pt, rh; sp and rh name a list owner; labels may name several cells of one row), the reviewer's edge
+// subset (ex, ey) and the round 11 blind set (tw, pl, fw), written and measured once before the round 11 changes
+export const DIR_R11 = fileURLToPath(new URL('./fixtures/r11/specs/', import.meta.url));
+export const APPS_R11 = ['sp', 'pt', 'rh'];
+export const DIR_R11_EDGE = fileURLToPath(new URL('./fixtures/r11/edge/', import.meta.url));
+export const APPS_R11_EDGE = ['ex', 'ey'];
+export const DIR_BLIND11 = fileURLToPath(new URL('./fixtures/r11b/specs/', import.meta.url));
+export const APPS_BLIND11 = ['tw', 'pl', 'fw'];
+
+/** The round 11 reviewer lists (sp, pt, rh). */
+export function evaluateR11(o = {}) {
+  return evaluateR4({ apps: APPS_R11, dir: DIR_R11, ...o });
+}
+
+/** The round 11 reviewer's edge subset (ex, ey). */
+export function evaluateR11Edge(o = {}) {
+  return evaluateR4({ apps: APPS_R11_EDGE, dir: DIR_R11_EDGE, ...o });
+}
+
+/** The round 11 blind set (tw, pl, fw). */
+export function evaluateBlind11(o = {}) {
+  return evaluateR4({ apps: APPS_BLIND11, dir: DIR_BLIND11, ...o });
 }
