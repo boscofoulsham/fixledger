@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from './ledger.js';
+import { closedRule } from './tables.js';
 
 export const SKILL_REL = '.claude/skills/fixledger/SKILL.md';
 export const AGENTS_REL = 'AGENTS.md';
@@ -30,16 +31,13 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
       it like a chat (below): one line per request, answers split in two, the respondent's wording kept. When every cell is
       one request, a .csv or .tsv file, or \`--csv\`, with the column(s) that hold requests named by you:
       \`fixledger add form.csv --column "What went wrong?" --column "What should we add?"\`. Optional
-      \`--status-column "Status"\`: a row whose status cell is, as a WHOLE cell, Done, Closed, Fixed, Resolved, Completed, Won't fix
-      or Duplicate (capitals, curly or straight apostrophes, the marks . ! : ; , ( ) [ ] and a trailing date or version do not matter;
-      "wontfix" counts) is noted "closed in tracker (<status>)" and not added; any other status text ("Done - not for me",
-      "Resolved?") leaves the row an item, flagged with that text, because a status that is not plainly closed never closes a row. Nothing is guessed: if you do
+      \`--status-column "Status"\`: a row whose status cell is ${closedRule()} Such a closed row is noted "closed in tracker (<status>)" and not added. Nothing is guessed: if you do
       not know which column holds requests, run \`add --dry-run\` without \`--column\` to see the headers, or ask the user. Each
       non-empty cell is one item, an empty cell is skipped with a trace and a cell with line breaks is one item.
    Anything else (a chat export, an email, a TestFlight or App Store Connect copy, a Slack thread, a voice-note transcript, a
    form export with compound answers, a message from the user in conversation) is for you to convert into form (a). How to convert:
    - One request per line. If a message asks for two things, write two lines. Split on "and", "also", "plus" and sentence
-     boundaries when each part could be done or checked on its own; keep one line when the parts are one request.
+     boundaries when each part could be done or checked on its own, but not a question and its own qualification; keep one line when the parts are one request.
    - Keep the tester's own wording. Cut only what is not the request: the greeting, the thanks, the sign-off, "I love the app
      but", time stamps, names, e-mail addresses, device and version lines, "Sent from my iPhone". Do not rewrite a complaint as a
      feature, correct the grammar, or add detail the tester did not give. If you need the context (a version, a device) to
@@ -53,7 +51,10 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
      check verifies an item. A tester who says something still fails IS a request: add the line.
    - A reply that points at another message ("+1 to 2", "same here") is a line of its own: write what it points at in plain
      words ("The share sheet should remember the last app", from the message it refers to), keeping the second tester's +1 as a
-     separate line so the count of people who asked is not lost. Drop "(edited)", "2 replies", reactions and similar labels.
+     separate line so the count of people who asked is not lost: an identical line in one paste is one item raised once per line. Drop "(edited)", "2 replies", reactions and similar labels.
+   - A forwarded message is feedback: keep its requests (the forwarder's header lines are metadata, the forwarded words are the
+     tester's). A tester who agrees to a change the founder proposed ("an undo would be fine") makes that change part of their
+     line ("Add an undo for deleting an entry"); the founder's proposal alone is not a request.
    - Several people in one paste: one line per request, no names. A request with no clear ask ("hmm, the map") is a line
      only if the tester plainly meant something; if you cannot tell, ask the user before adding it.
    - Never invent a request, merge two testers' different requests into one, or drop a line you do not understand: ask.

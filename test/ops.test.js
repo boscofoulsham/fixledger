@@ -102,7 +102,7 @@ describe('add / re-raise', () => {
     const out = add(d, '- Fix the footer overlap\n* Fix the footer overlap');
     assert.deepEqual(out.map((o) => o.action), ['added', 'merged']);
     assert.equal(d.items.length, 1);
-    assert.equal(d.items[0].raised, 1);
+    assert.equal(d.items[0].raised, 2, 'an identical line in the same paste is another raise (a second tester\'s +1)');
     // different punctuation is a different sentence: both are kept, the second as a candidate
     const e = ledger();
     assert.deepEqual(add(e, '- Fix the footer overlap\n- fix the footer overlap.').map((o) => o.action), ['added', 'needs-triage']);

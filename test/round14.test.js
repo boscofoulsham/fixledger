@@ -59,9 +59,8 @@ describe('H3: the status cell rule, and it fails closed', () => {
     assert.equal(startsClosed('Resolved?'), true);
   });
   test('the guide and the README name the rule', () => {
-    assert.match(RULES, /curly or straight apostrophes/);
-    assert.match(RULES, /"Resolved\?"/);
-    assert.match(fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8'), /curly or straight apostrophes and quotes/);
+    assert.match(RULES, /quote marks and apostrophes of any kind/);
+    assert.match(fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8'), /quote marks and apostrophes of any kind/);
   });
 });
 
@@ -164,7 +163,7 @@ describe('H4: the guide workflow (verify, add, implement, claim, verify) cannot 
     assert.equal(it.status, 'verified');
     assert.ok(!it.suspect);
   });
-  test('a failing check confirms the report and clears the marker', async () => {
+  test('a failing check confirms the report and the marker stays', async () => {
     const { dir, run } = await setup();
     await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- Save button does nothing\n- Other\n' });
     await run('check', 'FB-001', '--cmd', 'false', '--force');
@@ -172,7 +171,7 @@ describe('H4: the guide workflow (verify, add, implement, claim, verify) cannot 
     await run('verify', '--build', 'b2');
     const it = await item(dir);
     assert.equal(it.status, 'failing');
-    assert.ok(!it.suspect && !it.reported);
+    assert.ok(it.suspect && !it.reported);
   });
   test('the guide says what to do', () => {
     assert.match(RULES, /Do not claim it\s+and verify with the same check/);

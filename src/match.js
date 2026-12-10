@@ -422,6 +422,12 @@ export function buildWeights(texts) {
 
 const PREPOSITION_PAIRS = new Set(['on', 'off', 'in', 'out', 'up', 'down', 'over', 'under', 'above', 'below', 'after', 'before']);
 
+/** The word as the person typed it, for a stem ("mobil" is "mobile"): labels show words, not stems. @param {string} s @param {...{words: string[]}} profiles */
+function plain(s, ...profiles) {
+  for (const P of profiles) for (const w of P.words) if (w === s || stem(w) === s) return w;
+  return s;
+}
+
 /** Do the two profiles have opposite words? @returns {string|null} */
 function oppositeWords(A, B) {
   for (const [x, y] of ANTONYMS) {
@@ -429,15 +435,15 @@ function oppositeWords(A, B) {
     const ay = A.raw.includes(y);
     const bx = B.raw.includes(x);
     const by = B.raw.includes(y);
-    if ((ax && !ay && by && !bx) || (ay && !ax && bx && !by)) return `${x}/${y}`;
+    if ((ax && !ay && by && !bx) || (ay && !ax && bx && !by)) return `${plain(x, A, B)}/${plain(y, A, B)}`;
     // "too big" + "smaller" on one side still opposes "bigger" on the other (not for prepositions)
-    if (!PREPOSITION_PAIRS.has(x) && ((ay && !by && bx) || (ax && !bx && by))) return `${x}/${y}`;
+    if (!PREPOSITION_PAIRS.has(x) && ((ay && !by && bx) || (ax && !bx && by))) return `${plain(x, A, B)}/${plain(y, A, B)}`;
   }
   // Any un-/de-/in- prefixed word against its base ("pin"/"unpin", "select"/"deselect") is an opposite.
   const prefixed = (X, Y) => {
     for (const t of X.raw) {
       const m = /^(un|de|in)(\p{L}{4,})$/u.exec(t);
-      if (m && !X.raw.includes(m[2]) && Y.raw.includes(m[2])) return `${m[2]}/${t}`;
+      if (m && !X.raw.includes(m[2]) && Y.raw.includes(m[2])) return `${plain(m[2], X, Y)}/${plain(t, X, Y)}`;
     }
     return null;
   };
@@ -537,7 +543,7 @@ export function compare(textA, textB, opts = {}) {
     }
     if (best) {
       usedB.add(best);
-      if (bestScore < 1) fuzzy.push(`${t}/${best}`);
+      if (bestScore < 1) fuzzy.push(`${plain(t, A, B)}/${plain(best, A, B)}`);
       shared += 1;
       aMatched += 1;
       sharedWeight += Math.max(w(t), w(best)) * bestScore;
@@ -689,6 +695,9 @@ export class CandidateIndex {
   }
 }
 
+/** Scope words are labelled elsewhere; sharing one is no evidence that two requests are the same. */
+const NOT_EVIDENCE = new Set(['only', 'also', 'again', 'still', 'just']);
+
 /**
  * Rank existing items as candidates for `text`.
  * Each item may carry `aliases` (earlier phrasings of the same request); the best phrasing counts.
@@ -719,8 +728,9 @@ export function rankCandidates(text, items, opts = {}) {
     /** @type {string[]} */
     const shared = [];
     if (index && score < min + 0.1) {
+      const profiles = [normalise(text), normalise(item.text), ...(item.aliases ?? []).map((a) => normalise(a))];
       const theirs = new Set([item.text, ...(item.aliases ?? [])].flatMap((ph) => [...normalise(ph).set]));
-      for (const t of mine) if (theirs.has(t) && !WEAK.has(t) && !FILLER.has(t) && t.length >= 4 && !/^\d/.test(t) && !(t in PLATFORM) && (opts.strictIds?.has(item.id) ? (opts.strictDf?.(t) ?? 99) <= 2 : index.df(t) <= dfMax)) shared.push(t);
+      for (const t of mine) if (theirs.has(t) && !WEAK.has(t) && !FILLER.has(t) && t.length >= 4 && !/^\d/.test(t) && !(t in PLATFORM) && !NOT_EVIDENCE.has(t) && (opts.strictIds?.has(item.id) ? (opts.strictDf?.(t) ?? 99) <= 2 : index.df(t) <= dfMax)) shared.push(plain(t, ...profiles));
       if (shared.length && score < min + 0.02 * shared.length) score = Math.round((min + 0.02 * Math.min(shared.length, 5)) * 1000) / 1000;
     }
     if (score >= min) out.push({ item, score, auto: best.c.auto, blockers: best.c.blockers, via: best.phrasing, shared });

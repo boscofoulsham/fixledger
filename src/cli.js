@@ -15,7 +15,7 @@ import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, n
 import { AUTO_THRESHOLD, TRIAGE_THRESHOLD } from './match.js';
 import { addItems, ciFailures, claim, confirmItem, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, selectItems, reraiseNote, snap, removeCheck, removeItems, reopen, setCheck, splitItem, supersede, verify, withdraw, wontfix } from './ops.js';
 import { parseList, parseTable } from './parser.js';
-import { maskEmails } from './tables.js';
+import { closedRule, maskEmails } from './tables.js';
 import { renderLedgerMd, reportJson, reportText, statusText } from './render.js';
 import { STATUSES } from './status.js';
 import { UserError, colourEnabled, makePaint, nowIso, ordinal, plural, truncate } from './util.js';
@@ -84,12 +84,13 @@ Adds feedback to the ledger. It reads exactly two forms of input.
    no chat, email, quote or confirmation parsing: turn messy feedback (chats, emails, TestFlight, forms) into this list
    first, one request per line, in the tester's own words. The instructions from "fixledger init --agent" tell your coding
    agent how. A line that looks like a pasted chat or email is still added, with one warning.
-2. A table: a .csv or .tsv file, or any input with --csv. Name the column(s) that hold requests with --column "<header>"
-   (repeatable). Nothing is guessed. Each non-empty cell is an item; an empty cell is skipped with a trace; a cell with line
-   breaks is one item. With --status-column "<header>" a row whose status is, as a WHOLE cell, Done, Closed, Fixed, Resolved,
-   Completed, Won't fix or Duplicate (capitals, punctuation and a trailing date do not matter) is not added: it is noted as
-   "closed in tracker (<status>)" on the item it matches. Any other status text (Done - not for me) leaves the row an item,
-   flagged with that text.
+2. A table, ONLY when each cell is already one request (a tracker export with one title per row): a .csv or .tsv file, or any
+   input with --csv. Name the column(s) that hold requests with --column "<header>" (repeatable). Nothing is guessed. Each
+   non-empty cell is an item; an empty cell is skipped with a trace; a cell with line breaks is one item. A form or
+   spreadsheet whose answers can hold several requests ("The PDF cuts the last line. Also the cover page has the wrong
+   date") must be converted to a plain list first, one request per line: the instructions from "fixledger init --agent"
+   tell your coding agent how. With --status-column "<header>" a row whose status cell is ${closedRule()} is not added: it is noted as
+   "closed in tracker (<status>)" on the item it matches.
 
 Each new item is compared with the existing items in two tiers:
   - the same sentence is recorded as "re-raised": the same characters after trimming the line and a leading list marker,
@@ -396,12 +397,19 @@ export async function main(argv, ioIn = {}) {
   const paint = makePaint(colourEnabled(io.stdout, io.env));
   // pasted text is shown as text: a control character (an escape sequence that sets the terminal title or clears the screen) is shown as U+FFFD; only our own colour codes pass
   // eslint-disable-next-line no-control-regex
-  const safe = (s) => String(s).replace(/\u001b(?!\[[0-9;]*m)|[\u0000-\u0008\u000b-\u001a\u001c-\u001f\u007f-\u009f]/g, '\ufffd');
+  const safe = (s) => String(s).replace(/\r\n?/g, '\u21b5').replace(/\u001b(?!\[[0-9;]*m)|[\u0000-\u0008\u000b-\u001a\u001c-\u001f\u007f-\u009f]/g, '\ufffd');
   const out = (s = '') => io.stdout.write(`${safe(maskEmails(s))}\n`);
   const err = (s = '') => io.stderr.write(`${safe(maskEmails(s))}\n`);
   const ctx = { io, paint, out, err };
   try {
-    const [first, ...rest] = argv;
+    // -C/--dir is a global option: accepted before the command as well as after it
+    let args = argv;
+    const lead = [];
+    while (args.length && /^(?:-C|--dir)(?:=.*)?$|^-C.+/.test(args[0])) {
+      if (/^-C.+/.test(args[0]) || args[0].includes('=')) { lead.push(args[0]); args = args.slice(1); } else { lead.push(args[0], ...(args[1] === undefined ? [] : [args[1]])); args = args.slice(2); }
+    }
+    const [first, ...restArgs] = args;
+    const rest = first !== undefined && COMMANDS[first] ? [...restArgs, ...lead] : restArgs;
     if (first === undefined || first === '-h' || first === '--help' || first === 'help') {
       if (first === 'help' && rest[0] && HELP[rest[0]]) out(HELP[rest[0]]);
       else out(TOP_HELP);
@@ -576,7 +584,7 @@ async function cmdAdd(args, ctx) {
   const counts = { added: 0, 're-raised': 0, 'needs-triage': 0, merged: 0, 'already-imported': 0 };
   for (const o of outcomes) counts[o.action] += 1;
   if (values.json) {
-    ctx.out(JSON.stringify({ dryRun: dry, source, autoThreshold: threshold, outcomes, skipped: parsed.skipped, closedInTracker: result.confirmed ?? [], counts, duplicateOf, ...(parsed.warning ? { warning: parsed.warning } : {}) }, null, 2));
+    ctx.out(JSON.stringify({ dryRun: dry, source, autoThreshold: threshold, outcomes, headings: parsed.headings, skipped: parsed.skipped, closedInTracker: result.confirmed ?? [], counts, duplicateOf, ...(parsed.warning ? { warning: parsed.warning } : {}) }, null, 2));
     return nothing && !duplicateOf ? 2 : 0;
   }
   if (duplicateOf) {
@@ -604,6 +612,8 @@ async function cmdAdd(args, ctx) {
       ctx.out(ctx.paint('grey', `      "${truncate(p.text, 70)}" matches "${truncate(o.matchedText ?? '', 70)}" (score ${o.score})`));
     } else ctx.out(`  = ${o.message}: ${truncate(p.text, 70)}`);
   });
+  // every line that was read is shown: a heading is not an item, so it is listed here (and one with nothing under it may be a request typed as a heading)
+  for (const h of parsed.headings) ctx.out(ctx.paint('grey', `  heading line ${h.line}: ${truncate(h.text, 70)}${h.items === 0 ? ' (no items under it: if it is a request, write it as a line without "##")' : ''}`));
   const parts = [`${counts.added + counts['needs-triage']} ${dry ? 'to add' : 'added'}`, `${counts['re-raised']} re-raised`];
   const unsureN = outcomes.filter((o) => o.unsure).length;
   const likelyN = outcomes.filter((o) => o.likely).length;
@@ -692,7 +702,7 @@ async function cmdTriage(args, ctx) {
   }
   if (values.format === 'compact') {
     ctx.out(ctx.paint('bold', `${plural(pending.length, 'item')} to triage. Write one decision per line to a file, then: fixledger triage --decide <file>`));
-    ctx.out(ctx.paint('grey', '  FB-031 link FB-007 | FB-031 new | FB-031 remove | FB-031 supersedes FB-010 | FB-031 withdraws FB-010 (one decision per item; lines starting # are ignored; "remove force" for an item with detail lines)'));
+    ctx.out(ctx.paint('grey', '  FB-xxx link FB-yyy | FB-xxx new | FB-xxx remove | FB-xxx supersedes FB-yyy | FB-xxx withdraws FB-yyy (one decision per item; lines starting # are ignored; "remove force" for an item with detail lines)'));
     for (const { item, candidates } of pending) {
       const cands = candidates.map((c) => `${c.id} ${c.score} ${c.status ?? c.target.status}${c.why ? ` [${c.why}]` : ''}`).join('; ');
       const flags = [];

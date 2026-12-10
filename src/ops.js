@@ -234,7 +234,10 @@ export function addItems(doc, parsed, opts) {
     const sameText = inBatch?.auto && !p.unsure ? inBatch : null;
     const sectionClash = sameText ? sectionsDiffer(sameText.item.tags, tags) : false;
     if (sameText && !sectionClash && !splitOff(sameText.item, p.text)) {
-      log(sameText.item, { at: opts.at, event: 'repeated', no: nextNo(sameText.item), ...(tags.length ? { tags } : {}), ...(p.raw ? { raw: p.raw.slice(0, RAW_MAX) } : {}), before: snap(sameText.item), source: opts.source, note: `same line again in the same list (line ${p.line}): ${p.text}`.slice(0, 300) });
+      // one item, but one more raise: an identical line is another person asking (the guide keeps a second tester's "+1" as a line)
+      const snapBefore = snap(sameText.item);
+      sameText.item.raised = (sameText.item.raised ?? 1) + 1;
+      log(sameText.item, { at: opts.at, event: 'repeated', no: nextNo(sameText.item), ...(tags.length ? { tags } : {}), ...(p.raw ? { raw: p.raw.slice(0, RAW_MAX) } : {}), before: snapBefore, source: opts.source, note: `same line again in the same list (line ${p.line}): ${p.text}`.slice(0, 300) });
       out.push({ action: 'merged', id: sameText.item.id, text: p.text, matchedText: sameText.item.text, score: sameText.score, message: `${sameText.item.id} duplicate within this list, merged` });
       continue;
     }
@@ -482,6 +485,7 @@ export function splitItem(doc, idInput, line, at, opts = {}) {
     const pos = item.history.indexOf(ev);
     const later = item.history.slice(pos + 1);
     item.history = item.history.filter((h) => h !== ev);
+    if (ev.event === 'repeated') item.raised = Math.max(1, (item.raised ?? 1) - 1);
     if (ev.event === 're-raised') {
       // Take back exactly what that event added: its raise count (a link brings the linked item's whole count), its
       // aliases and its detail lines; wordings the alias limit pushed out come back.
@@ -805,15 +809,15 @@ export async function verify(doc, opts) {
     // A human raised this item again after it passed (or after it was claimed with a check): the same check passing
     // again proves nothing, because it passed before the user reported it. Only a DIFFERENT check (replaced or added
     // after the report) that passes on a run after a new claim clears it; otherwise the item stays open and marked `*`
-    // until a person runs `check --confirm`. A failing check confirms the report.
+    // until a person runs `check --confirm`. A failing check confirms the report and the marker stays.
     let reportedFail = false;
     if ((item.reported || item.suspect) && res.outcome !== 'skip' && from !== 'wontfix') {
       const wasReported = Boolean(item.reported);
       delete item.reported;
       if (res.outcome === 'fail') {
-        // the check now fails, so it is not too weak: the marker has done its job
-        delete item.suspect;
-        delete item.suspectCheck;
+        // a failing check confirms the report, but the marker stays: only a different check than the one recorded at the
+        // report (suspectCheck) that passes after a new claim clears it, so putting the original check back cannot
+        item.suspect = true;
         if (wasReported) {
           reportedFail = true;
           res.detail = `${res.detail} (confirmed: reported broken and the check fails)`;

@@ -84,20 +84,33 @@ export function readRecords(text, sep) {
   return records;
 }
 
-const CLOSED_WORD = /^(?:closed|done|resolved|fixed|completed?)$|^(?:won'?t|wont) ?(?:fix|do)$|^duplicate$/i;
-const START_WORD = /^(?:closed|done|resolved|fixed|completed?|duplicate|won'?t ?(?:fix|do)|wont ?(?:fix|do))\b/i;
+/** The words that close a row when they are the whole status cell. The regexes below accept exactly these. */
+export const CLOSED_WORDS = ['Done', 'Closed', 'Fixed', 'Resolved', 'Complete', 'Completed', "Won't fix", "Won't do", 'Wontfix', 'Duplicate'];
+const CLOSED_WORD = /^(?:closed|done|resolved|fixed|complete|completed)$|^(?:won'?t|wont) ?(?:fix|do)$|^duplicate$/i;
+const START_WORD = /^(?:closed|done|resolved|fixed|complete|completed|duplicate|won'?t ?(?:fix|do)|wont ?(?:fix|do))\b/i;
+
+/** The rule for a status column, as one sentence fragment: README, the agent instructions and `add --help` all print this text. */
+export function closedRule() {
+  const words = `${CLOSED_WORDS.slice(0, -1).join(', ')} or ${CLOSED_WORDS.at(-1)}`;
+  return `${words}, as the whole cell (capitals, quote marks and apostrophes of any kind, the marks . ! : ; , ( ) [ ], emoji with their skin tones, check marks and a trailing date or version do not matter; a question mark or any other word keeps the row an item, flagged with that text)`;
+}
+
 /** Curly and other apostrophes and quotes become the plain ones, so "Won’t fix" is "Won't fix". @param {string} s */
 const fold = (s) => String(s).replace(/[’‘ʼ´`′]/g, "'").replace(/[“”„]/g, '"');
+// emoji, skin-tone modifiers, joiners, variation selectors and the check marks that are not emoji
+const MARKS = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200d|\ufe0f|[\u2713\u2714\u2705\u2611]/gu;
+/** The cell without emoji and without quote marks around it. @param {string} cell */
+const tidy = (cell) => fold(cell).replace(MARKS, ' ').replace(/\s+/g, ' ').trim().replace(/^["'\s]+|["'\s]+$/g, '');
 /** The status cell starts with a closed word but says more, or is unsure of it ("Done - not for me", "Resolved?"). @param {string} cell */
-export const startsClosed = (cell) => START_WORD.test(fold(cell).trim());
+export const startsClosed = (cell) => START_WORD.test(tidy(cell));
 
 /**
- * Does the WHOLE status cell say closed? Capitals, curly or straight apostrophes and quotes, the marks . ! : ; , ( ) [ ], emoji and
- * a trailing date or version do not count. Anything else does: another word ("Done - not for me", "Closed (still broken on iPad)")
- * or a question mark ("Resolved?"), so a status the tester was unsure of never closes a row. @param {string} cell
+ * Does the WHOLE status cell say closed? See closedRule() for what is ignored. Anything else counts: another word ("Done - not
+ * for me", "Closed (still broken on iPad)") or a question mark ("Resolved?"), so a status the tester was unsure of never closes a
+ * row. @param {string} cell
  */
 export function wholeClosedWord(cell) {
-  let t = fold(cell).trim().replace(/\s*[-–,(]?\s*\(?(?:v?\d+(?:\.\d+)+|\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}|\d{1,2}\s+[A-Za-z]{3,9}\.?(?:\s+\d{2,4})?)\)?\s*$/, '');
-  t = t.replace(/[.!:;,()[\]"]+/g, ' ').replace(/\p{Extended_Pictographic}|️/gu, ' ').replace(/\s+/g, ' ').trim();
+  let t = tidy(cell).replace(/\s*[-–,(]?\s*\(?(?:v?\d+(?:\.\d+)+|\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}|\d{1,2}\s+[A-Za-z]{3,9}\.?(?:\s+\d{2,4})?)\)?\s*$/, '');
+  t = t.replace(/[.!:;,()[\]"]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^'+|'+$/g, '');
   return CLOSED_WORD.test(t);
 }

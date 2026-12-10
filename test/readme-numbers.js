@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { NATURAL, SETS, evaluatePlain } from './eval-plain-lib.js';
+import { closedRule } from '../src/tables.js';
 
 const README = fileURLToPath(new URL('../README.md', import.meta.url));
 
@@ -53,6 +54,7 @@ export function renderNotes() {
 const BLOCKS = [
   ['tables', () => `Measured by the current code on plain lists, one request per line (the labelled lists of earlier review rounds with the chat, e-mail and form text taken out, the tester's wording kept). Triage decisions are made by a script that links when the right item is a candidate and otherwise marks the item new, as a careful agent would:\n\n${renderTables()}`],
   ['notes', renderNotes],
+  ['closed', () => `A row whose status cell is ${closedRule()}.`],
 ];
 
 const re = (name) => new RegExp(`(<!-- generated:${name} -->\\n)[\\s\\S]*?(<!-- /generated:${name} -->)`);

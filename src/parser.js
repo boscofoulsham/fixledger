@@ -76,7 +76,7 @@ function maskAll(o) {
 /**
  * Parse a plain list.
  * @param {string} input
- * @returns {{items: ParsedItem[], skipped: SkippedLine[], headings: {line: number, text: string}[], lineCount: number, warning?: string}}
+ * @returns {{items: ParsedItem[], skipped: SkippedLine[], headings: {line: number, text: string, items: number}[], lineCount: number, warning?: string}}
  */
 export function parseList(input) {
   const lines = String(input).replace(/^﻿/, '').split(/\r\n|\r|\n/);
@@ -85,7 +85,7 @@ export function parseList(input) {
   /** @type {SkippedLine[]} */
   const skipped = [];
   const headingList = [];
-  /** @type {{level: number, slug: string}[]} */
+  /** @type {{level: number, slug: string, heading: any}[]} */
   let stack = [];
   let lineCount = 0;
   let pasted = 0;
@@ -98,21 +98,23 @@ export function parseList(input) {
     if (h) {
       // addresses are masked before the title becomes a tag, so the tag cannot carry one
       const title = maskEmails(clean(h[2]));
-      headingList.push({ line: n, text: typed });
+      const heading = { line: n, text: typed, items: 0 };
+      headingList.push(heading);
       stack = stack.filter((x) => x.level < h[1].length);
       const slug = slugTag(title);
-      if (slug) stack.push({ level: h[1].length, slug });
+      stack.push({ level: h[1].length, slug, heading });
       return;
     }
     if (looksPasted(typed)) pasted += 1;
     let rest = typed.replace(MARKER, '');
     rest = rest.replace(CHECKBOX, '');
     const text = clean(rest);
-    if (!/[\p{L}\p{N}]/u.test(text)) {
-      skipped.push({ line: n, text: typed, raw: typed, reason: 'no text (a separator or an empty marker)' });
+    if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(text)) {
+      skipped.push({ line: n, text: typed, raw: typed, reason: 'no text (punctuation only, or an empty marker)' });
       return;
     }
-    const item = { text, detail: [], tags: stack.map((x) => x.slug), checked: null, line: n };
+    for (const x of stack) x.heading.items += 1;
+    const item = { text, detail: [], tags: stack.map((x) => x.slug).filter(Boolean), checked: null, line: n };
     if (typed !== text) item.raw = typed;
     items.push(item);
   });
@@ -154,7 +156,7 @@ export function parseTable(input, opts) {
     if (at.length === 0) throw new UserError(`no column "${maskEmails(name)}" in the header row (${flag}). The columns are: ${headers.map((c) => `"${maskEmails(c)}"`).join(', ')}`);
     return at;
   };
-  if (opts.columns.length === 0) throw new UserError(`a table needs --column "<header>" for each column that holds requests. The columns are: ${headers.map((c) => `"${maskEmails(c)}"`).join(', ')}`);
+  if (opts.columns.length === 0) throw new UserError(`a table needs --column "<header>" for each column that holds requests, and only when each cell is one request: a form whose answers can hold several requests is converted to a plain list first, one request per line (the agent instructions that "fixledger init --agent" writes say how). The columns are: ${headers.map((c) => `"${maskEmails(c)}"`).join(', ')}`);
   const cols = opts.columns.flatMap((c) => need(c, '--column'));
   const statusAt = opts.statusColumn ? need(opts.statusColumn, '--status-column')[0] : -1;
   const lineSkip = (rec, reason, extra = {}) => skipped.push({ line: rec.line, text: rec.raw.split('\n')[0], raw: rec.raw, reason, ...extra });

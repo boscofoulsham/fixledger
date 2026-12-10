@@ -114,7 +114,7 @@ describe('M2: a verified item the user reports broken is "regressed (reported)"'
     const report = json(await cli(['report', '--json'], { cwd: dir }));
     assert.deepEqual(report.builds.at(-1).newlyRegressed, ['FB-001']);
     assert.equal((await items(dir))[0].status, 'regressed');
-    assert.equal((await items(dir))[0].suspect, undefined);
+    assert.equal((await items(dir))[0].suspect, true, 'a failing check confirms the report; the marker stays until a different check passes');
   });
   test('the re-raise message does not blame the check', async () => {
     const dir = await run('<input step="1">\n');
