@@ -8,7 +8,10 @@ import { RULES, SKILL_MD } from '../src/agent.js';
 import { compare, identityKey } from '../src/match.js';
 import { emptyLedger } from '../src/ledger.js';
 import { addItems } from '../src/ops.js';
-import { parseFeedback, problemSignal } from '../src/parser.js';
+import { parseFeedback as parseRaw, problemSignal } from '../src/parser.js';
+import { csvAware } from './helpers.js';
+import { maskEmails } from '../src/tables.js';
+const parseFeedback = csvAware(parseRaw);
 import { APPS_BLIND7, APPS_BLIND, APPS_R4, APPS_R5, APPS_R6, APPS_R7, DIR_BLIND7, DIR_BLIND, DIR_R5, DIR_R6, DIR_R7, evaluateBlind7, evaluateR7, readR4 } from './eval-r4-lib.js';
 import { decodeInput } from '../src/cli.js';
 import { BIN, cli, project } from './helpers.js';
@@ -321,7 +324,7 @@ describe('every input line leaves a trace in the ledger (property over all fixtu
             if (!t) continue;
             lines += 1;
             const core = t.replace(/^(?:[-*•–—]|\d{1,3}[.)]|[a-z]{1,4}[.)])\s+/i, '').replace(/^\[[ xX✓✔]\]\s+/, '').replace(/\s+/g, ' ').trim();
-            if (hay.includes(t.replace(/\s+/g, ' ')) || hay.includes(core)) traces += 1;
+            if (hay.includes(maskEmails(t).replace(/\s+/g, ' ')) || hay.includes(maskEmails(core))) traces += 1;
             else missing.push(`${app}${b}: ${t}`);
           }
         }
@@ -356,7 +359,7 @@ describe('M1: fail-closed junk handling', () => {
   test('a CSV header row is skipped, and the rows give the answer column', () => {
     const p = parseFeedback('Timestamp,Your name,Which screen?,What is wrong or what would you like?,How annoying (1-5)\n2026/12/09 8:02 PM,Dana,Classes,Booking slots show in the wrong time zone,4\n');
     assert.ok(p.skipped.some((k) => /table header/.test(k.reason)));
-    assert.deepEqual(p.items.map((i) => i.text), ['Booking slots show in the wrong time zone', 'Classes']);
+    assert.deepEqual(p.items.map((i) => i.text).sort(), ['Booking slots show in the wrong time zone', 'Classes', 'Dana']);
   });
   test('--owner: chat lines sent by the list owner are skipped, with a reason', async () => {
     const dir = await project();
@@ -422,6 +425,8 @@ describe('LOW items', () => {
   });
   test('L3: a form export without a Summary column still gives the answer column as the item text', () => {
     const p = parseFeedback('Date,Name,Screen,Problem or request\n2026/12/09,Dana,Classes,Booking slots show in the wrong time zone\n2026/12/09,Lee,Waitlist,The waitlist toggle does nothing\n');
-    assert.deepEqual(p.items.map((i) => i.text), ['Booking slots show in the wrong time zone', 'The waitlist toggle does nothing']);
+    const requests = p.items.map((i) => i.text).filter((t) => /zone|toggle/.test(t));
+    assert.deepEqual(requests, ['Booking slots show in the wrong time zone', 'The waitlist toggle does nothing']);
+    assert.ok(p.items.filter((i) => /^(?:Classes|Waitlist)$/.test(i.text)).every((i) => i.unsure), 'round 12: name and screen cells are items, flagged, never hidden');
   });
 });

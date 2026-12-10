@@ -9,11 +9,13 @@ import { emptyLedger } from '../src/ledger.js';
 import * as ops from '../src/ops.js';
 import * as parser from '../src/parser.js';
 import { APPS_BLIND8, APPS_R8, DIR_BLIND8, DIR_R8, evaluateBlind8, evaluateR8, readR4 } from './eval-r4-lib.js';
-import { cli, project } from './helpers.js';
+import { cli, csvAware, project } from './helpers.js';
+import { maskEmails } from '../src/tables.js';
 
 // namespace imports, so that on an older build a missing export fails the one test that needs it
 const { addItems, linkItems, removeItems, snap, splitItem, supersede, withdraw, wontfix, claim, reopen, confirmNew } = ops;
-const { SKIP_CLASSES, chatFlag, closerRest, noiseReason, complaintShape, gate, headerName, parseFeedback, skipClass } = parser;
+const { SKIP_CLASSES, chatFlag, closerRest, noiseReason, complaintShape, gate, headerName, skipClass } = parser;
+const parseFeedback = csvAware(parser.parseFeedback);
 
 const json = (r) => JSON.parse(r.out);
 const items = async (dir) => json(await cli(['list', '--json'], { cwd: dir }));
@@ -502,8 +504,8 @@ describe('LOW: titles, Linear, the line as typed, long lines, the lingering mark
   });
   test('L3: a repeat decided by link, and an item removed, are still findable as typed', async () => {
     const dir = await project();
-    await cli(['add', '-'], { cwd: dir, input: 'ID,Team,Title,Description,Status,Priority,Assignee,Created\nKB-12,Kiln,Firing schedule is wrong on Mondays,,Open,High,Ana Brook,2026-11-20\n' });
-    await cli(['add', '-'], { cwd: dir, input: '[00:01:02] And the kiln chart axis is cut off\n> Cheers, Sam\nKB-13,Kiln,Firing schedule is wrong on Monday,,Open,High,Ana Brook,2026-11-21\n' });
+    await cli(['add', '-', '--csv'], { cwd: dir, input: 'ID,Team,Title,Description,Status,Priority,Assignee,Created\nKB-12,Kiln,Firing schedule is wrong on Mondays,,Open,High,Ana Brook,2026-11-20\n' });
+    await cli(['add', '-', '--csv'], { cwd: dir, input: '[00:01:02] And the kiln chart axis is cut off\n> Cheers, Sam\nKB-13,Kiln,Firing schedule is wrong on Monday,,Open,High,Ana Brook,2026-11-21\n' });
     const l = await cli(['link', 'FB-004', 'FB-001', '--force'], { cwd: dir });
     assert.equal(l.code, 0, l.out + l.err);
     await cli(['remove', 'FB-003', '--reason', 'junk'], { cwd: dir });
@@ -580,7 +582,7 @@ describe('the review-8 lists and the round 8 blind set', () => {
             const t = raw.trim();
             if (!t) continue;
             const core = t.replace(/^(?:[-*•–—]|\d{1,3}[.)]|[a-z]{1,4}[.)])\s+/i, '').replace(/^\[[ xX✓✔]\]\s+/, '').trim();
-            assert.ok(hay.includes(esc(t)) || hay.includes(esc(core)), `${app}${b}: ${t} is not in the ledger as typed`);
+            assert.ok(hay.includes(esc(maskEmails(t))) || hay.includes(esc(maskEmails(core))), `${app}${b}: ${t} is not in the ledger as typed`);
           }
         }
       }

@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { RULES } from '../src/agent.js';
 import { SCREENSWEEP_CHECK_IDS, runCheck } from '../src/checks.js';
 import { compare } from '../src/match.js';
-import { isExactConfirmation, parseFeedback } from '../src/parser.js';
+import { isExactConfirmation, parseFeedback as parseRaw } from '../src/parser.js';
+import { csvAware } from './helpers.js';
+const parseFeedback = csvAware(parseRaw);
 import { APPS, APPS_R3 } from './eval-r2-lib.js';
 import { APPS_R4, evaluateR4, listCheck, readR4 } from './eval-r4-lib.js';
 import { cli, project, tmpDir, write } from './helpers.js';
@@ -371,7 +373,7 @@ describe('M1: chat formats', () => {
     await cli(['add', '-', '--source', 'b1'], { cwd: dir, input: '- Week starts on Monday now\n- other request\n' });
     const r = await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- fresh request one\n- fresh request two\n- fresh request three\n> - Week starts on Monday now\n- fresh four\n' });
     assert.doesNotMatch(r.out, /FB-001 re-raised/);
-    assert.match(r.out, /is this a request/);
+    assert.match(r.out, /quoted email text, the same as FB-001: skipped/);
   });
   test('a chat header must be a name and a time: other lines with a time are items', () => {
     assert.equal(kind('Timer 5:00'), 'flagged'); // no request or problem in it: flagged since round 7

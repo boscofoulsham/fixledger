@@ -104,6 +104,7 @@ Use --reimport to import an identical paste anyway.
   --threshold <0.75-1>  kept for old scripts: automatic merging is exact identity only, so it changes nothing
                       (default ${AUTO_THRESHOLD}, or matchThreshold in .fixledger/config.json)
   --reimport          import a paste even though a byte-identical one was imported today
+  --csv               read the input as a CSV table (a .csv or .tsv file is read as one without it)
   --owner <name>      the list owner's name (or "owner" in config.json): chat lines sent by them are not requests
   --dry-run           show the parse and the matches, write nothing
   --json              machine-readable output
@@ -509,6 +510,7 @@ async function cmdAdd(args, ctx) {
     tag: { type: 'string', multiple: true },
     threshold: { type: 'string' },
     reimport: { type: 'boolean' },
+    csv: { type: 'boolean' },
     owner: { type: 'string' },
     'dry-run': { type: 'boolean' },
     json: { type: 'boolean' },
@@ -531,7 +533,8 @@ async function cmdAdd(args, ctx) {
   }
   const threshold = values.threshold !== undefined ? parseNumber('threshold', values.threshold, { min: AUTO_THRESHOLD, max: 1 }) : Math.max(config.matchThreshold ?? AUTO_THRESHOLD, AUTO_THRESHOLD);
   const owner = (values.owner ?? config.owner)?.toString().trim() || undefined;
-  const parsed = parseFeedback(text, { owner });
+  const asTable = Boolean(values.csv) || (Boolean(file) && file !== '-' && /\.(?:csv|tsv)$/i.test(file));
+  const parsed = parseFeedback(text, { owner, csv: asTable });
   const where = file && file !== '-' ? file : 'the input';
   if (parsed.lineCount === 0) throw new UserError(`no feedback items found in ${where}`);
   // Nothing became an item: the import is still written (every skipped line, as typed, is in the import record) and the exit is 2.
@@ -540,7 +543,7 @@ async function cmdAdd(args, ctx) {
   const dry = Boolean(values['dry-run']);
   const explicit = values.source?.trim();
   let source = explicit || defaultSource;
-  const confirmedLines = parsed.skipped.filter((x) => x.confirmed).map((x) => ({ line: x.line, text: x.subject ?? x.text, raw: x.raw, ...(/^closed row/.test(x.reason) ? { closed: true } : {}) }));
+  const confirmedLines = parsed.skipped.filter((x) => x.confirmed).map((x) => ({ line: x.line, text: x.subject ?? x.text, raw: x.raw, ...(/^closed row/.test(x.reason) ? { closed: true, status: x.closedValue } : {}) }));
   const opts = { source, at, autoThreshold: threshold, triageThreshold: TRIAGE_THRESHOLD, dryRun: dry, extraTags: values.tag, reimport: Boolean(values.reimport), rawText: text, confirmed: confirmedLines, trace: { lineCount: parsed.lineCount, skipped: parsed.skipped, headings: parsed.headings } };
 
   const run = (doc) => {
@@ -594,7 +597,7 @@ async function cmdAdd(args, ctx) {
   if (gatedN) parts.push(`${gatedN} kept because ${gatedN === 1 ? 'it says' : 'they say'} something (a title, heading, sign-off, confirmation or the owner's line with a problem or a request in it)`);
   if (counts.merged) parts.push(`${counts.merged} merged within the list`);
   const confirmedAll = [
-    ...(result.confirmed ?? []).map((c) => ({ text: c.text, line: c.line, match: c.match, closed: c.closed })),
+    ...(result.confirmed ?? []).map((c) => ({ text: c.text, line: c.line, match: c.match, closed: c.closed, status: c.status })),
     ...outcomes.filter((o) => o.action === 'confirmed').map((o) => ({ text: o.text, line: undefined, match: { id: o.id, status: o.status } })),
   ];
   const skippedN = parsed.skipped.length + counts.confirmed + counts['quoted-skipped'];
@@ -602,8 +605,9 @@ async function cmdAdd(args, ctx) {
   // What was left out is listed, so a request that was mistaken for chatter can be seen and added by hand.
   for (const c of confirmedAll) {
     const where = c.match ? `${c.match.id}, ${c.match.status}, status unchanged` : 'matches no item';
-    ctx.out(ctx.paint('grey', `  ${c.closed ? 'closed row (not an item; the tracker marks it closed' : 'confirmed working (not an item'}; ${where}): "${truncate(c.text, 70)}"`));
+    ctx.out(ctx.paint('grey', `  ${c.closed ? `closed in tracker${c.status ? ` (${truncate(c.status, 40)})` : ''} (not an item; the tracker marks it closed, nobody confirmed it` : 'confirmed working (not an item'}; ${where}): "${truncate(c.text, 70)}"`));
   }
+  if (parsed.hint) ctx.out(ctx.paint('yellow', `Hint: ${parsed.hint}.`));
   for (const k of parsed.skipped.filter((x) => !x.confirmed)) ctx.out(ctx.paint('grey', `  skipped line ${k.line} (${k.reason}): ${truncate(k.text, 70)}`));
   if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage --format compact" and decide each "?" item before working on any of them.'));
   if (nothing) throw new UserError(`no feedback items found in ${where}: all ${plural(parsed.lineCount, 'line')} were skipped (greetings, headings, separators, sign-offs, chat metadata${parsed.skipped.some((k) => /list owner/.test(k.reason)) ? ", the list owner's acknowledgements" : ''}); they are listed above${dry ? '' : ' and written, as typed, to the import record (LEDGER.md, "Lines that did not become items")'}. If one of them is a request, add it again as its own line.`);

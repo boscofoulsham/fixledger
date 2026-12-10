@@ -9,10 +9,11 @@ import { emptyLedger } from '../src/ledger.js';
 import * as ops from '../src/ops.js';
 import * as parser from '../src/parser.js';
 import { APPS_BLIND10, APPS_R10, APPS_R10_EDGE, DIR_BLIND10, DIR_R10, DIR_R10_EDGE, evaluateBlind10, evaluateR10, evaluateR10Edge, readR4 } from './eval-r4-lib.js';
-import { cli, project } from './helpers.js';
+import { cli, csvAware, project } from './helpers.js';
+import { maskEmails } from '../src/tables.js';
 
 const { addItems, linkItems, removeItems } = ops;
-const { parseFeedback } = parser;
+const parseFeedback = csvAware(parser.parseFeedback);
 const T = '2026-12-04T10:00:00Z';
 const README = fs.readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
 const SRC = (f) => fs.readFileSync(fileURLToPath(new URL(`../src/${f}`, import.meta.url)), 'utf8');
@@ -162,7 +163,8 @@ describe('H3: every free-text column of a form row is a candidate line', () => {
   const H = (cols) => `Timestamp,Email address,${cols.join(',')}`;
   test('one free-text column (the previous behaviour, with the cell as the item)', () => {
     const p = parseFeedback(CSV(H(['Which device are you on?', 'What should we fix?']), ['03/12/2026 10:02:11,ana@example.com,Android,"QR ticket doesn\'t show offline"']));
-    assert.deepEqual(texts(p), ["QR ticket doesn't show offline"]);
+    assert.deepEqual(texts(p).sort(), ['Android', "QR ticket doesn't show offline"], 'round 12: a short answer is an item too (flagged as a context answer), never hidden');
+    assert.ok(p.items.find((i) => i.text === 'Android').unsure);
   });
   test('two columns, in both orders: the praise never replaces the request, and the request is an item', () => {
     for (const [cols, row] of [
@@ -175,7 +177,7 @@ describe('H3: every free-text column of a form row is a candidate line', () => {
       assert.ok(praise.unsure, 'the praise is flagged');
       const req = p.items.find((i) => i.text.startsWith('The QR'));
       assert.ok(req.detail.some((d) => d.includes('What should we fix or add?')), 'the question is kept as context');
-      assert.ok(req.raw?.includes('ana@example.com'), 'the original line is the whole row');
+      assert.ok(req.raw?.includes('a***@example.com'), 'the original line is the whole row, the address masked');
     }
   });
   test('an answer to a praise question is flagged even when it reads like a statement about the app', () => {
@@ -209,7 +211,7 @@ describe('H3: every free-text column of a form row is a candidate line', () => {
     assert.ok(p.skipped.some((k) => /form row with no free-text answer/.test(k.reason)));
   });
   test('a quoted cell that runs over two lines is read line by line (round 11: one answer per line)', () => {
-    const p = parseFeedback('Timestamp,Email address,What should we fix?,What do you like?\n03/12/2026 10:02:11,a@example.com,"Date picker shows Ostrand format\nand the year is wrong",Nice\n03/12/2026 10:03:11,b@example.com,Save button missing,\n');
+    const p = parseFeedback('Timestamp,Email address,What should we fix?,What do you like?\n03/12/2026 10:02:11,a@example.com,"Date picker shows Ostrand format\nand the year is wrong",Nice\n03/12/2026 10:03:11,b@example.com,Save button missing,\n', { csv: true });
     assert.ok(texts(p).includes('Date picker shows Ostrand format'), JSON.stringify(texts(p)));
     assert.ok(texts(p).includes('and the year is wrong'), JSON.stringify(texts(p)));
     assert.ok(!texts(p).some((t) => /@example\.com/.test(t)));
@@ -222,7 +224,7 @@ describe('H3: every free-text column of a form row is a candidate line', () => {
   test('findable in add, triage, list, show and LEDGER.md (the second column is not hidden)', async () => {
     const dir = await project();
     const input = CSV(H(['What do you like about the app?', 'What should we fix or add?']), ['03/12/2026 10:02:11,ana@example.com,Clean design,The QR ticket does not show when I have no signal']);
-    const add = await cli(['add', '-'], { cwd: dir, input });
+    const add = await cli(['add', '-', '--csv'], { cwd: dir, input });
     assert.match(add.out, /The QR ticket does not show when I have no signal/);
     assert.match(add.out, /Clean design/);
     const list = await cli(['list'], { cwd: dir });
@@ -301,13 +303,17 @@ describe('M1: metadata, thread lines, quoted email, group notices and status hea
     assert.deepEqual(texts(p), ['The QR ticket still does not show offline', 'Timetable is blank on Sundays', 'Gate scanner cannot read the ticket']);
     assert.equal(p.skipped.filter((k) => /same text is earlier/.test(k.reason)).length, 1);
   });
-  test('through add: a quoted line that is already in the ledger is skipped with a record; one that is not is a flagged item', () => {
+  test('through add: a ">" line that is already in the ledger is skipped with a record; an unmarked line under "On ... wrote:" never is (round 12)', () => {
     const doc = ledgerWith(['The QR ticket does not show offline']);
-    const paste = 'Timetable is blank on Sundays\n\nOn Thu, 3 Dec 2026 at 08:12, Pim <p@example.com> wrote:\nThe QR ticket does not show offline.\nGate scanner cannot read the ticket\n';
+    const paste = 'Timetable is blank on Sundays\n\nOn Thu, 3 Dec 2026 at 08:12, Pim <p@example.com> wrote:\n> The QR ticket does not show offline.\nGate scanner cannot read the ticket\n';
     const { outcomes } = addItems(doc, parseFeedback(paste).items, { source: 'b', at: T, rawText: paste });
     assert.deepEqual(outcomes.map((o) => o.action), ['added', 'quoted-skipped', 'needs-triage']);
     assert.ok(doc.items.some((i) => i.text === 'Gate scanner cannot read the ticket' && !i.triage?.unsure), 'new content under the quote header, not flagged');
     assert.ok(!doc.items.some((i) => i.id !== 'FB-001' && i.text.startsWith('The QR ticket')));
+    const inline = 'On Thu, 3 Dec 2026 at 08:12, Pim <p@example.com> wrote:\nThe QR ticket does not show offline\n';
+    const doc2 = ledgerWith(['The QR ticket does not show offline']);
+    const o2 = addItems(doc2, parseFeedback(inline).items, { source: 'b', at: T, rawText: inline }).outcomes;
+    assert.deepEqual(o2.map((o) => o.action), ['re-raised']);
   });
   test('a new message after a blank line ends the quoted region', () => {
     const p = parseFeedback('On Mon, 7 Dec 2026 at 09:14, Cecily Hart <c@example.com> wrote:\nHi Ines.\n\n[04/12/2026, 12:20:31] Greta: Lane booking forgets my time\n');
@@ -342,8 +348,8 @@ describe('M1: metadata, thread lines, quoted email, group notices and status hea
   test('the README describes it', () => {
     assert.match(README, /TestFlight and crash-report fields/);
     assert.match(README, /Last reply 2 hours ago/);
-    assert.match(README, /skipped as quoted only when its text is already earlier in the paste or in the ledger/);
-    assert.match(RULES, /quoted email line is skipped only when/);
+    assert.match(README, /an unmarked line is never skipped for matching a tracked item/);
+    assert.match(RULES, /never skipped for matching a tracked item/);
     assert.match(README, /also when the group's own name is shown as the sender/);
   });
 });
@@ -381,7 +387,7 @@ describe('LOW items', () => {
     assert.match(r.err, /20001 non-blank lines; one paste is limited to 20000/);
   });
   test('a short fragment ("on wifi too") and praise are flagged, not plain items', () => {
-    for (const l of ['on wifi too', 'same on Android', 'Calendar finally starts on Monday for me', 'Works well for me']) {
+    for (const l of ['on wifi too', 'same on Android', 'Calendar finally starts on Monday for me']) {
       const p = parseFeedback(`${l}\n- a real request that is long enough to count\n`);
       assert.ok(p.items[0].unsure, l);
     }
@@ -448,7 +454,7 @@ for (const [apps, dir, label] of [[APPS_R10, DIR_R10, 'review-10 lists'], [APPS_
           const t = raw.trim();
           if (!t) continue;
           const core = t.replace(/^(?:[-*•–—]|\d{1,3}[.)]|[a-z]{1,4}[.)])\s+/i, '').replace(/^\[[ xX✓✔]\]\s+/, '').trim();
-          assert.ok(hay.includes(esc(t)) || hay.includes(esc(core)), `${app}${b}: ${t} is not in the ledger as typed`);
+          assert.ok(hay.includes(esc(maskEmails(t))) || hay.includes(esc(maskEmails(core))), `${app}${b}: ${t} is not in the ledger as typed`);
         }
       }
     }

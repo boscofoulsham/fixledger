@@ -92,13 +92,14 @@ export function evaluateR4(o = {}) {
     const doc = emptyLedger();
     // <app>.config.json next to the specs may name the list owner (the CLI reads the same file)
     const cfgPath = `${dir}${app}.config.json`;
-    const owner = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')).owner : undefined;
+    const cfg = fs.existsSync(cfgPath) ? JSON.parse(fs.readFileSync(cfgPath, 'utf8')) : {};
+    const owner = cfg.owner;
     /** @type {Map<string, Set<string>>} */
     const keyIds = new Map();
     for (const b of [1, 2, 3]) {
       const name = `${app}${b}`;
       const { text, lines } = readR4(name, dir);
-      const parsed = parseFeedback(text, owner ? { owner } : {});
+      const parsed = parseFeedback(text, { ...(owner ? { owner } : {}), ...((cfg.csv ?? []).includes(name) ? { csv: true } : {}) });
       const at = `2026-12-0${b}T10:00:00Z`;
       const { outcomes } = addItems(doc, parsed.items, { source: `${name}.txt`, at, rawText: text, ...o.opts });
       const byLine = new Map();
@@ -366,4 +367,29 @@ export function evaluateR11Edge(o = {}) {
 /** The round 11 blind set (tw, pl, fw). */
 export function evaluateBlind11(o = {}) {
   return evaluateR4({ apps: APPS_BLIND11, dir: DIR_BLIND11, ...o });
+}
+
+// the round 12 reviewer lists (km, sl, mo), the reviewer's edge subset (ez, ew) and the round 12 blind set (lk, qp, rv), written and
+// measured once on 179f3b2 before the round 12 changes. A config.json may list "csv": the builds that are pasted from a CSV file
+// (the user would pass --csv); tab-separated pastes are never listed.
+export const DIR_R12 = fileURLToPath(new URL('./fixtures/r12/specs/', import.meta.url));
+export const APPS_R12 = ['km', 'sl', 'mo'];
+export const DIR_R12_EDGE = fileURLToPath(new URL('./fixtures/r12/edge/', import.meta.url));
+export const APPS_R12_EDGE = ['ez', 'ew'];
+export const DIR_BLIND12 = fileURLToPath(new URL('./fixtures/r12b/specs/', import.meta.url));
+export const APPS_BLIND12 = ['lk', 'qp', 'rv'];
+
+/** The round 12 reviewer lists (km, sl, mo). */
+export function evaluateR12(o = {}) {
+  return evaluateR4({ apps: APPS_R12, dir: DIR_R12, ...o });
+}
+
+/** The round 12 reviewer's edge subset (ez, ew). */
+export function evaluateR12Edge(o = {}) {
+  return evaluateR4({ apps: APPS_R12_EDGE, dir: DIR_R12_EDGE, ...o });
+}
+
+/** The round 12 blind set (lk, qp, rv). */
+export function evaluateBlind12(o = {}) {
+  return evaluateR4({ apps: APPS_BLIND12, dir: DIR_BLIND12, ...o });
 }

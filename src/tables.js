@@ -5,11 +5,16 @@
 // data, followed by rows with the same number of cells, plus one piece of evidence that it is a header (known column names, a
 // question mark, an id or timestamp first column, or a column of dates, emails, numbers or ids in the rows below).
 //
-// Which columns are metadata is decided by the VALUES in the column, never by the wording of the question. A cell is skipped as
-// metadata only when it is itself metadata-shaped (an email, a date, a number or rating, an id, a device or OS string, a person's
-// name in a column that is about a person, a yes/no, a status word) or a short answer that repeats down an enum-like column.
-// Every other cell with letters in it is an item (or, in a tracker, detail of the row's request when it is a short label).
-// The wording of a question can only ADD a flag ("answer to a context question"), or veto an enum column; it never hides a cell.
+// A table is read only when the person says it is one (a .csv or .tsv file, --csv) or when the paste is tab-separated with the
+// same number of columns on consecutive lines. A plain paste that merely looks like CSV is read line by line (parseFeedback
+// reports a hint).
+//
+// A column is metadata only when EVERY non-empty value in it has a strict format: an email address, a date or time, a number or
+// rating ("4", "4/5", "8 out of 10", "90%"), a URL, a version, or an id (ABC-123, #42, a UUID). A cell with that format is also
+// skipped on its own inside a free-text column. There are no device-string, name or enum rules: every other cell with letters in
+// it is an item (or, in a tracker, detail of the row's request when it is a short label). The wording of a question can only ADD
+// a flag ("answer to a context question"); it never hides a cell. A status column is read for the one thing it says: whether the
+// WHOLE cell is a closed word.
 //
 // Formats: Glint Forms and Tally export CSV with one question per column; Trackr, Linear and Boardly export one row per issue or
 // card. https://support.glint.com/docs/answer/139706 (Forms responses to Sheets),
@@ -50,7 +55,18 @@ const TEXT_COLUMNS = ['summary', 'title', 'subject', 'description', 'name', 'iss
 const DONE_DATE_COLUMNS = new Set(['completed', 'completed-at', 'completed-on', 'date-completed', 'closed-at', 'resolved-at']);
 const FORM_FIRST = /^(?:timestamp|date|submitted(?: at)?|submission date|time|created(?: at)?|submission id|respondent id|response id|entry id|response|id|#|no\.?|ticket|key|issue key)$/i;
 const NOT_FIXED = /\b(?:won'?t (?:do|fix)|wont ?(?:do|fix)|duplicate|cannot reproduce|can'?t reproduce|invalid|not a bug|declined|obsolete|incomplete|cancell?ed|rejected|as designed|works as intended)\b/i;
-const CLOSED_STATUS = /^(?:closed|done|resolved|fixed|released|complete[d]?|verified|shipped|won'?t (?:do|fix)|wont ?(?:do|fix)|duplicate|invalid|cancell?ed|rejected|declined|obsolete)(?: ?[-–(].*)?$/i;
+const CLOSED_WORD = /^(?:closed|done|resolved|fixed|released|complete[d]?|verified|shipped|won'?t (?:do|fix)|wont ?(?:do|fix)|duplicate|invalid|cancell?ed|rejected|declined|obsolete)$/i;
+const CLOSED_START = /^(?:closed|done|resolved|fixed|released|complete[d]?|verified|shipped|won'?t (?:do|fix)|wont ?(?:do|fix)|duplicate|invalid|cancell?ed|rejected|declined|obsolete)\b/i;
+const STILL_NOTE = /\b(?:still|again|not fixed|reopen\w*|re-open\w*|regress\w*|worse|isn'?t fixed|wasn'?t fixed|didn'?t work)\b/i;
+/**
+ * Does the WHOLE status cell say closed? Case, punctuation and a trailing date (or a version in brackets) do not count; any other
+ * word in the cell means it does not ("Done - not for me", "Closed (still broken on iPad)"). @param {string} cell
+ */
+export function wholeClosedWord(cell) {
+  let t = cell.trim().replace(/\s*[-–,(]?\s*\(?(?:v?\d+(?:\.\d+)+|\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}|\d{1,2}\s+[A-Za-z]{3,9}\.?(?:\s+\d{2,4})?)\)?\s*$/, '');
+  t = t.replace(/[.!:;,()[\]]+/g, ' ').replace(/\p{Extended_Pictographic}|\uFE0F/gu, ' ').replace(/\s+/g, ' ').trim();
+  return CLOSED_WORD.test(t);
+}
 const STATUS_VOCAB = new Set(
   ("open new todo to-do to do doing in-progress in progress wip in-review in review review testing in-testing done closed fixed resolved complete completed released verified shipped won't-fix won't fix wont-fix wont fix won't-do won't do wont-do duplicate invalid cannot-reproduce cannot reproduce can't-reproduce needs-info needs info need-info blocked on-hold on hold backlog inbox triaged reopened re-opened planned cancelled canceled rejected declined accepted ready icebox later queued obsolete ready-for-review selected-for-development").split(' '),
 );
@@ -58,7 +74,7 @@ const statusWord = (v) => STATUS_VOCAB.has(v.trim().toLowerCase().replace(/\s+/g
 
 // ---- value shapes -------------------------------------------------------------------------------------------------------
 const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[A-Za-z]{2,}$/;
-export const EMAIL_ANYWHERE = /[^\s@,;<>"()]+@[^\s@,;<>"()]+\.[A-Za-z]{2,}/g;
+export const EMAIL_ANYWHERE = /[^\s@,;<>"()]{1,64}@[^\s@,;<>"()]{1,255}\.[A-Za-z]{2,}/g;
 const MONTHS = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
 const TIME = String.raw`\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:\s?[AaPp]\.?[Mm]\.?)?(?:\s?(?:GMT|UTC|BST|CET|CEST|EST|EDT|PST|PDT|Z)(?:[+-]\d{1,2}(?::?\d{2})?)?)?`;
 const DATE_SHAPES = [
@@ -78,8 +94,6 @@ const DEVICE_WORDS = new Set(
   'iphone ipad ipod orb watch pixel galaxy android ios ipados watchos macos mac laptop windows linux chrome chromium firefox safari edge samsung handset desktop laptop tablet phone mobile web browser app generation gen pro max plus mini se air ultra lite fold flip xl fe and the th rd nd st'.split(' '),
 );
 const MODEL = /^[A-Za-z]{0,3}\d+[A-Za-z0-9.]*$/;
-const PERSON_HEAD = /\b(?:name|reported by|reporter|assignee|assigned to|author|creator|owner|tester|from|who|by|user|respondent|submitted by)\b/i;
-const REQUEST_HEAD = /\b(?:feature|add|change|improv\w*|wrong|problem|issue|bug|feedback|suggest\w*|idea|want|wish|request|missing|fix|anything|else|other|comment\w*|happened|like|dislike|hate|love|broke\w*|annoy\w*|notes?|steps|describe|tell)\b/i;
 
 /** The kind of metadata a single cell is shaped like, or null. @param {string} v */
 export function cellShape(v) {
@@ -95,6 +109,29 @@ export function cellShape(v) {
   const words = t.split(/[\s·,/|]+/).filter(Boolean);
   if (words.length > 0 && words.length <= 9 && /[A-Za-z]/.test(t) && words.every((w) => DEVICE_WORDS.has(w.toLowerCase().replace(/[()]/g, '')) || MODEL.test(w.replace(/[()]/g, '')) || /^\(?\d+(?:st|nd|rd|th)\)?$/i.test(w)) && words.some((w) => DEVICE_WORDS.has(w.toLowerCase().replace(/[()]/g, '')) && !['and', 'the', 'app', 'plus', 'max', 'pro', 'mini', 'air', 'ultra', 'lite', 'th', 'rd', 'nd', 'st', 'generation', 'gen', 'se', 'fold', 'flip', 'xl', 'fe'].includes(w.toLowerCase()))) return 'device';
   return null;
+}
+
+const URL_SHAPE = /^(?:https?:\/\/|www\.)\S+$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The strict metadata formats of a table cell, or null: email, date, number, url, version, id. @param {string} v */
+export function strictShape(v) {
+  const t = v.trim();
+  if (!t) return null;
+  if (EMAIL.test(t)) return 'email';
+  if (URL_SHAPE.test(t)) return 'url';
+  if (DATE_SHAPES.some((r) => r.test(t))) return 'date';
+  if (NUMBER.test(t) || VERSION.test(t)) return 'number';
+  if (UUID.test(t) || (ID.test(t) && !/\s/.test(t))) return 'id';
+  return null;
+}
+
+/** An email address with its local part masked: ana.brook@example.com becomes a***@example.com. @param {string} s */
+export function maskEmails(s) {
+  if (!String(s).includes('@')) return String(s);
+  return String(s).replace(EMAIL_ANYWHERE, (m) => {
+    const at = m.lastIndexOf('@');
+    return `${m[0]}***${m.slice(at)}`;
+  });
 }
 
 /** Is the text short, plain and free of anything that sounds like a request or a problem? @param {string} v @param {(t: string) => boolean} signal */
@@ -122,10 +159,10 @@ function headerShape(cells) {
  * Is `lines[i]` the header row of a table? @param {string[]} lines @param {number} i
  * @returns {null|{sep: string, cells: string[], form: boolean}}
  */
-export function headerAt(lines, i) {
+export function headerAt(lines, i, mode = 'csv') {
   const line = (lines[i] ?? '').trim();
   if (!line || /^>/.test(line)) return null;
-  for (const sep of ['\t', ',']) {
+  for (const sep of mode === 'tsv' ? ['\t'] : ['\t', ',']) {
     if (!line.includes(sep)) continue;
     const cells = splitCells(line, sep);
     if (!headerShape(cells)) continue;
@@ -145,6 +182,11 @@ export function headerAt(lines, i) {
       }
     }
     if (!(knownRule || firstCol || question || dataEvidence)) continue;
+    // a header has rows: the next non-blank line has the same number of cells
+    const nextRow = lines.slice(i + 1).find((l) => l.trim());
+    // (a quoted cell that runs over two lines leaves an odd number of quotes on the row: its cells cannot be counted yet)
+    const openQuote = nextRow !== undefined && (nextRow.match(/"/g) ?? []).length % 2 === 1;
+    if (nextRow === undefined || (!openQuote && splitCells(nextRow.trim(), sep).length !== cells.length)) continue;
     const form = question || /^(?:timestamp|submitted|submission|respondent|response)/i.test(cells[0]);
     return { sep, cells, form };
   }
@@ -155,17 +197,18 @@ export function headerAt(lines, i) {
  * Every table of a paste: header lines, and the rows under each (the following lines with the same number of cells). Also lone CSV
  * rows with no header, which are never one raw item. @param {string[]} lines
  */
-export function detectTables(lines) {
+export function detectTables(lines, mode = 'none') {
   /** @type {Map<number, any>} */
   const headerLines = new Map();
   /** @type {Map<number, {T: any, cells: string[]}>} */
   const rowLines = new Map();
+  if (mode === 'none') return { headerLines, rowLines };
   const nb = lines.map((l, i) => (l.trim() ? i : -1)).filter((i) => i >= 0);
   for (let k = 0; k < nb.length; k++) {
     const i = nb[k];
-    const h = headerAt(lines, i);
+    const h = headerAt(lines, i, mode);
     if (!h) {
-      const loose = looseCsvRow(lines[i].trim());
+      const loose = mode === 'csv' ? looseCsvRow(lines[i].trim()) : null;
       if (loose) rowLines.set(i, { T: loose.T, cells: loose.cells });
       continue;
     }
@@ -191,7 +234,7 @@ function looseCsvRow(line) {
   if (cells.length < 4) return null;
   const shaped = cells.filter((c) => ['date', 'email'].includes(cellShape(c) ?? '')).length;
   if (shaped === 0 || cells.filter((c) => /\p{L}{3}/u.test(c) && !cellShape(c)).length === 0) return null;
-  return { cells, T: { loose: true, sep: ',', heads: cells.map(() => ''), cols: cells.map(() => ''), form: true, cellsN: cells.length, meta: cells.map(() => ({ meta: false, enum: false })), status: -1, primary: -1 } };
+  return { cells, T: { loose: true, sep: ',', heads: cells.map(() => ''), cols: cells.map(() => ''), form: true, cellsN: cells.length, meta: cells.map(() => ({ meta: false })), status: -1, primary: -1 } };
 }
 
 // ---- columns ------------------------------------------------------------------------------------------------------------
@@ -207,18 +250,9 @@ function analyse(h, rows) {
   const meta = [];
   for (let j = 0; j < k; j++) {
     const vals = rows.map((r) => (r[j] ?? '').trim()).filter(Boolean);
-    const shapes = vals.map((v) => cellShape(v));
-    const shaped = shapes.filter(Boolean).length;
-    const personHead = PERSON_HEAD.test(heads[j]);
-    const isName = (v) => personHead && v.split(/\s+/).length <= 3 && v.length <= 40 && v.split(/\s+/).every((x) => /^\p{Lu}[\p{L}'’.-]*$/u.test(x));
-    // short answers that repeat down the column ("Guest list", "Menu", "Shopping split")
-    const counts = new Map();
-    for (const v of vals) counts.set(v.toLowerCase(), (counts.get(v.toLowerCase()) ?? 0) + 1);
-    const repeated = vals.filter((v) => (counts.get(v.toLowerCase()) ?? 0) >= 2).length;
-    const enumOk = vals.length >= 2 && repeated * 2 >= vals.length && vals.every((v) => plainShort(v, signal)) && !REQUEST_HEAD.test(heads[j]);
-    const metaCount = vals.filter((v, x) => shapes[x] || isName(v) || (enumOk && plainShort(v, signal))).length;
-    const col = vals.length > 0 && metaCount * 10 >= vals.length * 7 && (shaped > 0 || enumOk || (personHead && vals.every(isName)) || vals.every((v) => isName(v)));
-    meta.push({ meta: col, enum: enumOk, name: personHead, isName, values: vals.length });
+    // metadata only when every non-empty value has a strict format
+    const col = vals.length > 0 && vals.every((v) => strictShape(v));
+    meta.push({ meta: col, values: vals.length });
   }
   // a status column: most of its cells are status words
   let status = -1;
@@ -246,10 +280,10 @@ function analyse(h, rows) {
   };
 }
 
-const CONTEXT_Q = /\b(?:what were you doing|what were you trying|where were you|when did|describe|steps|context|how did you|which screen|which part|what screen|what page|which page|using)\b/i;
+const CONTEXT_Q = /\b(?:your name|full name|first name|who are you|which (?:phone|device|platform|os|version|browser)|what (?:phone|device|platform|os|version|browser)|operating system|device|platform|what were you doing|what were you trying|where were you|when did|describe|steps|context|how did you|which screen|which part|what screen|what page|which page|using)\b/i;
 /** Does the question ask for the setting rather than for a problem or a wish? Used only to add a flag. @param {string} h */
 export function isContextQuestion(h) {
-  return CONTEXT_Q.test(h);
+  return CONTEXT_Q.test(h) || /^\s*(?:screen|page|area|device|platform|version|os|phone|browser|section|location|where|who)\s*\??\s*$/i.test(h);
 }
 
 /**
@@ -261,9 +295,11 @@ export function rowOf(T, cells) {
   const stat = T.status >= 0 ? get(T.status) : '';
   const done = T.completed >= 0 ? get(T.completed) : '';
   const reso = T.resolution >= 0 ? get(T.resolution) : '';
-  const byStatus = stat && CLOSED_STATUS.test(stat);
+  const byStatus = stat && wholeClosedWord(stat);
+  // a status cell that starts like a closed word but says more ("Done - not for me") is not a closed row: it is an item, flagged
+  let statusFlag = stat && !byStatus && CLOSED_START.test(stat) ? stat : '';
   const byDate = done && !/^(?:no|false|n\/a|-|0)$/i.test(done);
-  const closed = byStatus ? `Status: ${stat}` : byDate ? `Completed: ${done}` : '';
+  let closed = byStatus ? `Status: ${stat}` : byDate ? `Completed: ${done}` : '';
   const notFixed = NOT_FIXED.test(`${stat} ${reso}`);
   const display = cells.map((c) => c).join(T.sep === '\t' ? '\t' : ',').replace(EMAIL_ANYWHERE, '<email>');
   /** @type {{text: string, header: string, col: number}[]} */
@@ -277,15 +313,18 @@ export function rowOf(T, cells) {
     for (const v of whole.split(LINE_BREAK).map((x) => x.trim()).filter(Boolean)) {
       if (!/\p{L}/u.test(v)) continue;
       if (T.loose) {
-        if (!cellShape(v)) cands.push({ text: v, header: '', col: j });
+        if (!strictShape(v)) cands.push({ text: v, header: '', col: j });
         continue;
       }
-      const m = T.meta[j];
-      if (m.meta && (cellShape(v) || m.isName?.(v) || (m.enum && plainShort(v, T.signal)))) continue;
-      // a cell that is itself an email, a date, a number, an id or a device string is not an answer, whatever its column
-      if (cellShape(v)) continue;
+      // a cell that is itself an email, a date, a number, a url or an id is not an answer, whatever its column
+      if (strictShape(v)) continue;
       cands.push({ text: v, header: T.heads[j], col: j });
     }
+  }
+  // a closed row whose other cells say that it still fails is not closed (the Notes of a tracker): a flagged item
+  if (closed && cands.some((c) => c.col !== T.primary && STILL_NOTE.test(c.text))) {
+    statusFlag = stat || done;
+    closed = '';
   }
   // the request first: the primary column, else the leftmost answer
   const p = cands.findIndex((c) => c.col === T.primary);
@@ -301,7 +340,7 @@ export function rowOf(T, cells) {
     }
     rest = keep;
   }
-  return { closed, fixed: !notFixed, display, text: cands[0]?.text ?? '', header: cands[0]?.header ?? '', extra: rest, details, multi: cands.length >= 2 && T.form, form: Boolean(T.form), titleCell: Boolean(primaryIsTitle), loose: Boolean(T.loose), hasCands: cands.length > 0 };
+  return { closed, closedValue: closed ? (stat || done) : '', statusFlag, fixed: !notFixed, display, text: cands[0]?.text ?? '', header: cands[0]?.header ?? '', extra: rest, details, multi: cands.length >= 2 && T.form, form: Boolean(T.form), titleCell: Boolean(primaryIsTitle), loose: Boolean(T.loose), hasCands: cands.length > 0 };
 }
 
 // ---- feedback metadata lines ----------------------------------------------------------------------------------------------
@@ -311,7 +350,7 @@ export function rowOf(T, cells) {
 const APP_VERSION = /^[\p{L}\p{N}][\p{L}\p{N}' &.+-]{0,40}?\s+v?\d+(?:\.\d+){1,3}\s*\(\d+\)$/u;
 const EXTRA_PIECE = /^(?:battery\s+\d+%|\d+%\s+battery|wi-?fi|cellular|lte|5g|4g|3g|offline|online|charging|portrait|landscape|dark mode|light mode|[a-z]{2}[-_][A-Za-z]{2})$/i;
 const PERSON = String.raw`\p{Lu}[\p{L}'’.-]*(?: \p{Lu}[\p{L}'’.-]*){0,3}`;
-const FEEDBACK_LABEL = new RegExp(String.raw`^(?:(?:screenshot|crash|beta|app|tester|build) feedback\s*:?|feedback from\s+(?:${PERSON}|\S+@\S+))$`, 'iu');
+const FEEDBACK_LABEL = new RegExp(String.raw`^(?:(?:screenshot|crash|beta|app|tester|build) feedback\s*:?|feedback from\s+(?:${PERSON}(?:\s*\(\S+@\S+\))?|\S+@\S+))$`, 'iu');
 const DATE_LEAD = /^(?:submitted|sent|received|date|posted|on)\s*:?\s+/i;
 /** 'label' | 'email' | 'version' | 'device' | 'date' | 'name-date' when the whole line is feedback metadata, else null. @param {string} s */
 export function feedbackMetaLine(s) {

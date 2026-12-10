@@ -17,7 +17,7 @@
 //   markers        also: an emoji bullet, "1 - text", "#3 Text" (capital letter after #N)
 
 import { createHash } from 'node:crypto';
-import { detectTables, headerAt, rowOf, isContextQuestion, feedbackMetaLine } from './tables.js';
+import { detectTables, headerAt, rowOf, isContextQuestion, feedbackMetaLine, maskEmails } from './tables.js';
 import { contentSigns, isHeadingShape, isNounPhrase, isOwnerAck, isTitleShape, wordsOf } from './shapes.js';
 
 const ZERO_WIDTH = /[\u200B-\u200F\u2060\uFEFF]/g;
@@ -143,6 +143,9 @@ export function hasShape(t) {
   const plain = t.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, ' ').trim();
   const words = plain.split(/\s+/).filter(Boolean).length;
   // "ok will look at it tonight", "np will do": a reply, unless it also names a request or a problem
+  // ("And the trip summary shows speed in mph, sailors use knots": a link word in front of a full statement is still a statement)
+  if (/^(?:and|so|just|oh|also|plus)\b/i.test(plain) && words >= 6 && (VERBISH.test(plain) || SHAPE_VERBS.test(plain))) return true;
+  if (/\bno (?:way|option|button|setting|link|support|undo|back)\b|\bnowhere to\b|\bthere(?:'s| is| are) no\b/i.test(plain) && words >= 4) return true;
   if (CHAT_LEAD.test(plain) && !hasRequestSignal(plain)) return false;
   if (words >= 3 && (hasRequestSignal(plain) || VERBISH.test(plain) || SHAPE_VERBS.test(plain) || IMPERATIVE_START.test(plain))) return true;
   // a full sentence (four words or more) that does not open like a chat reply, a greeting or an aside
@@ -347,7 +350,7 @@ export function complaintShape(t) {
   return problemSignal(t) || PARTIAL_HEAD.test(t) || (closerRest(t) !== trimTail(t.trim()) && gate(t, 'closer') !== null);
 }
 const STRUCTURAL_REASON = /^(?:form row with no free-text answer|feedback metadata line|quoted email content|email header|intro \(an email quote header\)|chat system line|reaction count|chat header|separator|timestamp|reaction or read receipt|link only|comment pane label|html tag line|attachment file name|table header row|status column heading|no text)/;
-const EVIDENCE_REASON = /^(?:confirmation \(struck through\)|closed row of a table)/;
+const EVIDENCE_REASON = /^(?:confirmation \(struck through\)|closed row of a table|tester remark)/;
 /**
  * Which gate a skip reason must pass. null: the line is not judged by its words (a separator, a timestamp, a chat
  * header, a fixed system line) or the evidence is not its words (struck through, a closed row in a status column).
@@ -355,7 +358,7 @@ const EVIDENCE_REASON = /^(?:confirmation \(struck through\)|closed row of a tab
  */
 export function skipClass(reason) {
   if (STRUCTURAL_REASON.test(reason) || EVIDENCE_REASON.test(reason)) return null;
-  if (/^confirmation heading/.test(reason)) return 'label';
+  if (/^confirmation heading/.test(reason)) return 'confirmation';
   if (/^(?:confirm|praise)/.test(reason)) return 'confirmation';
   if (/sign-off|greeting|thanks|closing/.test(reason)) return 'closer';
   if (/list owner/.test(reason)) return 'owner';
@@ -375,11 +378,31 @@ const CHAT_PHRASES = [/^(?:oh\s+)?wait[, ]+(?:one|just|another)\s+(?:more|thing)
  */
 // "New beta feedback - Kettlebook 1.2 (31)": the header of a TestFlight feedback mail
 const TESTFLIGHT_TITLE = /^(?:new )?(?:beta )?feedback(?: received)?\s*[-–—:]\s*[\p{L}\p{N} ]{1,30}\s+v?\d+(?:\.\d+)+(?:\s*\(\d+\))?$/iu;
+// A tester's status remark with nothing to act on: the whole line is one of these shapes ("Nothing went wrong", "Not tested yet",
+// "No issues", "All good", "Works fine so far", "I really like the planner so far"). Anything else in the line keeps it an item.
+const REMARK_LEAD = String.raw`(?:(?:honestly|so far|really|just|yeah|yep|ok|okay|well|overall|all in all)[ ,]+)*`;
+const STATUS_REMARK = new RegExp(
+  String.raw`^${REMARK_LEAD}(?:nothing(?: really)?(?: went wrong| went badly| wrong| to (?:report|add|say|flag)| so far| yet| else| at all)?|no (?:issues|problems|complaints|bugs|feedback|comments|crashes|errors|trouble)(?: so far| yet| found| to report| at all)?|not (?:tested|tried|used|got round to (?:it|testing)|had (?:a chance|time))(?: (?:it|this|the app))?(?: yet| so far)?|haven'?t (?:tested|tried|used|had (?:a chance|time)|got round to (?:it|testing))(?: (?:it|this))?(?: yet| so far)?|all (?:good|fine|ok|okay|working|well)(?: so far| here| for me)?|works? (?:fine|well|great|perfectly|ok|okay)(?: so far| for me| here)?|(?:everything|it) (?:works|is working|is fine|is good|seems fine|looks good|seems good)(?: fine| well)?(?: so far| for me)?|looks? (?:good|fine|great)(?: so far)?)[.!\s]*$`, 'i');
+const PRAISE_REMARK = /^(?:i |we )?(?:really |absolutely |totally |do )?(?:like|love|enjoy|adore|appreciate)\b[^,;:!?]{0,70}$/i;
+/** Is the whole line a status remark or short praise with nothing to act on? @param {string} t */
+export function isStatusRemark(t) {
+  if (t.length > 200) return false;
+  const plain = t.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').replace(/\s+/g, ' ').trim();
+  if (!plain || plain.split(' ').length > 12) return false;
+  if (STATUS_REMARK.test(plain)) return true;
+  return PRAISE_REMARK.test(plain.replace(/[.!]+$/, '')) && !problemSignal(plain, { allowNow: true }) && !hasRequestSignal(plain) && !/\b(?:would|to see|if)\b/i.test(plain);
+}
+/** A short noun phrase with no verb, number or punctuation: "Dark mode", "Widgets", "Pest alerts". @param {string} t */
+export function isBareNoun(t) {
+  const w = t.trim().split(/\s+/);
+  return w.length >= 1 && w.length <= 4 && /^[\p{L}][\p{L}'’ /-]*$/u.test(t.trim()) && !problemSignal(t) && !CHAT_LEAD.test(t.trim()) && !isFillerWords(w.map((x) => x.toLowerCase())) && !/^(?:hi|hey|hello|thanks|cheers|ok|okay|yes|no|nope|yep|sure|maybe|nothing|none|same|ditto|this|that|it|them)\b/i.test(t.trim());
+}
 function classifyNoiseRaw(line, afterSignoff) {
   const t = line.trim();
   if (t.length > 200) return null; // long lines are never filler (and are not worth regex time)
   const words = t.split(/\s+/).length;
   if (isExactConfirmation(t)) return { reason: 'confirmation', risky: false };
+  if (isStatusRemark(t)) return { reason: 'tester remark (nothing to act on)', risky: false };
   const plain = t.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '').replace(/[!.,:;]+\s*$/g, '').trim();
   const plainWords = plain.split(/\s+/).filter(Boolean);
   const sig = hasRequestSignal(t);
@@ -764,7 +787,7 @@ export function uncertainReason(s, body, ctx) {
   ctx = { listFollows: false, ...ctx };
   const words = body.split(/\s+/).length;
   if (ctx.greeting && words <= 30 && /\b(?:round|batch|notes?|feedback|below|here goes|first|second|been using|tested|tried|testing)\b/i.test(body)) return 'a greeting followed by chat';
-  if (words >= 6 && words <= 40 && TESTING_CHAT.test(body)) return 'chat about testing the app';
+  if (words >= 6 && words <= 40 && TESTING_CHAT.test(body) && !problemSignal(body, { allowNow: true })) return 'chat about testing the app';
   const dash = s.match(/^([\p{L}\p{N}'&#. ]{1,30}?)\s[–—-]\s+(.+)$/u);
   if (dash && VERSIONISH.test(dash[1]) && words <= 20) return 'a title with a version or build number';
   if (ctx.last && words <= 4 && /^\p{Lu}[\p{L}'’-]*$/u.test(s.split(/\s+/).at(-1) ?? '') && !RESIDUAL.test(s)) return 'ends like a name (a sign-off?)';
@@ -954,6 +977,12 @@ function listBelow(lines, idx) {
 // below it work now. Those lines are confirmations, never requests.
 const CONFIRM_HEADING =
   /^(?:(?:all|these|those|the following|they|it)\s+)?(?:(?:is|are|now|all)\s+)*(?:done|fixed|resolved|closed|shipped|sorted|completed?|released|verified|confirmed(?: working)?|working|works|(?:good|fine|ok|okay|all good)(?= now)|fixed already|done already)(?:\s+(?:now|already|too|properly|fine))?$/;
+/** Trailing colons, full stops, exclamation marks and spaces off the end, in linear time (a regex with `+\s*$` backtracks). @param {string} x */
+function stripTailPunct(x) {
+  let e = x.length;
+  while (e > 0 && /[\s:：.!]/u.test(x[e - 1])) e -= 1;
+  return x.slice(0, e);
+}
 /**
  * The title if the whole line is a completion heading, else null. @param {string} s
  */
@@ -967,7 +996,11 @@ export function confirmHeadingTitle(s) {
     .replace(/\s+/g, ' ')
     .trim();
   t = t.replace(/(?:\s+(?:thanks|thank you|thx|cheers|ta|ty|nice|great|brilliant|perfect|guys|team|all))+$/, '').trim();
-  return t && CONFIRM_HEADING.test(t) ? t : null;
+  if (t && CONFIRM_HEADING.test(t)) return t;
+  // positive phrases and "Fixed in 1.4" shapes (defined below; the checks run at call time)
+  const bare = stripTailPunct(s.replace(/(?:\p{Extended_Pictographic}|\uFE0F|\u200D|[✓✔☑✅])/gu, ' ')).replace(/[*_~`]/g, '').replace(/^#{1,6}\s+/, '').replace(/\s+/g, ' ').trim();
+  // (these wider shapes open a block only with a colon: "Fixed for me:"; without one the line is an ordinary line)
+  return t && /[:：]\s*$/u.test(s.slice(-40)) && (CONFIRM_PHRASE.test(bare) || (CONFIRM_BLOCK_HEADING.test(bare) && !/\(/.test(bare))) ? t : null;
 }
 // A heading opens a confirmation block only when the WHOLE heading is one of a few positive shapes: a completion word, optionally
 // "in 1.3" / "in build 14", optionally "(checked on my phone)" / "(tested on iOS)". A heading that also carries a negation, a
@@ -975,16 +1008,22 @@ export function confirmHeadingTitle(s) {
 // ordinary items or repeats, never confirmations.
 const CONFIRM_BLOCK_HEADING =
   /^(?:fixed|done|sorted|resolved|completed?|working|works)(?: in (?:build |version |v\.? ?|release |beta )?\d+(?:[.-]\d+)*(?: ?\(\d+\))?)?(?: \((?:checked|tested|verified|confirmed)(?: on ([\p{L}\p{N} .+/-]{1,30}))?\))?$/iu;
+// Positive headings that say the same thing in other words ("Fixed for me:", "Confirmed fixed:", "These work now:", "All good now:").
+// They carry no negation, contrast or problem word; anything else after the words ("Fixed for me, not Kit") is not in this list.
+const CONFIRM_PHRASE =
+  /^(?:fixed|done|sorted|resolved|completed?|working|works|confirmed fixed|confirmed working|confirmed|verified|all (?:good|fixed|sorted|done|working|resolved)|these (?:now )?(?:work|are fixed|are working|are sorted)|those (?:now )?(?:work|are fixed|are working)|they (?:now )?work|everything (?:now )?(?:works|is fixed|is working))(?: now)?(?: for me| on my end| on my side| at my end| here)?(?:,? (?:thanks|thank you|thx|cheers))?$/i;
 const HEADING_CONTRAST = /\b(?:but|still|not|no|nope|never|except|apart|aside|besides|only|half|partly|partially|mostly|sometimes|though|although|yet|however|again|broken|happening|crash\w*|fail\w*|wrong|for me|me too|sort of|kind of|apparently|supposedly|allegedly|claimed?|says?|said|notes?)\b|n't|[?]/i;
 /** @param {string} text a heading without its marker */
 export function isConfirmBlockHeading(text) {
-  const t = text
+  if (text.length > 300) return false;
+  let t = text
     .replace(/(?:\p{Extended_Pictographic}|\uFE0F|\u200D|[✓✔☑✅])/gu, ' ')
     .replace(/^#{1,6}\s+/, '')
-    .replace(/[*_~`]/g, '')
-    .replace(/[:：.!]+\s*$/u, '')
+    .replace(/[*_~`]/g, '');
+  t = stripTailPunct(t)
     .replace(/\s+/g, ' ')
     .trim();
+  if (CONFIRM_PHRASE.test(t)) return true;
   const m = t.match(CONFIRM_BLOCK_HEADING);
   if (!m) return false;
   return !(m[1] && HEADING_CONTRAST.test(m[1]));
@@ -1057,13 +1096,18 @@ function isBareReply(t) {
 }
 export function parseFeedback(input, opts = {}) {
   const lines = String(input).replace(/^\uFEFF/, '').split(/\r\n|\r|\n|\u2028|\u2029/);
+  // A table is read only when the person said it is one (a .csv or .tsv file, --csv) or the paste is tab-separated with the same
+  // number of columns on consecutive lines. Anything else that merely looks like CSV is read line by line, with a hint.
+  const bareDefault = Boolean(opts.bare);
+  const tableMode = opts.csv === true ? 'csv' : lines.some((l, i) => (l.match(/\t/g) ?? []).length >= 2 && headerAt(lines, i, 'tsv')) ? 'tsv' : 'none';
+  const csvHint = tableMode === 'none' && lines.some((l, i) => l.includes(',') && headerAt(lines, i, 'csv'));
   // A CSV cell in double quotes may run over several lines: the row is one line (kept on its first line; the lines that
   // continue it are blank). Only after a table header, and only when the quotes close within 12 lines.
   {
     let inTable = false;
     for (let i = 0; i < lines.length; i++) {
       if (!lines[i].trim()) continue;
-      if (headerAt(lines, i)) {
+      if (tableMode !== 'none' && headerAt(lines, i, tableMode)) {
         inTable = true;
         continue;
       }
@@ -1119,7 +1163,7 @@ export function parseFeedback(input, opts = {}) {
   let firstLine = -1;
   let nonBlank = 0;
   const prepped = lines.map(prepLine);
-  const tables = detectTables(lines);
+  const tables = detectTables(lines, tableMode);
   const meta = classifyMeta(prepped, tables);
   prepped.forEach((p, i) => {
     if (meta[i]?.row) p.s = meta[i].row.text;
@@ -1195,7 +1239,7 @@ export function parseFeedback(input, opts = {}) {
       newItem(n, clean(rest), checked, indentOf(lines[n - 1] ?? ''), cls === 'owner' ? 'from the list owner — request?' : `looks like ${reasonNoun(reason)} but has ${why}: a request?`, text, true);
       return undefined;
     }
-    skipped.push({ line: n, text, raw: (lines[n - 1] ?? text).trim(), reason, ...(subject ? { confirmed: true, subject } : {}), ...(closed ? { closed: true } : {}) });
+    skipped.push({ line: n, text, raw: (lines[n - 1] ?? text).trim(), reason, ...(subject ? { confirmed: true, subject } : {}), ...(closed ? { closed: true, ...(typeof closed === 'string' ? { closedValue: closed } : {}) } : {}) });
     prevReason = reason;
     contentSince = true;
   };
@@ -1210,6 +1254,9 @@ export function parseFeedback(input, opts = {}) {
   /** the table row being processed (a form or tracker export), if any */
   let rowNow = null;
   let rowLine = -1;
+  let bareOk = false;
+  let answerOk = false;
+  const bareFirst = bareDefault;
   let inQuoteZone = false;
   let quoteEnded = false;
   const pushHeading = (level, title, blank, noTag = false, plainEnds = false) => {
@@ -1231,7 +1278,8 @@ export function parseFeedback(input, opts = {}) {
   const newItem = (n, text, checked, indent, unsure, original, gated = false) => {
     // Fail-closed: a line that does not clearly read as a request or a problem is a question for a person, never a plain item.
     // (the title of a card or an issue in a tracker export is a request by position: a noun phrase there is not a doubt)
-    if (!unsure && !hasShape(text) && !(rowNow?.titleCell && n === rowLine + 1 && text === rowNow.text)) unsure = 'no clear request or problem in it (a name, a title, a reply, a remark?): a request?';
+    // (a bare noun phrase is a request when it stands where requests are: a bullet of a list, an answer in a form column)
+    if (!unsure && !hasShape(text) && !(rowNow?.titleCell && n === rowLine + 1 && text === rowNow.text) && !(bareOk && isBareNoun(text)) && !(answerOk && text.split(/\s+/).length <= 6)) unsure = 'no clear request or problem in it (a name, a title, a reply, a remark?): a request?';
     // "on wifi too", "same on Android": a fragment that only makes sense next to the line above
     if (!unsure && FRAGMENT_START.test(text) && text.split(/\s+/).length <= 5) unsure = 'a short follow-up fragment (detail of the line above, or a request?)';
     // `gated`: the gate kept a line that the rules would have dropped, because it says something. `triage` never suggests removing it.
@@ -1383,7 +1431,7 @@ export function parseFeedback(input, opts = {}) {
     }
     // A row the tracker itself marks as closed (Status Done, Completed or Closed; a Completed At date) is not an open request.
     // It is recorded as a closed row with its trace; a row closed as "won't do" or a duplicate is not a confirmation either.
-    if (M?.row?.closed) return skip(n, s, `closed row of a table (${M.row.closed})`, M.row.fixed ? s : undefined, true);
+    if (M?.row?.closed) return skip(n, s, `closed row of a table (${M.row.closed})`, s, M.row.closedValue || true);
     // The card or issue title of a tracker row is the request by position: a noun phrase there ("Dark mode") is an item, not a doubt.
     if (rowNow?.titleCell && !confirm) {
       newItem(n, clean(s), null, indent, undefined, s);
@@ -1525,7 +1573,9 @@ export function parseFeedback(input, opts = {}) {
         } else if (kids.count >= 2 && kids.kids.filter((k) => kidIsRequest(k.text, false)).length * 2 >= kids.count) ambiguous = `a short line with ${kids.count} sub-items: a request with detail, or a section title? (the sub-items are kept as its detail)`;
       }
       const closing = /^(?:cheers|thanks|thank you|thx|ta|sorry|appreciate|many thanks|kind regards|best wishes)\b/i.test(text) && text.split(/\s+/).length <= 16 && !RESIDUAL.test(text);
+      bareOk = bareFirst || (markedCount >= 3 && idx >= firstMarked && idx <= lastMarked && !who && kids.count === 0);
       newItem(n, text, checked, indent, confirmFlag ?? (closing ? 'a thank-you or closing remark' : (ambiguous ?? (kidOf ? `a sub-item of "${kidOf}": detail of it, or a separate request?` : null) ?? chatFlag(text) ?? commonFlag(text, { checked }))), s);
+      bareOk = false;
       if (weakTitle && current) current.confirmUnder = weakTitle;
       if (splitKids) {
         const slug = slugTag(text);
@@ -1602,7 +1652,7 @@ export function parseFeedback(input, opts = {}) {
     // (in a chat export each message has its own sender: what one person typed above or below another's bulleted list is a message, not an introduction)
     let outside = !who && markedCount >= 3 && (idx < firstMarked || idx > lastMarked) && !(hasRequestSignal(body) && body.split(/\s+/).length >= 5) ? 'prose outside the bulleted list (an introduction or a sign-off?)' : null;
     // A list of plain lines has no markers to lean on; its first and last lines are the likeliest chat.
-    if (!outside && markedCount < 3 && nonBlank >= 4 && (idx === firstLine || idx === lastLine) && body.split(/\s+/).length <= 12 && !M?.row && !(hasRequestSignal(body) && body.split(/\s+/).length >= 5) && !(who && (VERBISH.test(body) || SHAPE_VERBS.test(body)) && !ANNOUNCEMENT.test(body))) outside = 'first or last line of a list without bullets (a title or a sign-off?)';
+    if (!outside && markedCount < 3 && nonBlank >= 4 && (idx === firstLine || idx === lastLine) && body.split(/\s+/).length <= 12 && !M?.row && !(hasRequestSignal(body) && body.split(/\s+/).length >= 5) && !((who || body.split(/\s+/).length >= 5) && (VERBISH.test(body) || SHAPE_VERBS.test(body)) && !ANNOUNCEMENT.test(body))) outside = 'first or last line of a list without bullets (a title or a sign-off?)';
     const headerOne = P.headerOne ? 'looks like a chat header (name and time): not a request?' : null;
     // A short line straight above a bulleted list, naming a thing and not asking for one, is a probable heading. It is kept as
     // a flagged item (it may be a request) and, until the next blank line or heading, it is also the section context of
@@ -1613,14 +1663,18 @@ export function parseFeedback(input, opts = {}) {
       confirmFlag ??
       colonSignal ??
       M?.flag ??
-      uncertainReason(s, body, { greeting: Boolean(gm && body !== s), last: idx === lastLine, listFollows: Boolean(next?.marked) }) ??
+      uncertainReason(s, body, { greeting: Boolean(gm && body !== s), last: idx === lastLine && !rowNow && !bareFirst, listFollows: Boolean(next?.marked) }) ??
       chatFlag(s, prev === 'sign-off') ??
       (mention ? chatFlag(clean(body.slice(mention[0].length))) : null) ??
       headerOne ??
       label ??
       commonFlag(body) ??
       outside;
+    bareOk = bareFirst || (marked && markedCount >= 3 && idx >= firstMarked && idx <= lastMarked && !probableHeading && !who) || Boolean(rowNow && !rowNow.loose && rowNow.form && !isContextQuestion(rowNow.header) && !PRAISE_QUESTION.test(rowNow.header));
+    answerOk = Boolean(rowNow && !rowNow.loose && rowNow.form && /\b(?:wrong|problem|issue|bug|broken|fix|improve|add|feature|build|want|missing|better)\b/i.test(rowNow.header ?? ''));
     newItem(n, body, null, indent, unsure ?? undefined, s);
+    bareOk = false;
+    answerOk = false;
     if (weakTitle && current) current.confirmUnder = weakTitle;
     if (probableHeading && current && !weakTitle) {
       const slug = slugTag(body.replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, ' '));
@@ -1637,6 +1691,23 @@ export function parseFeedback(input, opts = {}) {
       }
     }
     return undefined;
+  };
+  /** @type {Map<string, {item: any, line: number, n: number}>} */
+  const answers = new Map();
+  /** Is this answer the same as one already given in the same column of an earlier row? If so it is counted there (and traced). */
+  const sameAnswer = (it, header, idx) => {
+    if (!tableMode || !header) return null;
+    const key = `${header.toLowerCase()}|${it.text.toLowerCase().replace(/[\s.!?]+$/, '')}`;
+    const first = answers.get(key);
+    if (!first) {
+      answers.set(key, { item: it, line: idx + 1, n: 1 });
+      return null;
+    }
+    first.n += 1;
+    first.item.count = first.n;
+    first.item.detail = [...first.item.detail.filter((d) => !/^given \d+ times in this paste/.test(d)), `given ${first.n} times in this paste (also on line ${idx + 1})`];
+    skipped.splice(skipped.length, 0, { line: idx + 1, text: it.text, raw: (lines[idx] ?? it.text).trim(), reason: `the same answer as line ${first.line}, counted there (given ${first.n} times in the column "${header}")` });
+    return first.item;
   };
   lines.forEach((rawLine, idx) => {
     const before = items.length;
@@ -1655,16 +1726,27 @@ export function parseFeedback(input, opts = {}) {
       else if (praiseQ(header)) Object.assign(it, { unsure: `an answer to "${header}" (praise?): a request?`, original: it.original ?? lines[idx].trim(), gated: true });
       else if (isContextQuestion(header) && !problemSignal(it.text)) Object.assign(it, { unsure: `an answer to "${header}" (where or what, not a request?): a request?`, original: it.original ?? lines[idx].trim(), gated: true });
     };
+    // a status cell that starts with a closed word and says more ("Done - not for me"), or a closed row whose notes say it still fails
+    if (row.statusFlag && own[0]) {
+      if (!own[0].unsure) Object.assign(own[0], { unsure: `the status cell says "${row.statusFlag}" (a closed word with more in it, or notes that say it still fails): closed, or a problem report?`, original: lines[idx].trim(), gated: true });
+      own[0].detail.push(`Status: ${row.statusFlag}`);
+    }
     if (row.multi && row.header) for (const it of own) it.detail.push(`(answer to "${row.header}")`);
     for (const it of own) flagAnswer(it, row.header);
+    // the same answer in the same column of several rows is one item with a count, not several silent duplicates
+    for (const it of own) {
+      const first = sameAnswer(it, row.header, idx);
+      if (first) items.splice(items.indexOf(it), 1);
+    }
     // a short label next to the title in a tracker ("Screen: Reminders") is detail of the request, and stays in the ledger
     if (own[0]) for (const d of row.details) if (!own[0].detail.includes(d)) own[0].detail.push(d);
     for (const x of row.extra) {
-      const sub = parseFeedback(x.text, {});
+      const sub = parseFeedback(x.text, { bare: !row.loose && row.form && !isContextQuestion(x.header) && !PRAISE_QUESTION.test(x.header) });
       const mine = sub.items.length > 0 ? sub.items : sub.skipped.length > 0 ? [] : [{ text: clean(x.text), detail: [], tags: [], checked: null, unsure: 'an answer in another column of the row: a request?', original: x.text }];
       for (const it of mine) {
         const flagged = it.unsure || row.form ? it : { ...it, unsure: `the "${x.header}" cell of the row: detail of the request in the first column, or a request of its own?`, original: it.original ?? x.text, gated: true };
         const out = { ...flagged, tags: [...tagsNow()], detail: x.header ? [...(it.detail ?? []), `(answer to "${x.header}")`] : [...(it.detail ?? [])], line: idx + 1 };
+        if (sameAnswer(out, x.header, idx)) continue;
         flagAnswer(out, x.header);
         items.push(out);
       }
@@ -1683,5 +1765,17 @@ export function parseFeedback(input, opts = {}) {
   const skippedLines = new Set(skipped.map((k) => k.line));
   const headingList = headingLines.filter((h, i, all) => !skippedLines.has(h.line) && all.findIndex((x) => x.line === h.line) === i);
   const lineCount = lines.filter((l) => l.trim()).length;
-  return { items, skipped, headings: headingList, lineCount };
+  // Email addresses are masked (a***@example.com) in everything that is stored or shown
+  const mask = (o) => {
+    for (const k of Object.keys(o)) {
+      const v = o[k];
+      if (typeof v === 'string') o[k] = maskEmails(v);
+      else if (Array.isArray(v)) v.forEach((x, i) => { if (typeof x === 'string') v[i] = maskEmails(x); else if (x && typeof x === 'object') mask(x); });
+      else if (v && typeof v === 'object') mask(v);
+    }
+  };
+  mask(items);
+  mask(skipped);
+  mask(headingList);
+  return { items, skipped, headings: headingList, lineCount, ...(csvHint ? { hint: 'looks like a CSV: rerun with --csv (or pass a .csv file) to read it as a table' } : {}) };
 }

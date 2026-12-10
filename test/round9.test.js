@@ -10,12 +10,13 @@ import { emptyLedger } from '../src/ledger.js';
 import * as ops from '../src/ops.js';
 import * as parser from '../src/parser.js';
 import { APPS_BLIND9, APPS_R9, DIR_BLIND9, DIR_R9, evaluateBlind9, evaluateR9, readR4 } from './eval-r4-lib.js';
-import { cli, project } from './helpers.js';
+import { cli, csvAware, project } from './helpers.js';
 
 // namespace imports (and a guarded import of src/shapes.js), so that on an older build a missing export fails the one test that needs it
 const shapes = await import('../src/shapes.js').catch(() => ({}));
 const { RAW_MAX, addItems, linkItems, splitItem } = ops;
-const { SKIP_CLASSES, gate, looksLikeHeader, parseFeedback, skipClass } = parser;
+const { SKIP_CLASSES, gate, looksLikeHeader, skipClass } = parser;
+const parseFeedback = csvAware(parser.parseFeedback);
 const { contentSigns = () => { throw new Error('no shapes'); }, isHeadingShape, isNounPhrase, isOwnerAck, isTitleShape } = shapes;
 
 const json = (r) => JSON.parse(r.out);
@@ -317,26 +318,31 @@ describe('M1: WhatsApp group notices and closed tracker rows are skipped with a 
     const p = parseFeedback(csv);
     const row = p.skipped.find((k) => /closed row/.test(k.reason));
     assert.ok(row, JSON.stringify(p.skipped));
-    assert.ok(!row.confirmed, 'a Won\'t Do row is not a confirmation');
+    assert.ok(row.closed, 'a Won\'t Do row is a closed row');
     const dir = await project();
     await cli(['add', '-'], { cwd: dir, input: '- Prices in dollars\n' });
-    const r = await cli(['add', '-'], { cwd: dir, input: csv });
+    const r = await cli(['add', '-', '--csv'], { cwd: dir, input: csv });
     assert.doesNotMatch(r.out, /confirmed working/, r.out);
-    assert.match(r.out, /closed row/, r.out);
+    assert.match(r.out, /closed in tracker \(Done\)/, r.out);
     const [a] = json(await cli(['list', '--json'], { cwd: dir }));
     assert.ok(!a.history.some((h) => h.event === 'confirmed'));
   });
   test('a closed row that matches an item is noted as a closed row, in words that say "closed"', async () => {
     const dir = await project();
     await cli(['add', '-'], { cwd: dir, input: '- Login link email goes to spam\n' });
-    const r = await cli(['add', '-'], { cwd: dir, input: 'Issue key,Summary,Status\nSHM-1,Login link email goes to spam,Done\nSHM-2,Export drops the last row,Open\n' });
-    assert.match(r.out, /closed row \(not an item; the tracker marks it closed; FB-001/, r.out);
+    const r = await cli(['add', '-', '--csv'], { cwd: dir, input: 'Issue key,Summary,Status\nSHM-1,Login link email goes to spam,Done\nSHM-2,Export drops the last row,Open\n' });
+    assert.match(r.out, /closed in tracker \(Done\) \(not an item; the tracker marks it closed, nobody confirmed it; FB-001/, r.out);
     const [a] = json(await cli(['list', '--json'], { cwd: dir }));
-    assert.ok(a.history.some((h) => h.event === 'confirmed' && /closed row of a table/.test(h.note)));
+    assert.ok(a.history.some((h) => h.event === 'closed-in-tracker' && /closed in tracker \(Done\)/.test(h.note)));
+    assert.ok(!a.history.some((h) => h.event === 'confirmed'), 'a closed row is never "confirmed working"');
+    const ledgerMd = fs.readFileSync(path.join(dir, '.fixledger/LEDGER.md'), 'utf8');
+    assert.doesNotMatch(ledgerMd, /confirmed working/);
+    assert.match(ledgerMd, /closed in tracker \(Done\)/);
+    assert.match((await cli(['show', 'FB-001'], { cwd: dir })).out, /closed-in-tracker/);
   });
   test('a paste of closed rows only: every row is still recorded, with its reason', async () => {
     const dir = await project();
-    const r = await cli(['add', '-'], { cwd: dir, input: 'Issue key,Summary,Status\nSHM-1,Prices in dollars,Done\nSHM-2,Login link email goes to spam,Closed\n' });
+    const r = await cli(['add', '-', '--csv'], { cwd: dir, input: 'Issue key,Summary,Status\nSHM-1,Prices in dollars,Done\nSHM-2,Login link email goes to spam,Closed\n' });
     assert.equal(r.code, 0, r.out + r.err);
     const doc = JSON.parse(fs.readFileSync(path.join(dir, '.fixledger/ledger.json'), 'utf8'));
     assert.equal(doc.items?.length ?? 0, 0);

@@ -212,7 +212,8 @@ export function addItems(doc, parsed, opts) {
   confirmed.forEach((c, k) => {
     const item = c.match ? work.items.find((i) => i.id === c.match.id) : null;
     const typed = opts.confirmed?.[k]?.raw ?? c.text;
-    if (item) noteConfirmation(item, { at: opts.at, source: opts.source, line: c.line, raw: typed, why: opts.confirmed?.[k]?.closed ? 'closed row of a table' : 'confirmation line' });
+    if (item && opts.confirmed?.[k]?.closed) noteClosed(item, { at: opts.at, source: opts.source, line: c.line, raw: typed, status: opts.confirmed[k].status });
+    else if (item) noteConfirmation(item, { at: opts.at, source: opts.source, line: c.line, raw: typed, why: 'confirmation line' });
     else unmatchedConfirmations.push({ line: c.line, text: typed, reason: opts.confirmed?.[k]?.closed ? 'closed row of a table that matches no item' : 'confirmation that matches no item' });
   });
   const weights = buildWeights([...work.items.map((i) => i.text), ...parsed.map((p) => p.text)]);
@@ -237,7 +238,7 @@ export function addItems(doc, parsed, opts) {
     // A line quoted in an email is skipped only when the same text is already in the ledger (the parser checks the paste itself);
     // otherwise it stays a flagged item, because it may be a complaint nobody has recorded. The same goes for a line below
     // "On ... wrote:" that has no ">" in front of it: it is a quote only if the text is already tracked, else the sender's own words.
-    if (p.quoted || p.quotedZone) {
+    if (p.quoted) {
       const wants = confirmKeys(p.text);
       const item = wants.length ? work.items.find((i) => !batchIds.has(i.id) && [i.text, ...(i.aliases ?? [])].some((t) => wants.includes(confirmKey(t)))) : null;
       if (item) {
@@ -336,6 +337,11 @@ export function addItems(doc, parsed, opts) {
       }
     }
     const top = ranked.find((c) => c.auto) ?? ranked[0];
+    // The same sentence as a verified or claimed item, under a heading, with no sign of a problem in it, is not a report that it is
+    // broken: it may be a confirmation or a plain repeat of a wish. It is flagged with that item as the first candidate.
+    if (!p.unsure && top?.auto && ['verified', 'claimed'].includes(top.item.status) && tags.length > 0 && !problemSignal(p.text)) {
+      p = { ...p, unsure: `the same sentence as ${top.item.id} (${top.item.status}) under a heading, with no sign of a problem in it: a confirmation, a repeat, or broken again?`, gated: true };
+    }
     if (!p.unsure && top?.auto && top.score >= (opts.autoThreshold ?? AUTO_THRESHOLD)) {
       const item = top.item;
       const wasStatus = applyReraise(item, { text: p.text, detail: p.detail, tags, raw: p.raw, source: opts.source, at: opts.at });
@@ -408,6 +414,11 @@ export function addItems(doc, parsed, opts) {
  * Record a confirmation the person typed on the item it is about. It never changes the status.
  * @param {any} item @param {{at: string, source: string, line?: number, raw: string, why: string}} m
  */
+/** A tracker marked the row closed: not a tester's confirmation, so a different event. */
+function noteClosed(item, m) {
+  log(item, { at: m.at, event: 'closed-in-tracker', source: m.source, note: `closed in tracker (${m.status || 'closed'})${m.line ? `, line ${m.line}` : ''}: ${m.raw}`.slice(0, RAW_MAX) });
+}
+
 function noteConfirmation(item, m) {
   log(item, { at: m.at, event: 'confirmed', source: m.source, note: `${m.why}${m.line ? ` (line ${m.line})` : ''}: ${m.raw}`.slice(0, RAW_MAX) });
 }
@@ -454,7 +465,7 @@ export function matchConfirmations(doc, lines) {
   return lines.map((l) => {
     const subject = confirmSubject(l.text);
     const top = rankCandidates(subject, index.query(subject, NEAR_LIMIT), { weights, minScore: 0.5, limit: 1 })[0];
-    return { line: l.line, text: l.text, ...(l.closed ? { closed: true } : {}), match: top ? { id: top.item.id, status: top.item.status, score: top.score } : null };
+    return { line: l.line, text: l.text, ...(l.closed ? { closed: true, status: l.status } : {}), match: top ? { id: top.item.id, status: top.item.status, score: top.score } : null };
   });
 }
 

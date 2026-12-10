@@ -60,7 +60,10 @@ export function renderLedgerMd(doc) {
       if (it.reported) lines.push('  - reported broken by the user after it was verified; run "fixledger verify" to see whether its check fails too');
       if (it.aliases?.length) lines.push(`  - also phrased as: ${it.aliases.map((a) => `"${oneLine(a)}"`).join('; ')}`);
       for (const d of it.detail ?? []) lines.push(`  - ${oneLine(d)}`);
-      for (const h of it.history ?? []) if (h.event === 'confirmed') lines.push(`  - confirmed working by the user, status unchanged: ${oneLine(String(h.note ?? ''))}`);
+      for (const h of it.history ?? []) {
+        if (h.event === 'confirmed') lines.push(`  - confirmed working by the user, status unchanged: ${oneLine(String(h.note ?? ''))}`);
+        else if (h.event === 'closed-in-tracker') lines.push(`  - ${oneLine(String(h.note ?? ''))}; not confirmed by a tester, status unchanged`);
+      }
       const meta = [`source: ${it.source}`];
       if (it.tags?.length) meta.push(`tags: ${it.tags.join(', ')}`);
       meta.push(`check: ${it.check ? oneLine(describeCheck(it.check)) : 'none'}`);

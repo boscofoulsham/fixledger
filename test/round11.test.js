@@ -9,10 +9,10 @@ import { emptyLedger } from '../src/ledger.js';
 import * as ops from '../src/ops.js';
 import * as parser from '../src/parser.js';
 import { APPS_BLIND11, APPS_R11, APPS_R11_EDGE, DIR_BLIND11, DIR_R11, DIR_R11_EDGE, evaluateBlind11, evaluateR11, evaluateR11Edge, readR4 } from './eval-r4-lib.js';
-import { cli, project } from './helpers.js';
+import { cli, csvAware, project } from './helpers.js';
 
 const { addItems } = ops;
-const { parseFeedback } = parser;
+const parseFeedback = csvAware(parser.parseFeedback);
 const T = '2026-12-04T10:00:00Z';
 const README = fs.readFileSync(fileURLToPath(new URL('../README.md', import.meta.url)), 'utf8');
 const SRC = (f) => fs.readFileSync(fileURLToPath(new URL(`../src/${f}`, import.meta.url)), 'utf8');
@@ -109,30 +109,28 @@ describe('H2: a form column is metadata only when its values are metadata-shaped
       assert.ok(texts(p).includes('Seat map is unreadable in dark mode'));
     });
   }
-  test('values of metadata shape are skipped with a trace: a date, a rating, a device string, a version, yes and no', () => {
-    const p = parseFeedback(FORM(['Which device?', 'Rating (1-5)', 'Use it daily?', 'What should we fix?'],
-      'iPhone iOS 18.1,4,Yes,Seat map is unreadable in dark mode',
-      'Zpix 8 Android 15,2,No,Return date can be before the outward date',
-      'iPhone iOS 17.5,5,Yes,Prices show in euros even though I picked pounds'));
-    assert.deepEqual(texts(p), ['Seat map is unreadable in dark mode', 'Return date can be before the outward date', 'Prices show in euros even though I picked pounds']);
+  test('values with a strict format are skipped with a trace (round 12): a date, a rating, a version; device strings and yes and no are items', () => {
+    const p = parseFeedback(FORM(['Which device?', 'Rating (1-5)', 'Version', 'What should we fix?'],
+      'iPhone iOS 18.1,4,1.4.2,Seat map is unreadable in dark mode',
+      'Zpix 8 Android 15,2/5,1.4.2,Return date can be before the outward date'));
+    assert.deepEqual(texts(p).sort(), ['Zpix 8 Android 15', 'Return date can be before the outward date', 'Seat map is unreadable in dark mode', 'iPhone iOS 18.1']);
+    assert.ok(p.items.find((i) => i.text === 'iPhone iOS 18.1').unsure, 'a context answer is flagged, not hidden');
   });
-  test('one outlier in a metadata column is an item: "iPhone - and please add landscape mode"', () => {
-    const p = parseFeedback(FORM(['Which device?', 'What should we fix?'],
-      'iPhone iOS 18.1,Seat map is unreadable in dark mode',
-      'iPhone - and please add landscape mode,Return date can be before the outward date',
-      'Zpix 8 Android 15,Prices show in euros even though I picked pounds'));
-    assert.ok(texts(p).includes('iPhone - and please add landscape mode'), JSON.stringify(texts(p)));
-    assert.ok(!texts(p).includes('iPhone iOS 18.1'));
-  });
-  test('a repeated short plain enum column is metadata; a column of different sentences is not', () => {
+  test('a repeated short plain answer (a plan, a team, a platform) is an item, not metadata; identical answers are one item with a count', () => {
     const p = parseFeedback(FORM(['Platform', 'What went wrong?'], 'Android,Seat map is unreadable in dark mode', 'iOS,Return date can be before the outward date', 'Android,Prices show in euros even though I picked pounds', 'iOS,Login code never arrives by email'));
-    assert.ok(!texts(p).includes('Android'));
-    assert.equal(texts(p).length, 4);
+    const android = p.items.filter((i) => i.text === 'Android');
+    assert.equal(android.length, 1);
+    assert.equal(android[0].count, 2);
+    assert.ok(android[0].detail.some((d) => /given 2 times/.test(d)));
+    assert.ok(p.skipped.some((k) => /the same answer as line/.test(k.reason)));
   });
-  test('a repeated short plain enum (a plan, a team) and a column of person names are metadata; the free text next to them is the item', () => {
-    const p = parseFeedback(FORM(['Plan', 'Your name', 'What went wrong?'], 'Free,Dana Okoro,Seat map is unreadable in dark mode', 'Pro,Ines Hart,Return date can be before the outward date', 'Free,Kit Alder,Prices show in euros even though I picked pounds', 'Pro,Mei Lund,Login code never arrives by email'));
-    assert.equal(texts(p).length, 4, JSON.stringify(texts(p)));
-    assert.ok(!texts(p).some((t) => /^(Free|Pro|Dana Okoro|Ines Hart|Kit Alder|Mei Lund)$/.test(t)));
+  test('the reviewer probe (hidden-cells): "iPad app", "Orb Watch app", "Dark mode", "Widgets" are items', () => {
+    const a = parseFeedback(CSV('Timestamp,What went wrong?,What should we build next?', '09/12/2026 10:00:01,The timer resets when I lock the phone,Orb Watch app', '09/12/2026 10:05:12,Sync takes ages on first launch,iPad app', '09/12/2026 10:07:12,Export is empty,Android app'));
+    for (const t of ['Orb Watch app', 'iPad app', 'Android app']) assert.ok(texts(a).includes(t), t);
+    const b = parseFeedback(CSV('Timestamp,What went wrong?,What would make it better for you?', '09/12/2026 10:00:01,Calendar sync drops recurring events,Dark mode', '09/12/2026 10:01:01,Timer overlay covers the stop button,Dark mode', '09/12/2026 10:02:01,Login link expires after a minute,Widgets'));
+    assert.ok(texts(b).includes('Dark mode') && texts(b).includes('Widgets'));
+    assert.ok(b.items.filter((i) => i.text === 'Dark mode').length === 1 && b.items.find((i) => i.text === 'Dark mode').count === 2);
+    assert.ok(!b.items.find((i) => i.text === 'Widgets').unsure, 'a bare noun phrase in a form answer is a request, not flagged');
   });
   test('the reviewer probe: a form whose questions the old word list read as metadata keeps every answer', () => {
     const csv = fs.readFileSync(fileURLToPath(new URL('./fixtures/r11/form-meta-questions.csv', import.meta.url)), 'utf8');
@@ -141,9 +139,9 @@ describe('H2: a form column is metadata only when its values are metadata-shaped
     assert.ok(!texts(p).some((t) => /@example\.com/.test(t)));
   });
   test('architecture: no question-wording list decides metadata; the README and the skill say it is the values', () => {
-    for (const f of ['parser.js', 'tables.js']) assert.doesNotMatch(SRC(f), /META_QUESTION/);
-    assert.match(README, /a column is metadata only when its values are metadata-shaped/);
-    assert.match(RULES, /metadata only if its values are metadata-shaped/);
+    for (const f of ['parser.js', 'tables.js']) assert.doesNotMatch(SRC(f), /META_QUESTION|REQUEST_HEAD/);
+    assert.match(README, /a column is metadata only when every non-empty value in it has a strict format/);
+    assert.match(RULES, /metadata only if every non-empty value has a strict format/);
     assert.match(RULES, /every other free-text column is items/);
   });
 });
@@ -179,7 +177,7 @@ describe('H3: any CSV with a header row is read column by column', () => {
     }
   });
   test('a raw row is never one item: a CSV row without a header row is read cell by cell and flagged', () => {
-    const p = parseFeedback('03/12/2026 10:02:11,ana@example.com,Seat map is unreadable in dark mode,A list view instead of the map\n');
+    const p = parseFeedback('03/12/2026 10:02:11,ana@example.com,Seat map is unreadable in dark mode,A list view instead of the map\n', { csv: true });
     assert.ok(p.items.length >= 1);
     assert.ok(!p.items.some((i) => /^03\/12\/2026/.test(i.text)));
     assert.ok(!p.items.some((i) => /example\.com/.test(`${i.text} ${i.detail.join(' ')} ${i.original ?? ''}`)));
@@ -191,11 +189,11 @@ describe('H3: any CSV with a header row is read column by column', () => {
   });
   test('email addresses are not written to the ledger or LEDGER.md', async () => {
     const dir = await project();
-    await cli(['add', '-'], { cwd: dir, input: TALLY });
+    await cli(['add', '-', '--csv'], { cwd: dir, input: TALLY });
     const md = fs.readFileSync(path.join(dir, '.fixledger', 'LEDGER.md'), 'utf8');
     const js = fs.readFileSync(path.join(dir, '.fixledger', 'ledger.json'), 'utf8');
     assert.doesNotMatch(md, /ana@example\.com/);
-    assert.doesNotMatch(js.replace(/"raw":\s*"[^"]*"/g, ''), /"text":\s*"[^"]*@example\.com/);
+    assert.doesNotMatch(js, /ana@example\.com/);
   });
   test('the reviewer data and the blind set: no request sits inside a raw row (nothing folded)', () => {
     for (const t of [evaluateR11(), evaluateBlind11()]) assert.equal(t.folded?.length ?? 0, 0, JSON.stringify(t.folded));
@@ -381,12 +379,12 @@ for (const [apps, dir, label] of [[APPS_R11, DIR_R11, 'review-11 lists'], [APPS_
 describe('docs: README and the agent skill describe round 11', () => {
   test('README', () => {
     assert.match(README, /A heading opens a confirmation block only when the whole heading is a completion word/);
-    assert.match(README, /Any CSV with a header row is read the same way/);
+    assert.match(README, /CSV is read only when you say so/);
     assert.match(README, /raises that item again/);
     assert.match(README, /Blind set 6/);
   });
   test('skill', () => {
-    assert.match(RULES, /A heading opens a confirmation block only when the whole heading is a completion word/);
+    assert.match(RULES, /A heading opens a confirmation block only when the whole heading is a completion phrase/);
     assert.match(RULES, /\[Forwarded from\]/);
     assert.match(RULES, /still happening/);
   });
