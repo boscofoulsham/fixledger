@@ -15,7 +15,7 @@ import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, n
 import { AUTO_THRESHOLD, TRIAGE_THRESHOLD } from './match.js';
 import { addItems, ciFailures, claim, confirmItem, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, selectItems, reraiseNote, snap, removeCheck, removeItems, reopen, setCheck, splitItem, supersede, verify, withdraw, wontfix } from './ops.js';
 import { parseList, parseTable } from './parser.js';
-import { closedRule, maskEmails } from './tables.js';
+import { closedRule, maskDeep, maskEmails } from './tables.js';
 import { renderLedgerMd, reportJson, reportText, statusText } from './render.js';
 import { STATUSES } from './status.js';
 import { UserError, colourEnabled, makePaint, nowIso, ordinal, plural, truncate } from './util.js';
@@ -403,7 +403,9 @@ export async function main(argv, ioIn = {}) {
   const safe = (s) => String(s).replace(/\r\n?/g, '\u21b5').replace(/\u001b(?!\[[0-9;]*m)|[\u0000-\u0008\u000b-\u001a\u001c-\u001f\u007f-\u009f]/g, '\ufffd');
   const out = (s = '') => io.stdout.write(`${safe(maskEmails(s))}\n`);
   const err = (s = '') => io.stderr.write(`${safe(maskEmails(s))}\n`);
-  const ctx = { io, paint, out, err };
+  // JSON is built from values that are masked first; the serialised text is never searched for addresses
+  const json = (v, indent) => io.stdout.write(`${safe(JSON.stringify(maskDeep(v), null, indent))}\n`);
+  const ctx = { io, paint, out, err, json };
   try {
     // -C/--dir is a global option: accepted before the command as well as after it
     let args = argv;
@@ -588,7 +590,7 @@ async function cmdAdd(args, ctx) {
   const counts = { added: 0, 're-raised': 0, 'needs-triage': 0, merged: 0, 'already-imported': 0 };
   for (const o of outcomes) counts[o.action] += 1;
   if (values.json) {
-    ctx.out(JSON.stringify({ dryRun: dry, source, autoThreshold: threshold, outcomes, headings: parsed.headings, skipped: parsed.skipped, closedInTracker: result.confirmed ?? [], counts, duplicateOf, ...(parsed.warning ? { warning: parsed.warning } : {}) }, null, 2));
+    ctx.json({ dryRun: dry, source, autoThreshold: threshold, outcomes, headings: parsed.headings, skipped: parsed.skipped, closedInTracker: result.confirmed ?? [], counts, duplicateOf, ...(parsed.warning ? { warning: parsed.warning } : {}) }, 2);
     return nothing && !duplicateOf ? 2 : 0;
   }
   if (duplicateOf) {
@@ -648,7 +650,7 @@ async function cmdConfirm(args, ctx) {
     for (const id of positionals) getItem(doc, id);
     return positionals.map((id) => confirmItem(doc, id, { at, note: values.note?.trim() || undefined }));
   });
-  if (values.json) ctx.out(JSON.stringify(done.map((i) => ({ id: i.id, status: i.status }))));
+  if (values.json) ctx.json(done.map((i) => ({ id: i.id, status: i.status })));
   else for (const i of done) ctx.out(`${i.id}: confirmed by the user, noted in its history. Status stays ${i.status}${i.status === 'verified' ? '' : ' (only a passing check verifies it)'}.`);
   return 0;
 }
@@ -697,7 +699,7 @@ async function cmdTriage(args, ctx) {
       : p.candidates.map((c) => ({ ...c, text: c.target.text, status: c.target.status })),
   }));
   if (values.json) {
-    ctx.out(JSON.stringify(pending.map((p) => ({ id: p.item.id, text: p.item.text, unsure: p.item.triage?.unsure ?? null, original: p.item.triage?.original ?? null, candidates: p.candidates.map((c) => ({ id: c.id, score: c.score, text: c.text ?? c.target.text, status: c.status ?? c.target.status, why: c.why ?? '' })) })), null, 2));
+    ctx.json(pending.map((p) => ({ id: p.item.id, text: p.item.text, unsure: p.item.triage?.unsure ?? null, original: p.item.triage?.original ?? null, candidates: p.candidates.map((c) => ({ id: c.id, score: c.score, text: c.text ?? c.target.text, status: c.status ?? c.target.status, why: c.why ?? '' })) })), 2);
     return 0;
   }
   if (pending.length === 0) {
@@ -886,7 +888,7 @@ async function cmdList(args, ctx) {
   if (wanted.length) items = items.filter((i) => wanted.includes(i.status));
   if (values.tag) items = items.filter((i) => i.tags.includes(values.tag));
   if (values.json) {
-    ctx.out(JSON.stringify(items, null, 2));
+    ctx.json(items, 2);
     return 0;
   }
   if (items.length === 0) {
@@ -909,7 +911,7 @@ async function cmdShow(args, ctx) {
   const { root } = locate(values, ctx);
   const item = getItem(loadLedger(root), positionals[0]);
   if (values.json) {
-    ctx.out(JSON.stringify(item, null, 2));
+    ctx.json(item, 2);
     return 0;
   }
   ctx.out(`${ctx.paint('bold', item.id)}  ${colourStatus(ctx.paint, item.status, statusText(item))}`);
@@ -1043,7 +1045,7 @@ async function cmdCheck(args, ctx) {
     const problem = checkProblem(check);
     if (problem) throw new UserError(problem);
     const res = await runCheck(check, { root, log: (l) => ctx.err(l) });
-    if (values.json) ctx.out(JSON.stringify({ id: tryId, outcome: res.outcome, detail: res.detail, output: res.output }));
+    if (values.json) ctx.json({ id: tryId, outcome: res.outcome, detail: res.detail, output: res.output });
     else ctx.out(`${tryId}: ${res.outcome === 'pass' ? ctx.paint('green', 'PASS') : res.outcome === 'skip' ? ctx.paint('yellow', 'SKIP') : ctx.paint('red', 'FAIL')}: ${res.detail} (not saved)`);
     if (!values.json && res.output && res.outcome === 'fail') {
       ctx.out('output (failure lines, then the last lines):');
@@ -1052,7 +1054,7 @@ async function cmdCheck(args, ctx) {
     return res.outcome === 'pass' ? 0 : 1;
   }
   const { item, replaced } = await mutate(root, ctx, (doc) => setCheck(doc, idArg, check, at, { force: Boolean(values.force), add: Boolean(values.add) }));
-  if (values.json) ctx.out(JSON.stringify({ id: item.id, check, status: item.status, replaced }));
+  if (values.json) ctx.json({ id: item.id, check, status: item.status, replaced });
   else ctx.out(`${item.id}: check ${replaced ? 'replaced' : values.add && item.check.type === 'all' ? 'added (all checks must pass)' : 'set'}: ${describeCheck(item.check)}`);
   return 0;
 }
@@ -1077,7 +1079,7 @@ async function cmdClaim(args, ctx) {
     return positionals.map((id) => claim(doc, id, { at, note: values.note, commit, dirty }));
   });
   if (values.json) {
-    ctx.out(JSON.stringify(results.map((r) => ({ id: r.item.id, status: r.item.status, noop: r.noop }))));
+    ctx.json(results.map((r) => ({ id: r.item.id, status: r.item.status, noop: r.noop })));
     return 0;
   }
   const where = commit ? ` (HEAD ${commit.slice(0, 12)}${dirty ? ', uncommitted changes' : ''})` : '';
@@ -1241,22 +1243,7 @@ async function cmdVerify(args, ctx) {
   const failures = ciFailures(s, run, { allowSkips: values['allow-skips'], allowUnchecked: values['allow-unchecked'] });
   const exit = values.ci && failures.length > 0 && !dry ? 1 : 0;
   if (json) {
-    ctx.out(
-      JSON.stringify(
-        {
-          build,
-          dryRun: dry,
-          results: run.results,
-          summary: s,
-          newlyRegressed: run.newlyRegressed,
-          skipped: run.skipped,
-          ciFailures: values.ci ? failures : undefined,
-          exitCode: exit,
-        },
-        null,
-        2,
-      ),
-    );
+    ctx.json({ build, dryRun: dry, results: run.results, summary: s, newlyRegressed: run.newlyRegressed, skipped: run.skipped, ciFailures: values.ci ? failures : undefined, exitCode: exit }, 2);
     return exit;
   }
   ctx.out('');
@@ -1281,7 +1268,7 @@ async function cmdReport(args, ctx) {
   if (values.md && values.json) throw new UserError('choose one of --md and --json');
   const { root } = locate(values, ctx);
   const doc = loadLedger(root);
-  if (values.json) ctx.out(JSON.stringify(reportJson(doc), null, 2));
+  if (values.json) ctx.json(reportJson(doc), 2);
   else ctx.out(reportText(doc, { md: values.md }).replace(/\n$/, ''));
   return 0;
 }

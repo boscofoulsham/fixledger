@@ -177,6 +177,17 @@ function splitOff(item, text) {
   return key !== identityKey(item.text) && (item.notSame ?? []).includes(key);
 }
 
+/** Words too common in feedback to make two lines of one paste a pair. */
+export const IN_PASTE_COMMON = new Set(
+  'cant cannot doesnt dont wont isnt arent didnt couldnt wouldnt shouldnt number numbers field fields date dates page pages button buttons screen screens app apps even also time list lists name names items item text show shows shown when with that this from should would could again still make need needs please want like only just about after before into onto over under then than more most some does doing have having been being there their they them what which while where whenever always never every each other same both much many very really thing things user users menu view option options setting settings change changes changed'.split(' '),
+);
+/** The rule for an earlier line of the same paste, as a sentence: the README prints this text. */
+export function inPasteRule() {
+  return `A near repeat inside the same list is offered as a triage candidate, with the note "earlier in this list", only when the two lines share a word of four or more letters that at most those two different lines of the paste use (words are counted over this paste only, never over the ledger, and an identical line counts once), and either their score is at least ${IN_PASTE_SCORE} or the later line points back ("+1", "same", "me too", "ditto", "agree", "likewise", with or without an @name first). These common words never count as shared: ${[...IN_PASTE_COMMON].join(', ')}. Two lines that name different quoted text are never paired. Lines that follow one template ("Make the logo bigger on the X page") therefore do not flag each other.`;
+}
+/** The lowest score at which one shared rare word is enough for an earlier line of the same paste to be offered. */
+export const IN_PASTE_SCORE = 0.43;
+
 /**
  * Add parsed items to the ledger. Items identical to an existing item (byte-identical after trimming the line
  * and a leading list marker, under the same section headings; nothing is folded) are recorded as re-raised; everything with a plausible candidate is
@@ -214,11 +225,11 @@ export function addItems(doc, parsed, opts) {
   });
   const weights = buildWeights([...work.items.map((i) => i.text), ...parsed.map((p) => p.text)]);
   const index = new CandidateIndex(work.items);
-  // How many texts (ledger and this paste together) use each word; an earlier item of the same list counts as a
-  // weak candidate only through a word that nothing else uses.
+  // How many different lines of this paste (the ledger does not count) use each word; an earlier item of the same list counts
+  // as a weak candidate only through a word that at most the pair uses.
   /** @type {Map<string, number>} */
   const pasteDf = new Map();
-  for (const t of [...work.items.map((i) => i.text), ...parsed.map((q) => q.text)]) for (const w of normalise(t).set) pasteDf.set(w, (pasteDf.get(w) ?? 0) + 1);
+  for (const t of new Set(parsed.map((q) => normalise(q.text).tokens.join(' ')))) for (const w of new Set(t.split(' '))) pasteDf.set(w, (pasteDf.get(w) ?? 0) + 1);
   /** @type {AddOutcome[]} */
   const out = [];
   const batchIds = new Set();
@@ -247,8 +258,11 @@ export function addItems(doc, parsed, opts) {
         // Lines of one list that merely follow the same template ("Make the logo bigger on the X page") share only
         // words every line uses: an earlier line needs a word that, in this paste, only the pair uses.
         const theirs = normalise(c.item.text).set;
-        const rare = [...normalise(p.text).set].some((t) => theirs.has(t) && t.length >= 4 && !/^\d/.test(t) && (pasteDf.get(t) ?? 0) <= 2);
-        // two lines that each name something in quotes, and name different things, are two requests
+        const rareWords = [...normalise(p.text).set].filter((t) => theirs.has(t) && t.length >= 4 && !/^\d/.test(t) && !IN_PASTE_COMMON.has(t) && (pasteDf.get(t) ?? 0) <= 2);
+        // a shared rare word is evidence only with a score of its own
+        // a line that points back ("+1 to the HEIC thing", "same here, ...") needs only the shared word
+        const pointer = /^(?:@\S+\s+)?\W*(?:\+1|same\b|me too|ditto|agree|likewise)/i.test(p.text);
+        const rare = rareWords.length >= 1 && (pointer || c.score >= IN_PASTE_SCORE);
         return rare && !(c.blockers ?? []).includes('different quoted text');
       },
     );

@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { NATURAL, SETS, evaluatePlain } from './eval-plain-lib.js';
+import { inPasteRule } from '../src/ops.js';
 import { PASTED_PATTERNS } from '../src/parser.js';
 import { closedRule } from '../src/tables.js';
 
@@ -55,7 +56,8 @@ export function renderNotes() {
 const BLOCKS = [
   ['tables', () => `Measured by the current code on plain lists, one request per line (the labelled lists of earlier review rounds with the chat, e-mail and form text taken out, the tester's wording kept). Triage decisions are made by a script that links when the right item is a candidate and otherwise marks the item new, as a careful agent would:\n\n${renderTables()}`],
   ['notes', renderNotes],
-  ['pasted', () => `If lines look like a pasted chat, ticket or e-mail, they are still added, and \`add\` prints one warning saying the conversion step was skipped. The warning fires on a line that matches one of these layouts, and on nothing else:\n\n${PASTED_PATTERNS.map(([d]) => `- ${d}`).join('\n')}`],
+  ['pasted', () => `If a line matches one of these layouts, it is still added, and \`add\` prints one warning saying the conversion step was skipped (a pasted chat, ticket or e-mail that uses none of them gets no warning):\n\n${PASTED_PATTERNS.map(([d]) => `- ${d}`).join('\n')}`],
+  ['inpaste', inPasteRule],
   ['closed', () => `A row whose status cell is ${closedRule()}.`],
 ];
 

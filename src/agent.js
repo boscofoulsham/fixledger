@@ -64,6 +64,11 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
      keep them as lines and let a check decide.
    - A Markdown table in a paste is a table of requests only when each row is one request; write each row's request as a line.
      Rows that hold a status or a person as well as a request keep only the request. The header row and the \`---|---\` row are dropped.
+   - "+1 on the double reminders, happens on my Android too": the platform is context, not a request of its own. Write the line
+     for what is asked ("The reminders fire twice, on Android too") or, when you cannot tell what the second person adds,
+     the same line as the first. Never write "happens on my Android too" alone as an item.
+   - A comment that a designer or developer marked "Resolved" is still the tester's feedback: keep the line (as with a ticked
+     box) and let a check decide. Vote counts ("▲ 14 ▼"), "Reply · Resolve" and similar footers are not requests: drop them.
    - A forwarded message is feedback: keep its requests (the forwarder's header lines are metadata, the forwarded words are the
      tester's). A tester who agrees to a change the founder proposed ("an undo would be fine") makes that change part of their
      line ("Add an undo for deleting an entry"); the founder's proposal alone is not a request.

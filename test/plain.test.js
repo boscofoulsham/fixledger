@@ -49,7 +49,7 @@ describe('plain list: one request per line', () => {
   test('add: a repeated identical line in one list is merged, a different one is not', async () => {
     const dir = await project();
     const r = json(await cli(['add', '-', '--json'], { cwd: dir, input: 'Login does nothing\nLogin does nothing\nLogin does nothing.\n' }));
-    assert.equal(r.counts.added, 2);
+    assert.equal(r.counts.added + r.counts['needs-triage'], 2);
     assert.equal(ledger(dir).items.length, 2);
   });
   test('add prints the chat warning and still exits 0', async () => {

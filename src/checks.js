@@ -65,11 +65,61 @@ function killTree(child) {
 export function checkKeys(check) {
   if (!check) return [];
   if (check.type === 'all') return [...new Set((check.checks ?? []).flatMap(checkKeys))].sort();
-  const rest = { ...check };
-  delete rest.timeout;
-  if (typeof rest.cmd === 'string') rest.cmd = rest.cmd.trim().replace(/\s+/g, ' ');
-  const sorted = Object.fromEntries(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)));
-  return [JSON.stringify(sorted)];
+  return [JSON.stringify(canonical(check))];
+}
+
+/** A string as typed, with the spaces that do not matter taken out. @param {any} v */
+const tidy = (v) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : v);
+/** A path or glob: trimmed, forward slashes, no leading "./", no doubled slashes. @param {any} v */
+const tidyPath = (v) => (typeof v === 'string' ? tidy(v).replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/^(?:\.\/)+/, '') : v);
+/** A list of strings in no particular order, each tidied, duplicates dropped. @param {any} v */
+const tidyList = (v) => (Array.isArray(v) ? [...new Set(v.map(tidy))].sort() : v);
+
+/**
+ * The effective configuration of one check: defaults filled in, strings tidied, paths normalised, the timeout left out. Whatever
+ * is the same here runs the same, however the flags were spelled.
+ * @param {any} c
+ */
+export function canonical(c) {
+  switch (c.type) {
+    case 'cmd':
+      return { type: 'cmd', cmd: tidy(c.cmd) };
+    case 'grep':
+      return {
+        type: 'grep',
+        glob: tidyPath(c.glob),
+        contains: tidy(c.contains) ?? null,
+        notContains: tidy(c.notContains) ?? null,
+        regex: Boolean(c.regex),
+        ignoreCase: Boolean(c.ignoreCase),
+        all: Boolean(c.all),
+        allowNoFiles: Boolean(c.allowNoFiles),
+      };
+    case 'http':
+      return {
+        type: 'http',
+        url: tidy(c.url),
+        expectStatus: String(c.expectStatus ?? 200).trim().toLowerCase(),
+        bodyContains: tidyList(c.bodyContains) ?? [],
+        bodyNotContains: tidyList(c.bodyNotContains) ?? [],
+      };
+    case 'screensweep':
+      return {
+        type: 'screensweep',
+        route: tidy(c.route),
+        state: tidy(c.state) ?? null,
+        noIssue: tidy(c.noIssue) ?? null,
+        textVisible: tidy(c.textVisible) ?? null,
+        anyState: Boolean(c.anyState),
+        allowUnknownId: Boolean(c.allowUnknownId),
+        report: tidyPath(c.report ?? DEFAULT_SCREENSWEEP_REPORT),
+      };
+    default: {
+      const rest = { ...c };
+      delete rest.timeout;
+      return rest;
+    }
+  }
 }
 
 /** The keys recorded at a report (a JSON array; older ledgers stored the check object itself). @param {string|undefined} stored */

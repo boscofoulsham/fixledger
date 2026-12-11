@@ -3,13 +3,16 @@
 // question wording. The helpers here read records (quotes may span lines), match header names, read one status word and mask
 // email addresses.
 
-const EMAIL_ANYWHERE = /[^\s@,;<>"()]{1,64}@[^\s@,;<>"()]{1,255}\.[A-Za-z]{2,}/g;
+// local@domain in any shape: a plain or quoted local part (any letters, plus tags), a dotted domain whose last label may be
+// non-ASCII or punycode, or an IP literal; the full-width at sign counts. The local part starts after a backslash, slash or colon
+// ("C:\\Users\\cara@example.com" masks cara, not the path).
+const EMAIL_ANYWHERE = /("[^"\r\n]{1,64}"|[^\s@\uff20,;<>"()\\/:[\]]{1,64})([@\uff20])((?:[^\s@\uff20,;<>"()[\]]{1,255}\.[\p{L}\p{N}-]{2,})|\[(?:IPv6:)?[0-9A-Fa-f:.]{2,45}\])/gu;
 
 /** An email address with its local part masked: ana.brook@example.com becomes a***@example.com. @param {string} s */
 export function maskEmails(s) {
   const t = String(s);
-  if (!t.includes('@')) return t;
-  return t.replace(EMAIL_ANYWHERE, (m) => `${m[0]}***${m.slice(m.lastIndexOf('@'))}`);
+  if (!/[@\uff20]/.test(t)) return t;
+  return t.replace(EMAIL_ANYWHERE, (_m, local, at, domain) => `${local[0] === '"' ? `"${local[1]}` : local[0]}***${local[0] === '"' ? '"' : ''}${at}${domain}`);
 }
 
 /** Mask every string inside a value (objects and arrays are walked, a copy is returned). @param {any} v @param {(path: string[]) => boolean} [skip] */
@@ -86,13 +89,13 @@ export function readRecords(text, sep) {
 
 /** The words that close a row when they are the whole status cell. The regexes below accept exactly these. */
 export const CLOSED_WORDS = ['Done', 'Closed', 'Fixed', 'Resolved', 'Complete', 'Completed', "Won't fix", "Won't do", 'Wontfix', 'Duplicate'];
-const CLOSED_WORD = /^(?:closed|done|resolved|fixed|complete|completed)$|^(?:won'?t|wont) ?(?:fix|do)$|^duplicate$/i;
-const START_WORD = /^(?:closed|done|resolved|fixed|complete|completed|duplicate|won'?t ?(?:fix|do)|wont ?(?:fix|do))\b/i;
+const CLOSED_WORD = /^(?:closed|done|resolved|fixed|complete|completed)$|^(?:won'?t|wont)[ _-]?(?:fix|do)$|^duplicate$/i;
+const START_WORD = /^(?:closed|done|resolved|fixed|complete|completed|duplicate|won'?t[ _-]?(?:fix|do)|wont[ _-]?(?:fix|do))\b/i;
 
 /** The rule for a status column, as one sentence fragment: README, the agent instructions and `add --help` all print this text. */
 export function closedRule() {
   const words = `${CLOSED_WORDS.slice(0, -1).join(', ')} or ${CLOSED_WORDS.at(-1)}`;
-  return `${words}, as the whole cell (capitals, quote marks and apostrophes of any kind, the marks . ! : ; , and brackets of any kind, emoji with their skin tones and flags, check marks, and a trailing date, time or version, with or without "in", "on", "at", "by" or "since" before it, such as ${DATE_FORMS.join(', ')} do not matter; a question mark or any other word keeps the row an item, flagged with that text)`;
+  return `${words}, as the whole cell (capitals, quote marks and apostrophes of any kind, the marks . ! : ; , and brackets of any kind, emoji with their skin tones and flags, check marks (a cross, a thumbs-down or a sad face keeps the row an item), and up to three trailing dates, times or versions, each in exactly one of these forms, with or without "in", "on", "at", "by" or "since" before it, and a hyphen, en dash, em dash, comma or colon before it: ${DATE_FORMS.join(', ')}, do not matter; any other date or time ("14h00", "Fixed in build 57") keeps the row an item; a question mark or any other word keeps the row an item, flagged with that text)`;
 }
 
 /** Curly, corner, full-width and other apostrophes and quotes become the plain ones, so "Won’t fix" is "Won't fix". @param {string} s */
@@ -108,10 +111,23 @@ export const startsClosed = (cell) => START_WORD.test(tidy(cell));
 
 const MON = '(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\\.?';
 const DAY = '\\d{1,2}(?:st|nd|rd|th)?';
-// a date, a time or a version at the end of the cell: "Dec 8, 2026", "8 Dec", "8th Dec", "8-Dec-2026", "8/12", "08.12.", "2026-12-08", "10:42 AM", "v2", "1.3.0", "2.0.1-beta"
-const TRAILING = new RegExp(`(?:\\s*[-–,:]\\s*|\\s+)(?:(?:in|on|at|by|since|as of)\\s+)?(?:${MON}\\s+${DAY}(?:,?\\s+\\d{2,4})?|${DAY}[\\s-]+${MON}(?:[\\s,-]+\\d{2,4})?|\\d{1,4}[/.-]\\d{1,2}(?:[/.-]\\d{1,4})?\\.?|\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[ap]m)?|v\\d+(?:\\.\\d+)*(?:-[a-z0-9.]+)?|\\d+(?:\\.\\d+)+(?:-[a-z0-9.]+)?)\\s*$`, 'i');
-/** The forms the rule text lists, for the tests and the README. */
-export const DATE_FORMS = ['Dec 8, 2026', '8 Dec', '8th Dec', '8-Dec-2026', '8/12', '12/8/26', '08.12.', '2026-12-08', '10:42 AM', 'v2', '1.3.0', '2.0.1-beta'];
+const WEEKDAY = '(?:(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\\.?,?\\s+)?';
+const YEAR = "(?:\\d{4}|\\d{2}|'\\d{2})";
+// the only trailing forms that are ignored (DATE_FORMS lists one of each; anything else keeps the row flagged)
+const TRAILING_FORMS = [
+  `${WEEKDAY}${MON}\\s+${DAY}(?:,?\\s+${YEAR})?`, // Dec 8, 2026   Tue Dec 8
+  `${WEEKDAY}${DAY}\\.?[\\s-]+${MON}(?:[\\s,-]+${YEAR})?`, // 8 Dec   8th Dec   8. Dec   8-Dec-2026   Tue 8 Dec   8 Dec '26
+  '\\d{4}-\\d{2}-\\d{2}[T ]\\d{1,2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:\\s?(?:z|utc|[+-]\\d{2}:?\\d{2}))?', // 2026-12-08T10:42Z
+  '\\d{1,4}[/.-]\\d{1,2}(?:[/.-]\\d{1,4})?\\.?', // 8/12   12/8/26   08.12.   2026-12-08
+  '\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[ap]m)?|\\d{1,2}\\s?[ap]m', // 10:42 AM   2pm
+  'v\\d+(?:\\.\\d+)*(?:-[a-z0-9.]+)?(?:\\s+\\d+)?|\\d+(?:\\.\\d+)+(?:-[a-z0-9.]+)?(?:\\s+\\d+)?', // v2   1.3.0   2.0.1-beta   1.4 (57)
+];
+const TRAILING = new RegExp(`(?:\\s*[-–—,:]\\s*|\\s+)(?:(?:in|on|at|by|since|as of)\\s+)?(?:${TRAILING_FORMS.join('|')})\\s*$`, 'i');
+/** One example of each trailing form that is ignored, for the tests and the rule text. */
+export const DATE_FORMS = ['Dec 8, 2026', '8 Dec', '8th Dec', '8. Dec', '8-Dec-2026', "8 Dec '26", 'Tue 8 Dec', '8/12', '12/8/26', '08.12.', '2026-12-08', '2026-12-08T10:42Z', '10:42 AM', '2pm', 'v2', '1.3.0', '2.0.1-beta', '1.4 (57)'];
+
+/** Marks that say the opposite of done, so a cell holding one never closes a row. */
+const NOT_DONE = /\u274c|\u2716|\u2717|\u2718|\u26d4|\u{1f6ab}|\u{1f44e}|\u{1f61e}|\u{1f622}|\u2639|\u{1f641}|:\(/u;
 
 /**
  * Does the WHOLE status cell say closed? See closedRule() for what is ignored. Anything else counts: another word ("Done - not
@@ -119,6 +135,7 @@ export const DATE_FORMS = ['Dec 8, 2026', '8 Dec', '8th Dec', '8-Dec-2026', '8/1
  * row. @param {string} cell
  */
 export function wholeClosedWord(cell) {
+  if (NOT_DONE.test(String(cell))) return false;
   let t = tidy(cell);
   for (let n = 0; n < 3; n++) t = t.replace(TRAILING, '').trim();
   t = t.replace(/[.!:;,"]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^'+|'+$/g, '');
