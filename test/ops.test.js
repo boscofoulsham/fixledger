@@ -331,7 +331,7 @@ describe('verify', () => {
     // the same check passing again proves nothing: it passed before the user reported the item
     assert.equal(d.items[0].status, 'open');
     assert.equal(d.items[0].suspect, true);
-    assert.ok(ciFailures(run.summary, run).some((r) => /re-raised/.test(r)));
+    assert.ok(ciFailures(run.summary, run).some((r) => /marked \*/.test(r)));
   });
 });
 

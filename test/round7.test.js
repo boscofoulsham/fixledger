@@ -110,6 +110,8 @@ describe('H3, H7: split restores the exact prior state, tags are not inherited, 
     await cli(['wontfix', 'FB-002', '--reason', 'a different request, kept out of this test', '--confirm'], { cwd: dir });
     assert.equal((await cli(['verify', '--ci', '--build', 'b2'], { cwd: dir })).code, 1);
     assert.equal((await cli(['check', 'FB-001', '--confirm'], { cwd: dir })).code, 0);
+    // FB-002 was split off a marked item, so it is marked too (even closed): CI fails until a person has read it as well
+    assert.equal((await cli(['check', 'FB-002', '--confirm'], { cwd: dir })).code, 0);
     await cli(['claim', 'FB-001'], { cwd: dir });
     const v = await cli(['verify', '--ci', '--build', 'b2b'], { cwd: dir });
     assert.equal(v.code, 0, v.out);
@@ -127,6 +129,7 @@ describe('H3, H7: split restores the exact prior state, tags are not inherited, 
     await cli(['wontfix', 'FB-002', '--reason', 'kept out of this test', '--confirm'], { cwd: dir });
     assert.equal((await cli(['verify', '--ci', '--build', 'b3'], { cwd: dir })).code, 1);
     await cli(['check', 'FB-001', '--confirm'], { cwd: dir });
+    await cli(['check', 'FB-002', '--confirm'], { cwd: dir });
     await cli(['claim', 'FB-001'], { cwd: dir });
     const v = await cli(['verify', '--ci', '--build', 'b4'], { cwd: dir });
     assert.equal(v.code, 0, v.out);

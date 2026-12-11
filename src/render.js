@@ -31,7 +31,7 @@ export function buildLine(b) {
 
 /** Status text for one item: `*` = re-raised after it passed, `?` = needs triage. */
 export function statusText(item) {
-  return `${item.status}${item.reported ? ' (reported)' : ''}${item.suspect && item.status !== 'wontfix' ? '*' : ''}${item.triage ? '?' : ''}`;
+  return `${item.status}${item.reported ? ' (reported)' : ''}${item.suspect ? '*' : ''}${item.triage ? '?' : ''}`;
 }
 
 function oneLine(s) {
@@ -141,7 +141,7 @@ export function reportText(doc, opts = {}) {
   );
   const attention = STATUS_ORDER.slice(0, 5).flatMap((st) => doc.items.filter((i) => i.status === st));
   const flagged = new Set(attention.map((i) => i.id));
-  for (const i of doc.items) if ((i.triage || (i.suspect && i.status !== 'wontfix')) && !flagged.has(i.id)) attention.push(i);
+  for (const i of doc.items) if ((i.triage || i.suspect || (i.reported && i.status !== 'regressed')) && !flagged.has(i.id)) attention.push(i);
   if (attention.length) {
     lines.push(h('Needs attention'));
     for (const i of attention) {

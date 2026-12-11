@@ -431,7 +431,7 @@ function refuseMarked(items, opts, verb) {
   const marked = items.filter(isMarked);
   if (marked.length && !opts?.confirm) {
     const ids = marked.map((i) => i.id).join(', ');
-    throw new UserError(`${ids} ${marked.length === 1 ? 'is' : 'are'} marked * (the user reported ${marked.length === 1 ? 'it' : 'them'} broken again), so only a person may ${verb} ${marked.length === 1 ? 'it' : 'them'}: the person runs this command with --confirm. Agents never pass --confirm.`);
+    throw new UserError(`${ids} ${marked.length === 1 ? 'is' : 'are'} marked * (the user reported ${marked.length === 1 ? 'it' : 'them'} broken again), so only a person may ${verb} ${marked.length === 1 ? 'it' : 'them'}: ${opts?.decide ? 'a decisions file never moves a marked item; the person runs the command itself' : 'the person runs this command'} with ${verb === 'remove' ? `--force --confirm (fixledger remove ${ids.replace(/, /g, " ")} --force --confirm)` : '--confirm'}. Agents never pass --confirm.`);
   }
 }
 
@@ -440,7 +440,7 @@ function refuseMarked(items, opts, verb) {
  * that was added without a "?") can be merged too. Safeguards: the target must not be waiting for
  * triage; the item being merged away must be a plain open item without a check unless `force`.
  * @param {any} doc @param {string} newIdInput @param {string} targetIdInput @param {string} at
- * @param {{force?: boolean}} [opts]
+ * @param {{force?: boolean, confirm?: boolean}} [opts]
  */
 export function linkItems(doc, newIdInput, targetIdInput, at, opts = {}) {
   const item = getItem(doc, newIdInput);
@@ -449,6 +449,10 @@ export function linkItems(doc, newIdInput, targetIdInput, at, opts = {}) {
   if (target.triage) throw new UserError(`${target.id} is itself waiting for triage; decide it first ("fixledger new ${target.id}" or link it)`);
   if (!opts.force && (item.check || (item.status !== 'open' && !item.triage) || item.status === 'wontfix')) {
     throw new UserError(`${item.id} is ${item.status}${item.check ? ' and has a check' : ''}; merging it into ${target.id} would drop that. Remove the check or reopen it first, or pass --force if you are sure.`);
+  }
+  // a marked item, or a marked target, must end up somewhere the mark is shown and counted: only an open or verified target will do
+  if ((isMarked(item) || isMarked(target)) && !['open', 'verified'].includes(target.status) && !opts.confirm) {
+    throw new UserError(`${isMarked(item) ? item.id : target.id} is marked * (the user reported it broken again) and ${target.id} is ${target.status}, not open or verified, so the mark could be lost from view: only a person may link them, with the link command and --confirm${opts.decide ? ' (a decisions file never does)' : ''}. Agents never pass --confirm.`);
   }
   const extra = Math.max(0, (item.raised ?? 1) - 1);
   const willRegress = target.status === 'verified' && Boolean(target.check);
@@ -778,7 +782,7 @@ export function summarize(doc) {
   let openNoCheck = 0;
   for (const it of doc.items) {
     counts[it.status] += 1;
-    if (it.suspect && it.status !== 'wontfix') suspect += 1;
+    if (it.suspect || (it.reported && it.status !== 'regressed')) suspect += 1;
     if (it.triage) triage += 1;
     if (it.status === 'open' && !it.check) openNoCheck += 1;
   }
@@ -905,7 +909,7 @@ export function ciFailures(summary, run, opts = {}) {
   if (summary.regressed) reasons.push(`${summary.regressed} regressed`);
   if (summary.failing) reasons.push(`${summary.failing} failing`);
   if (summary.unchecked) reasons.push(`${summary.unchecked} claimed without a check`);
-  if (summary.suspect) reasons.push(`${summary.suspect} verified but re-raised`);
+  if (summary.suspect) reasons.push(`${summary.suspect} marked * (reported broken again; only a person clears it)`);
   if (summary.triage) reasons.push(`${summary.triage} need triage ("fixledger triage")`);
   if (!opts.allowUnchecked && summary.openNoCheck) reasons.push(`${summary.openNoCheck} open without a check`);
   if (!opts.allowSkips && run.skipped.length) reasons.push(`${run.skipped.length} check(s) could not run (skipped)`);

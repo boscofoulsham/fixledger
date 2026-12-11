@@ -13,7 +13,7 @@ import { runDemo } from './demo.js';
 import { gitDirty, gitHead, gitTopLevel } from './git.js';
 import { DIR_NAME, emptyLedger, findRoot, ledgerPaths, loadConfig, loadLedger, normaliseId, saveLedger, withLock, atomicWrite } from './ledger.js';
 import { AUTO_THRESHOLD, TRIAGE_THRESHOLD } from './match.js';
-import { addItems, ciFailures, claim, confirmItem, confirmNew, getItem, linkItems, moreCandidates, pendingTriage, selectItems, reraiseNote, snap, removeCheck, removeItems, reopen, setCheck, splitItem, supersede, verify, withdraw, wontfix } from './ops.js';
+import { addItems, ciFailures, claim, confirmItem, confirmNew, getItem, isMarked, linkItems, moreCandidates, pendingTriage, selectItems, reraiseNote, snap, removeCheck, removeItems, reopen, setCheck, splitItem, supersede, verify, withdraw, wontfix } from './ops.js';
 import { parseList, parseTable } from './parser.js';
 import { closedRule, maskDeep, maskEmails } from './tables.js';
 import { renderLedgerMd, reportJson, reportText, statusText } from './render.js';
@@ -161,12 +161,12 @@ Items marked "check this one" are table rows whose status cell starts with a clo
 
 Exit code is 0; the list is empty when nothing is pending.
 `,
-  link: `Usage: fixledger link FB-new FB-existing [--force]
+  link: `Usage: fixledger link FB-new FB-existing [--force] [--confirm]
 
 FB-new is the same request as FB-existing. FB-new can be waiting for triage or any plain open item
-without a check (a duplicate you spot later). --force merges an item that has a check or a claim. FB-new is removed and FB-existing
+without a check (a duplicate you spot later). --force merges an item that has a check or is not open (claimed, failing, verified, regressed, wontfix). FB-new is removed and FB-existing
 is recorded as raised again, with the new wording kept as an alias. If FB-existing was verified or
-claimed with a check it is marked. A marked item that is linked into another leaves that one marked too. A verified item becomes "regressed (reported)" until verify runs its
+claimed with a check it is marked. A marked item that is linked into another leaves that one marked too; when either item is marked and FB-existing is not open or verified (claimed, failing, regressed, wontfix), a PERSON must pass --confirm (agents never do; decide lines never carry it, so they refuse). A verified item becomes "regressed (reported)" until verify runs its
 check, and stays "open*" when the check passes (the check may be too weak).
 `,
   split: `Usage: fixledger split FB-007 --event 3
@@ -425,12 +425,14 @@ export async function main(argv, ioIn = {}) {
     const [first, ...restArgs] = args;
     const rest = first !== undefined && COMMANDS[first] ? [...restArgs, ...lead] : restArgs;
     if (first === undefined || first === '-h' || first === '--help' || first === 'help') {
-      if (first === 'help' && rest[0] && HELP[rest[0]]) out(HELP[rest[0]]);
-      else out(TOP_HELP);
+      const text = first === 'help' && rest[0] && HELP[rest[0]] ? HELP[rest[0]] : TOP_HELP;
+      if (wantsJson) json({ help: text });
+      else out(text);
       return first === undefined ? 2 : 0;
     }
     if (first === '-V' || first === '--version') {
-      out(VERSION);
+      if (wantsJson) json({ version: VERSION });
+      else out(VERSION);
       return 0;
     }
     const handler = COMMANDS[first];
@@ -454,11 +456,13 @@ export async function main(argv, ioIn = {}) {
 /** Handle --help/--version for a command; returns exit code or null. */
 function early(cmd, values, ctx) {
   if (values.help) {
-    ctx.out(HELP[cmd]);
+    if (values.json) ctx.json({ help: HELP[cmd] });
+    else ctx.out(HELP[cmd]);
     return 0;
   }
   if (values.version) {
-    ctx.out(VERSION);
+    if (values.json) ctx.json({ version: VERSION });
+    else ctx.out(VERSION);
     return 0;
   }
   return null;
@@ -773,18 +777,18 @@ async function triageDecide(values, ctx) {
     for (const st of steps) {
       try {
         if (st.verb === 'link') {
-          const { target, wasStatus } = linkItems(doc, st.id, st.other, at);
+          const { target, wasStatus } = linkItems(doc, st.id, st.other, at, { decide: true });
           res.push(`${normaliseId(st.id)} merged into ${target.id}: raised ${ordinal(target.raised)} time (${reraiseNote(target, wasStatus)})`);
         } else if (st.verb === 'new') {
           res.push(`${confirmNew(doc, st.id, at).id} kept as a separate item`);
         } else if (st.verb === 'remove') {
-          const [it] = removeItems(doc, [st.id], { at, reason: 'not a request (triage)', force: st.force });
+          const [it] = removeItems(doc, [st.id], { at, reason: 'not a request (triage)', force: st.force, decide: true });
           res.push(`${it.id} removed`);
         } else if (st.verb === 'supersede') {
-          const { old, fresh } = supersede(doc, st.id, st.other, at);
+          const { old, fresh } = supersede(doc, st.id, st.other, at, { decide: true });
           res.push(`${old.id} closed: superseded by ${fresh.id}`);
         } else {
-          const { item } = withdraw(doc, st.other, undefined, at, st.id);
+          const { item } = withdraw(doc, st.other, undefined, at, st.id, { decide: true });
           res.push(`${item.id} closed: withdrawn by the user (their words: ${item.wontfixReason.replace(/^withdrawn by the user: /, '')})`);
         }
       } catch (e) {
@@ -804,15 +808,16 @@ async function triageDecide(values, ctx) {
 }
 
 async function cmdLink(args, ctx) {
-  const { values, positionals } = parse('link', args, { ...WRITE_OPTS, force: { type: 'boolean' } });
+  const { values, positionals } = parse('link', args, { ...WRITE_OPTS, force: { type: 'boolean' }, confirm: { type: 'boolean' } });
   const e = early('link', values, ctx);
   if (e !== null) return e;
   if (positionals.length !== 2) throw new UserError('link needs two ids: fixledger link FB-031 FB-007 (the new item, then the existing one)');
   const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
-  const { target, wasStatus, removed, willRegress, eventNo } = await mutate(root, ctx, (doc) => linkItems(doc, positionals[0], positionals[1], at, { force: Boolean(values.force) }));
+  const { target, wasStatus, removed, willRegress, eventNo } = await mutate(root, ctx, (doc) => linkItems(doc, positionals[0], positionals[1], at, { force: Boolean(values.force), confirm: Boolean(values.confirm) }));
   ctx.out(`${removed.id} merged into ${target.id}: raised ${ordinal(target.raised)} time (${reraiseNote(target, wasStatus)}).`);
-  if (willRegress) ctx.out(ctx.paint('yellow', `warning: ${target.id} was verified, so this marks it "regressed (reported)": the user is saying it is broken again. If ${removed.id} was praise or a different request, undo it with: fixledger split ${target.id} --event ${eventNo}`)); ctx.out(ctx.paint('yellow', `(the \`*\` mark stays on ${target.id} after a split until a person runs "fixledger check ${target.id} --confirm")`));
+  if (willRegress) ctx.out(ctx.paint('yellow', `warning: ${target.id} was verified, so this marks it "regressed (reported)": the user is saying it is broken again. If ${removed.id} was praise or a different request, undo it with: fixledger split ${target.id} --event ${eventNo}`));
+  if (isMarked(target)) ctx.out(ctx.paint('yellow', `(${target.id} is marked *: the mark stays on it after a split until a person runs "fixledger check ${target.id} --confirm")`));
   return 0;
 }
 
@@ -1253,7 +1258,7 @@ async function cmdVerify(args, ctx) {
     ['open', s.open, ids((i) => i.status === 'open')],
     ['skipped (could not run)', run.skipped.length, run.skipped],
     ['needs triage', s.triage, ids((i) => Boolean(i.triage))],
-    ['re-raised after verification', s.suspect, ids((i) => i.suspect && i.status !== 'wontfix')],
+    ['re-raised after verification', s.suspect, ids((i) => Boolean(i.suspect || (i.reported && i.status !== 'regressed')))],
     ['wontfix', s.wontfix, ids((i) => i.status === 'wontfix')],
   ];
   const failures = ciFailures(s, run, { allowSkips: values['allow-skips'], allowUnchecked: values['allow-unchecked'] });

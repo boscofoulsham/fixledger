@@ -77,6 +77,11 @@ export const PASTED_PATTERNS = [
   ['a Google Forms response view: Survey title - Response 4 of 9, Submitted 9 Dec 2026, 18:22', /^.{1,80}\s[\u2014\u2013-]\s(?:Response|Submission)\s\d+\sof\s\d+$|^Submitted\s\d{1,2}\s[A-Z][a-z]{2}\s\d{4}/],
   ['a voting board: \u25b2 31 Title, Planned \u00b7 9 comments (also Open, Under review, In progress)', /^\u25b2\s?\d+\s|^(?:Planned|Open|Under review|In progress)\s\u00b7\s\d+\scomments?$/],
   ['a spreadsheet pasted as tab-separated rows (a UAT sheet): four or more cells on one line', /^[^\t]*(?:\t[^\t]*){3,}$/],
+  ['a WebVTT transcript: WEBVTT, 00:00:01.000 --> 00:00:04.500, <v Name>', /^WEBVTT\b|^\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3}\s-->\s|^<v\s[^>]+>/],
+  ['a JSON export of comments: "comment": "...", "body": "...", "created_at": "..."', /^\s*"(?:comment|body|message|created_at|reporter)"\s*:/],
+  ['a notes checklist: \u2610 or \u2611 before each line', /^[\u2610\u2611\u2612]\s/],
+  ['an AI meeting summary: Meeting summary for ..., Quick recap, Next steps, Summary, Action items', /^(?:Meeting summary for\s.+|(?:Quick recap|Next steps|Summary|Action items))$/],
+  ['a message board line with the month first: Name \u00b7 Dec 10 \u00b7 9:14am', /^.{1,60}\s\u00b7\s[A-Z][a-z]{2}\s\d{1,2}(?:\s\u00b7\s\d{1,2}:\d{2}\s?[ap]m)?$/i],
   ['a TestFlight or App Store Connect copy: Feedback, Comment, Screenshot, Dec 9, 2026 at 7:41 PM, iOS 18.2, Battery 64%, Connection Type', /^(?:Feedback|Comment|Screenshots?)$|^[A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2}\s?[AP]M$|^(?:iOS|iPadOS|Android) \d+(?:\.\d+)*$|^(?:Battery \d+%|Connection Type\b.*)$/],
 ];
 const PASTED = PASTED_PATTERNS.map(([, re]) => re);
