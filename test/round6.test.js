@@ -67,7 +67,7 @@ describe('H1: a symbol, an emoji, a digit or a currency is part of the sentence'
 });
 
 describe('H1: split undoes a wrong merge, and re-adding does not merge it again', () => {
-  test('link, then split: the status and the raise count come back, and the wording is its own item', async () => {
+  test('link, then split: the raise count comes back, the marker stays until a person confirms, and the wording is its own item', async () => {
     const dir = await verified(['Login button does nothing']);
     await cli(['add', '-'], { cwd: dir, input: '- Sign in button is dead on Android\n' });
     const l = await cli(['link', 'FB-002', 'FB-001'], { cwd: dir });
@@ -78,9 +78,11 @@ describe('H1: split undoes a wrong merge, and re-adding does not merge it again'
     assert.equal(s.code, 0, s.err + s.out);
     const list = await items(dir);
     assert.equal(list.length, 2);
-    assert.equal(byText(list, 'Login button does nothing').status, 'verified');
+    assert.equal(byText(list, 'Login button does nothing').status, 'regressed');
+    assert.ok(byText(list, 'Login button does nothing').reported, 'only a person clears the report');
     assert.equal(byText(list, 'Login button does nothing').raised, 1);
     assert.equal(byText(list, 'Sign in button is dead on Android').status, 'open');
+    assert.ok(byText(list, 'Sign in button is dead on Android').suspect, 'the split-off item is marked too');
   });
   test('an exact wording that was merged wrongly is not merged again after a split', async () => {
     const dir = await verified(['Login button does nothing']);
@@ -90,14 +92,14 @@ describe('H1: split undoes a wrong merge, and re-adding does not merge it again'
     assert.equal(s.code, 0, s.err);
     const list = await items(dir);
     assert.equal(list.length, 2);
-    assert.equal(list[0].status, 'verified');
+    assert.equal(list[0].status, 'regressed');
     assert.equal(list[0].raised, 1);
     // the two are marked as different requests: the same wording is no longer merged automatically into either
     const again = await cli(['add', '-', '--json'], { cwd: dir, input: '## Round 3\n- Login button does nothing\n' });
     const out = json(again);
     assert.equal(out.outcomes[0].action, 'needs-triage', again.out);
     const after = await items(dir);
-    assert.equal(after[0].status, 'verified');
+    assert.equal(after[0].status, 'regressed');
     assert.equal(after[0].raised, 1);
   });
   test('split refuses a wording the item never merged', async () => {

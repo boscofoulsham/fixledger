@@ -425,6 +425,16 @@ export function pendingTriage(doc) {
     }));
 }
 
+/** An item the user reported broken again carries a marker that only a person clears; closing or deleting it is a person's decision too. */
+export const isMarked = (item) => Boolean(item.suspect || item.reported);
+function refuseMarked(items, opts, verb) {
+  const marked = items.filter(isMarked);
+  if (marked.length && !opts?.confirm) {
+    const ids = marked.map((i) => i.id).join(', ');
+    throw new UserError(`${ids} ${marked.length === 1 ? 'is' : 'are'} marked * (the user reported ${marked.length === 1 ? 'it' : 'them'} broken again), so only a person may ${verb} ${marked.length === 1 ? 'it' : 'them'}: the person runs this command with --confirm. Agents never pass --confirm.`);
+  }
+}
+
 /**
  * Merge an item into another as a re-raise. Works on any item, so a duplicate spotted later (one
  * that was added without a "?") can be merged too. Safeguards: the target must not be waiting for
@@ -446,6 +456,9 @@ export function linkItems(doc, newIdInput, targetIdInput, at, opts = {}) {
   const typed = item.history?.find((h) => h.event === 'added')?.raw ?? item.triage?.original ?? item.text;
   const linked = structuredClone(item);
   const wasStatus = applyReraise(target, { text: item.text, detail: item.detail, tags: item.tags, raw: typed, source: item.source, at, extra, aliases: item.aliases ?? [], linked });
+  // the report travels with the wording: a marked item linked into another leaves that one marked (a verified target is already
+  // regressed or marked by applyReraise)
+  if (isMarked(item) && !target.reported) target.suspect = true;
   doc.items = doc.items.filter((i) => i.id !== item.id);
   doc.removed ??= [];
   doc.removed.push({ id: item.id, text: item.text, raw: typed, at, reason: `linked to ${target.id}`, item: linked });
@@ -485,6 +498,9 @@ export function splitItem(doc, idInput, line, at, opts = {}) {
   const text = ev && !alias ? (ev.linked?.text ?? strip(ev.note)) : (alias ?? strip(ev?.note));
   const key = identityKey(text);
   const before = snap(item, true);
+  // a marked item stays marked, and so does what is split off it, even when the repeat being split is the one that set the marker:
+  // only a person clears the report (otherwise "split" would be a way round --confirm)
+  const marked = isMarked(item);
   if (alias) item.aliases = item.aliases.filter((a) => a !== alias);
   if (ev && !alias && item.aliases?.length && !ev.added) {
     const a = item.aliases.find((x) => identityKey(x) === key);
@@ -511,7 +527,7 @@ export function splitItem(doc, idInput, line, at, opts = {}) {
       if (item.aliases?.length === 0) delete item.aliases;
       // Put the item back exactly as it was before that repeat, unless something later has changed it for its own reasons:
       // another repeat or a new claim keeps the current state, a failing check still shows as failing.
-      const moved = later.some((h) => h.event === 're-raised' || h.event === 'claimed' || h.event === 'wontfix');
+      const moved = marked || later.some((h) => h.event === 're-raised' || h.event === 'claimed' || h.event === 'wontfix');
       const was = ev.before ?? ev.was ?? (ev.from ? { status: ev.from } : null);
       if (was && !moved && item.status !== 'wontfix') {
         const failed = item.lastCheck?.outcome === 'fail' && later.some((h) => h.build && h.build === item.lastCheck.build);
@@ -522,7 +538,7 @@ export function splitItem(doc, idInput, line, at, opts = {}) {
         else delete item.reported;
         if (was.suspect) item.suspect = true;
         else delete item.suspect;
-      } else if (!item.history.some((h) => h.event === 're-raised')) {
+      } else if (!marked && !item.history.some((h) => h.event === 're-raised')) {
         // nothing is raised again any more, so nothing is "re-raised while its check passed": no marker either
         delete item.suspect;
         delete item.reported;
@@ -554,6 +570,7 @@ export function splitItem(doc, idInput, line, at, opts = {}) {
         history: [{ at, event: 'added', source: ev?.source ?? item.source, ...(ev?.raw ? { raw: ev.raw } : {}), note: `split from ${item.id}: a different request` }],
       };
   delete fresh.triage;
+  if (marked) fresh.suspect = true;
   // the id the linked item had is not lost: its entry in `removed` says where it came back
   if (linked) for (const r of doc.removed ?? []) if (r.id === linked.id && !r.restoredAs) r.restoredAs = fresh.id;
   item.notSame = [...new Set([...(item.notSame ?? []), key])].filter((k) => k !== identityKey(item.text));
@@ -588,6 +605,7 @@ export function removeItems(doc, ids, opts) {
     const shown = withDetail.map((i) => `${i.id} "${i.text}" has ${i.detail.length} detail line${i.detail.length === 1 ? '' : 's'}, which would be deleted with it:\n${i.detail.map((d) => `      ${d.trim()}`).join('\n')}`);
     throw new UserError(`${shown.join('\n    ')}\n    If they are not requests, run it again with --force. If they are, keep the item (or add each line as its own item).`);
   }
+  refuseMarked(items, opts, 'remove');
   // an item that carries a check, a claim, a verification or a re-report marker is more than a mistaken line
   const worked = items.filter((i) => i.check || i.suspect || i.reported || i.verifiedBuild || i.history?.some((h) => h.event === 'claimed' || h.event === 're-raised'));
   if (worked.length && !opts.force) throw new UserError(`${worked.map((i) => i.id).join(', ')} ${worked.length === 1 ? 'has' : 'have'} a check, a claim, a verification or a re-raise on record, which would be deleted with ${worked.length === 1 ? 'it' : 'them'} (kept in "removed"). If it really is not a request, run it again with --force.`);
@@ -658,9 +676,10 @@ export function claim(doc, idInput, opts) {
 }
 
 /** @param {any} doc @param {string} idInput @param {string} reason @param {string} at */
-export function wontfix(doc, idInput, reason, at) {
+export function wontfix(doc, idInput, reason, at, opts = {}) {
   if (!reason || !reason.trim()) throw new UserError('wontfix needs a reason: --reason "..."');
   const item = getItem(doc, idInput);
+  refuseMarked([item], opts, 'close');
   const before = snap(item);
   item.wontfixReason = reason.trim();
   setStatus(item, 'wontfix', at, 'wontfix', { note: reason.trim(), before });
@@ -672,11 +691,12 @@ export function wontfix(doc, idInput, reason, at) {
  * as superseded by the new one, in the user's own words, so it stops failing every build.
  * @param {any} doc @param {string} newIdInput @param {string} oldIdInput @param {string} at
  */
-export function supersede(doc, newIdInput, oldIdInput, at) {
+export function supersede(doc, newIdInput, oldIdInput, at, opts = {}) {
   const fresh = getItem(doc, newIdInput);
   const old = getItem(doc, oldIdInput);
   if (fresh.id === old.id) throw new UserError('cannot supersede an item with itself');
   if (old.triage) throw new UserError(`${old.id} is waiting for triage; decide it first ("fixledger new ${old.id}")`);
+  refuseMarked([old], opts, 'supersede');
   const reason = `superseded by ${fresh.id}, the user's later request: "${fresh.text.replace(/\s+/g, ' ').slice(0, 160)}"`;
   const beforeOld = snap(old);
   const beforeFresh = snap(fresh);
@@ -695,13 +715,14 @@ export function supersede(doc, newIdInput, oldIdInput, at) {
  * `fromId` is the item that holds the withdrawal message itself; it is removed, since it is not work.
  * @param {any} doc @param {string} idInput @param {string} quote @param {string} at @param {string} [fromId]
  */
-export function withdraw(doc, idInput, quote, at, fromId) {
+export function withdraw(doc, idInput, quote, at, fromId, opts = {}) {
   const item = getItem(doc, idInput);
   const from = fromId ? getItem(doc, fromId) : null;
   const words = (quote ?? from?.text ?? '').replace(/\s+/g, ' ').trim();
   if (words.length < 3) throw new UserError('withdraw needs the user\'s own words: --quote "<what they said>"');
   if (from && from.id === item.id) throw new UserError('an item cannot withdraw itself');
   if (item.triage) throw new UserError(`${item.id} is waiting for triage; decide it first ("fixledger new ${item.id}")`);
+  refuseMarked(from ? [item, from] : [item], opts, 'withdraw');
   const reason = `withdrawn by the user: "${words.slice(0, 200)}"`;
   const before = snap(item);
   item.wontfixReason = reason;

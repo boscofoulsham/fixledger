@@ -124,12 +124,14 @@ FB-new is a request that cancels FB-old (for example "remove the round-end sound
 sound"). FB-old is closed as wontfix with the reason "superseded by FB-new" and the user's wording, so
 it stops failing every build. FB-new stays as a normal item. Use it only when the user asked for the
 change, and say so in the item text; if in doubt, ask them.
+An item marked * (the user reported it broken again) is refused unless a PERSON passes --confirm; agents never do.
 `,
   withdraw: `Usage: fixledger withdraw FB-old (--quote "<the user's words>" | --from FB-msg)
 
 The user took back a request ("don't bother with negative marking"). FB-old is closed as wontfix with
 their own words as the reason. --from FB-msg uses the text of the item that holds the withdrawal
 message as the quote and removes that item (it is not work). Never invent a quote.
+An item marked * (the user reported it broken again) is refused unless a PERSON passes --confirm; agents never do.
 `,
   triage: `Usage: fixledger triage [--more] [--format compact] [--decide <file>] [--json]
 
@@ -164,7 +166,7 @@ Exit code is 0; the list is empty when nothing is pending.
 FB-new is the same request as FB-existing. FB-new can be waiting for triage or any plain open item
 without a check (a duplicate you spot later). --force merges an item that has a check or a claim. FB-new is removed and FB-existing
 is recorded as raised again, with the new wording kept as an alias. If FB-existing was verified or
-claimed with a check it is marked: a verified item becomes "regressed (reported)" until verify runs its
+claimed with a check it is marked. A marked item that is linked into another leaves that one marked too. A verified item becomes "regressed (reported)" until verify runs its
 check, and stays "open*" when the check passes (the check may be too weak).
 `,
   split: `Usage: fixledger split FB-007 --event 3
@@ -184,7 +186,7 @@ anything that was pasted: nothing typed back is ever interpreted by a shell). Wh
 
 FB-031 (waiting for triage) is a different request from its candidates. Clears the "?" flag.
 `,
-  remove: `Usage: fixledger remove FB-031 [FB-032 ...] [--reason "..."] [--dry-run] [--force]
+  remove: `Usage: fixledger remove FB-031 [FB-032 ...] [--reason "..."] [--dry-run] [--force] [--confirm]
 
 Delete items that should never have been items (for example a heading or greeting the parser
 took for a fix). The id, text and reason are kept in the ledger's "removed" list. Ids are not reused.
@@ -196,6 +198,7 @@ record too. The refusal says what would go. With --force it is kept in "removed"
   --reason <text>   why (default "removed by hand")
   --dry-run         show what would be removed (or refused), change nothing
   --force           remove an item that has a check, a claim, a verification or a marker
+  --confirm         for a PERSON only: also remove an item marked * (reported broken again); agents never pass it
 `,
   list: `Usage: fixledger list [--status open,failing] [--tag tag] [--json]
 
@@ -273,6 +276,7 @@ Summary, items needing attention, and one line per recorded build.
   wontfix: `Usage: fixledger wontfix FB-007 --reason "..."
 
 Human decision not to fix. The reason is required and stored. Checks of wontfix items are skipped.
+An item marked * (the user reported it broken again) is refused unless a PERSON passes --confirm; agents never do.
 `,
   reopen: `Usage: fixledger reopen FB-007 [--note "..."]
 
@@ -408,6 +412,8 @@ export async function main(argv, ioIn = {}) {
   // JSON is built from values that are masked first; the serialised text is never searched for addresses
   const json = (v, indent) => io.stdout.write(`${safe(JSON.stringify(maskDeep(v), null, indent))}\n`);
   const ctx = { io, paint, out, err, json };
+  const dashDash = argv.indexOf('--');
+  const wantsJson = (dashDash < 0 ? argv : argv.slice(0, dashDash)).some((a) => a === '--json' || a.startsWith('--json='));
   try {
     // -C/--dir is a global option: accepted before the command as well as after it
     let args = argv;
@@ -433,9 +439,12 @@ export async function main(argv, ioIn = {}) {
   } catch (e) {
     if (e instanceof UserError) {
       err(`fixledger: ${e.message}`);
+      // with --json a script reads stdout: it gets an error object there (the message stays on stderr too)
+      if (wantsJson) json({ error: e.message, code: e.code });
       return e.code;
     }
     err(`fixledger: internal error: ${/** @type {Error} */ (e).message}`);
+    if (wantsJson) json({ error: `internal error: ${/** @type {Error} */ (e).message}`, code: 70 });
     if (io.env.FIXLEDGER_DEBUG) err(String(/** @type {Error} */ (e).stack));
     else err('(set FIXLEDGER_DEBUG=1 for a stack trace; please report this)');
     return 70;
@@ -803,7 +812,7 @@ async function cmdLink(args, ctx) {
   const at = nowIso(ctx.io.env);
   const { target, wasStatus, removed, willRegress, eventNo } = await mutate(root, ctx, (doc) => linkItems(doc, positionals[0], positionals[1], at, { force: Boolean(values.force) }));
   ctx.out(`${removed.id} merged into ${target.id}: raised ${ordinal(target.raised)} time (${reraiseNote(target, wasStatus)}).`);
-  if (willRegress) ctx.out(ctx.paint('yellow', `warning: ${target.id} was verified, so this marks it "regressed (reported)": the user is saying it is broken again. If ${removed.id} was praise or a different request, undo it with: fixledger split ${target.id} --event ${eventNo}`));
+  if (willRegress) ctx.out(ctx.paint('yellow', `warning: ${target.id} was verified, so this marks it "regressed (reported)": the user is saying it is broken again. If ${removed.id} was praise or a different request, undo it with: fixledger split ${target.id} --event ${eventNo}`)); ctx.out(ctx.paint('yellow', `(the \`*\` mark stays on ${target.id} after a split until a person runs "fixledger check ${target.id} --confirm")`));
   return 0;
 }
 
@@ -835,40 +844,40 @@ async function cmdNew(args, ctx) {
 }
 
 async function cmdSupersede(args, ctx) {
-  const { values, positionals } = parse('supersede', args, { ...WRITE_OPTS });
+  const { values, positionals } = parse('supersede', args, { ...WRITE_OPTS, confirm: { type: 'boolean' } });
   const e = early('supersede', values, ctx);
   if (e !== null) return e;
   if (positionals.length !== 2) throw new UserError('supersede needs two ids: fixledger supersede FB-050 FB-026 (the new request, then the earlier item it cancels)');
   const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
-  const { old, fresh } = await mutate(root, ctx, (doc) => supersede(doc, positionals[0], positionals[1], at));
+  const { old, fresh } = await mutate(root, ctx, (doc) => supersede(doc, positionals[0], positionals[1], at, { confirm: Boolean(values.confirm) }));
   ctx.out(`${old.id} closed (wontfix): superseded by ${fresh.id}. It stays in the ledger with that reason and its check is no longer run.`);
   return 0;
 }
 
 async function cmdWithdraw(args, ctx) {
-  const { values, positionals } = parse('withdraw', args, { ...WRITE_OPTS, quote: { type: 'string' }, from: { type: 'string' } });
+  const { values, positionals } = parse('withdraw', args, { ...WRITE_OPTS, confirm: { type: 'boolean' }, quote: { type: 'string' }, from: { type: 'string' } });
   const e = early('withdraw', values, ctx);
   if (e !== null) return e;
   if (positionals.length !== 1) throw new UserError('withdraw needs one item id: fixledger withdraw FB-007 --quote "<what the user said>"');
   if (values.quote === undefined && values.from === undefined) throw new UserError('withdraw needs the user\'s own words: --quote "..." (or --from FB-xxx, the item that holds their message)');
   const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
-  const { item, from } = await mutate(root, ctx, (doc) => withdraw(doc, positionals[0], values.quote, at, values.from));
+  const { item, from } = await mutate(root, ctx, (doc) => withdraw(doc, positionals[0], values.quote, at, values.from, { confirm: Boolean(values.confirm) }));
   ctx.out(`${item.id} closed (wontfix): ${item.wontfixReason}`);
   if (from) ctx.out(`${from.id} removed: it was the withdrawal message, not new work.`);
   return 0;
 }
 
 async function cmdRemove(args, ctx) {
-  const { values, positionals } = parse('remove', args, { ...WRITE_OPTS, reason: { type: 'string' }, 'dry-run': { type: 'boolean' }, force: { type: 'boolean' } });
+  const { values, positionals } = parse('remove', args, { ...WRITE_OPTS, confirm: { type: 'boolean' }, reason: { type: 'string' }, 'dry-run': { type: 'boolean' }, force: { type: 'boolean' } });
   const e = early('remove', values, ctx);
   if (e !== null) return e;
   if (positionals.length === 0) throw new UserError('remove needs at least one item id: fixledger remove FB-031');
   const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
   const dry = Boolean(values['dry-run']);
-  const run = (doc) => removeItems(doc, positionals, { at, reason: values.reason, dryRun: dry, force: Boolean(values.force) });
+  const run = (doc) => removeItems(doc, positionals, { at, reason: values.reason, dryRun: dry, force: Boolean(values.force), confirm: Boolean(values.confirm) });
   const items = dry ? run(loadLedger(root)) : await mutate(root, ctx, run);
   for (const it of items) ctx.out(`${dry ? 'would remove' : 'removed'} ${it.id}  ${truncate(it.text.replace(/\s+/g, ' '), 80)}${it.check ? '  (it has a check, which is deleted too)' : ''}`);
   if (dry) ctx.out('dry run: nothing changed.');
@@ -928,7 +937,7 @@ async function cmdShow(args, ctx) {
   else if (item.triage) ctx.out(`needs triage: possibly a re-raise of ${item.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}. See "fixledger triage".`);
   if (item.aliases?.length) ctx.out(`also phrased as: ${item.aliases.map((a) => JSON.stringify(a)).join('; ')}`);
   if (item.reported) ctx.out(`note: reported broken by the user after it was verified. Run "fixledger verify": a failing check confirms the regression; a passing one means the check may be testing the wrong thing, and the item stays open, marked *, until a person runs "check ${item.id} --confirm" (a passing check, new or not, does not clear it).`);
-  if (item.suspect) ctx.out(`note: raised again by a human while its check passed or was only claimed; the check may be testing the wrong thing. Strengthen it (check ${item.id} ... --force), or a human runs "fixledger check ${item.id} --confirm" if it is right (only a person can clear the mark).`);
+  if (item.suspect) ctx.out(`note: raised again by a human while its check passed or was only claimed; the check may be testing the wrong thing. Strengthen the check if it is weak; either way only a person clears the mark, with "fixledger check ${item.id} --confirm".`);
   if (item.wontfixReason) ctx.out(`wontfix reason: ${item.wontfixReason}`);
   ctx.out(`check: ${item.check ? describeCheck(item.check) : 'none'}${item.check?.timeout ? ` (timeout ${item.check.timeout}s)` : ''}`);
   if (item.lastCheck) ctx.out(`last run: build ${item.lastCheck.build}: ${item.lastCheck.outcome}: ${item.lastCheck.detail}`);
@@ -1099,13 +1108,13 @@ async function cmdClaim(args, ctx) {
 }
 
 async function cmdWontfix(args, ctx) {
-  const { values, positionals } = parse('wontfix', args, { ...WRITE_OPTS, reason: { type: 'string' } });
+  const { values, positionals } = parse('wontfix', args, { ...WRITE_OPTS, confirm: { type: 'boolean' }, reason: { type: 'string' } });
   const e = early('wontfix', values, ctx);
   if (e !== null) return e;
   if (positionals.length !== 1) throw new UserError('wontfix needs one item id');
   const { root } = locate(values, ctx, { write: true });
   const at = nowIso(ctx.io.env);
-  const item = await mutate(root, ctx, (doc) => wontfix(doc, positionals[0], values.reason ?? '', at));
+  const item = await mutate(root, ctx, (doc) => wontfix(doc, positionals[0], values.reason ?? '', at, { confirm: Boolean(values.confirm) }));
   ctx.out(`${item.id}: wontfix (${item.wontfixReason}).`);
   return 0;
 }

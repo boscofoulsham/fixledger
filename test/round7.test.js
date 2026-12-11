@@ -93,7 +93,7 @@ describe('H2: plain-line headings are section context; the same sentence under t
 // ------------------------------------------------------------------------------------------------ H3 / H7
 
 describe('H3, H7: split restores the exact prior state, tags are not inherited, and the two items are distinct', () => {
-  test('verify, raise, split, verify: verified stays verified and CI is green', async () => {
+  test('verify, raise, split, verify: the marker stays until a person confirms, then CI is green', async () => {
     const dir = await verified(['Login button does nothing']);
     const r = await cli(['add', '-', '--json'], { cwd: dir, input: '## Build 2\n- Login button does nothing\n' });
     assert.equal(json(r).outcomes[0].action, 're-raised', r.out);
@@ -104,26 +104,31 @@ describe('H3, H7: split restores the exact prior state, tags are not inherited, 
     const s = await cli(['split', 'FB-001', '--event', no], { cwd: dir });
     assert.equal(s.code, 0, s.err + s.out);
     let list = await items(dir);
-    assert.equal(list[0].status, 'verified');
+    assert.equal(list[0].status, 'regressed');
     assert.equal(list[0].raised, 1);
-    assert.ok(!list[0].reported);
-    assert.ok(!list[0].suspect);
-    await cli(['wontfix', 'FB-002', '--reason', 'a different request, kept out of this test'], { cwd: dir });
-    const v = await cli(['verify', '--ci', '--build', 'b2'], { cwd: dir });
+    assert.ok(list[0].reported, 'the report is only cleared by a person');
+    await cli(['wontfix', 'FB-002', '--reason', 'a different request, kept out of this test', '--confirm'], { cwd: dir });
+    assert.equal((await cli(['verify', '--ci', '--build', 'b2'], { cwd: dir })).code, 1);
+    assert.equal((await cli(['check', 'FB-001', '--confirm'], { cwd: dir })).code, 0);
+    await cli(['claim', 'FB-001'], { cwd: dir });
+    const v = await cli(['verify', '--ci', '--build', 'b2b'], { cwd: dir });
     assert.equal(v.code, 0, v.out);
     assert.match(v.out, /CI: clean/);
     list = await items(dir);
     assert.equal(list[0].status, 'verified');
   });
-  test('split after verify ran on the reported item puts it back too', async () => {
+  test('split after verify ran on the reported item keeps the marker until a person confirms', async () => {
     const dir = await verified(['Rename the tab to "To Buy"']);
     await cli(['add', '-'], { cwd: dir, input: '## Build 2\n- Rename the tab to "To Buy"\n' });
     const v1 = await cli(['verify', '--build', 'b2'], { cwd: dir });
     assert.match(v1.out, /re-raised after verification/);
     const no = /#(\d+) re-raised/.exec((await cli(['show', 'FB-001'], { cwd: dir })).out)[1];
     await cli(['split', 'FB-001', '--event', no], { cwd: dir });
-    await cli(['wontfix', 'FB-002', '--reason', 'kept out of this test'], { cwd: dir });
-    const v = await cli(['verify', '--ci', '--build', 'b3'], { cwd: dir });
+    await cli(['wontfix', 'FB-002', '--reason', 'kept out of this test', '--confirm'], { cwd: dir });
+    assert.equal((await cli(['verify', '--ci', '--build', 'b3'], { cwd: dir })).code, 1);
+    await cli(['check', 'FB-001', '--confirm'], { cwd: dir });
+    await cli(['claim', 'FB-001'], { cwd: dir });
+    const v = await cli(['verify', '--ci', '--build', 'b4'], { cwd: dir });
     assert.equal(v.code, 0, v.out);
     assert.match(v.out, /CI: clean/);
   });

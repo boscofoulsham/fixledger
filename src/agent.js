@@ -52,15 +52,17 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    - A reply that points at another message ("+1 to 2", "same here") is a line of its own: write what it points at in plain
      words ("The share sheet should remember the last app", from the message it refers to), keeping the second tester's +1 as a
      separate line so the count of people who asked is not lost: an identical line in one paste is one item raised once per line. Drop "(edited)", "2 replies", reactions and similar labels.
-   - "Same here, <their own words>", "same!! <their own words>" or "+1, the pins also overlap on mine": one rule. The words after
-     the agreement are the request. If they add something the earlier message did not say, write them as a line, and also add the
-     earlier request as a line if it is not yet in the list (a second tester's +1 is a second line). If they only restate the
-     earlier message ("same!! checkout button is invisible when typing the address", after "The checkout button is invisible when
-     I type the address"), write ONE line: the same line as the first, in the tester's words. If the words are only a platform or
-     a place ("happens on my Android too"), they are context, not a line. A bare "+1" or "same here" with nothing to point at is a
-     question for the user, not a line.
-     Worked examples: "+1, and it also wipes the day's notes" gives the earlier request (if missing) plus "The timer also wipes the
-     day's notes"; "same!! checkout button is invisible when typing the address" gives one line, identical to the first tester's.
+   - "Same here, <their own words>", "same!! <their own words>" or "+1, the pins also overlap on mine": one rule. The earlier
+     request ALWAYS gets a line for this person, even when it is already in the list: that line is the second person's raise, and
+     "+1 to 2" works the same way. If the words after the agreement add something the earlier message did not say, that is one more
+     line. If they only restate the earlier message ("same!! checkout button is invisible when typing the address", after "The
+     checkout button is invisible when I type the address"), write ONE line: the earlier request again, in the
+     tester's words. If the words are only a platform or a place ("happens on my Android too"), they are context, not a line.
+     A bare "+1" or "same here" with nothing to point at is a question for the user, not a line.
+     Worked examples: fern wrote "1) let me group plants by room" and pete replies "+1 to 1, and rooms should have their own light
+     level": write "Let me group plants by room" again for pete (his raise) and "Rooms should have their own light level" (the new
+     thing), two lines for pete. "+1, and it also wipes the day's notes" gives the earlier request again plus "The timer also wipes
+     the day's notes". "same!! checkout button is invisible when typing the address" gives one line.
    - A checklist, subtasks or a card title that restate the description of the SAME person are that request: write it once. Only a
      box or subtask that adds something new is a new line. (A card "Customers ordering for Saturday get Friday's cutoff time. Also
      the preorder confirmation never mentions the pickup address" with the boxes "[x] Saturday cutoff", "[ ] Pickup address in
@@ -177,7 +179,9 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
 10. An item marked \`*\` was raised again while its check passed (or the claim had not been verified), so the check
    may be testing the wrong thing. Only a person clears the marker, with \`check FB-007 --confirm\`, after reading the
    check: never run \`--confirm\` yourself, and do not try to get round it by re-saving, re-adding or re-spelling a check.
-   After the person confirms, claim and verify as usual.
+   After the person confirms, claim and verify as usual. The marker also survives \`link\` (it moves to the target) and \`split\` (both
+   items keep it), and \`supersede\`, \`withdraw\`, \`wontfix\` and \`remove\` refuse a marked item unless a person passes \`--confirm\`: never
+   pass it. Do not \`split\` a marked item unless the two wordings really are different requests, and tell the user when you do.
 11. Never edit .fixledger/ledger.json or LEDGER.md by hand. Use the CLI.`;
 
 export const SKILL_MD = `---

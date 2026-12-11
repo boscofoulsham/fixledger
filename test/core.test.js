@@ -67,13 +67,15 @@ describe('H3: split --event puts back exactly what the event changed', () => {
     assert.equal(target.raised, 3);
     assert.deepEqual(target.aliases, ['Login button does nothing', 'login button is dead']);
     const { fresh } = splitItem(doc, 'FB-001', undefined, '2026-12-05T10:00:00Z', { event: eventNo });
-    assert.deepEqual(state(target), before, 'FB-001 is exactly as before the link');
+    // the link marked FB-001 (regressed, reported): only a person clears that, so a split keeps it; everything else is as before
+    assert.deepEqual(state(target), { ...before, status: 'regressed', reported: true }, 'FB-001 is as before the link, but still marked');
     assert.equal(fresh.text, 'Login button does nothing');
     assert.equal(fresh.raised, 2);
     assert.deepEqual(fresh.aliases, ['login button is dead']);
     assert.equal(fresh.status, 'open');
-    assert.equal(target.status, 'verified');
-    assert.ok(!target.suspect && !target.reported);
+    assert.equal(target.status, 'regressed');
+    assert.ok(target.reported, 'the marker survives the split');
+    assert.ok(fresh.suspect, 'and the item split off is marked too');
   });
   test('the wording form gives the same result', () => {
     const doc = ledgerWith(['Search is slow', 'Login button does nothing'], (d) => {
@@ -84,7 +86,7 @@ describe('H3: split --event puts back exactly what the event changed', () => {
     const before = state(doc.items[0]);
     linkItems(doc, 'FB-002', 'FB-001', T, { force: true });
     const { fresh } = splitItem(doc, 'FB-001', 'Login button does nothing', T);
-    assert.deepEqual(state(doc.items[0]), before);
+    assert.deepEqual(state(doc.items[0]), { ...before, status: 'regressed', reported: true });
     assert.equal(fresh.raised, 2);
     assert.deepEqual(fresh.aliases, ['login button is dead']);
   });
@@ -119,7 +121,7 @@ describe('H3: split --event puts back exactly what the event changed', () => {
     assert.equal(fresh.raised, 2);
     assert.deepEqual(fresh.aliases, ['Login button does nothing']);
   });
-  test('split after a claim: counts come back, the markers go, the claim is kept', () => {
+  test('split after a claim: counts come back, the markers stay, the claim is kept', () => {
     const doc = ledgerWith(['Search is slow', 'Search is slow!'], (d) => verifiedDoc(d.items[0]));
     const a = doc.items[0];
     const { eventNo } = linkItems(doc, 'FB-002', 'FB-001', T);
@@ -129,10 +131,10 @@ describe('H3: split --event puts back exactly what the event changed', () => {
     splitItem(doc, 'FB-001', undefined, T, { event: eventNo });
     assert.equal(a.raised, 1);
     assert.equal(a.status, 'claimed', 'the later claim stands');
-    assert.ok(!a.suspect && !a.reported, 'no "*" is left when no repeat remains');
+    assert.ok(a.suspect || a.reported, 'the "*" stays: only a person clears it');
     assert.ok(!(a.aliases ?? []).length);
   });
-  test('split after verify (CLI): verified again, and verify --ci is clean', async () => {
+  test('split after verify (CLI): the marker stays until a person confirms, then verified again', async () => {
     const dir = await verified(['Search is slow']);
     const add = await cli(['add', '-', '--reimport'], { cwd: dir, input: '- Search is slow\n' });
     assert.equal(add.code, 0, add.out + add.err);
@@ -141,9 +143,14 @@ describe('H3: split --event puts back exactly what the event changed', () => {
     assert.equal(s.code, 0, s.out + s.err);
     const list = await items(dir);
     const a = list.find((i) => i.id === 'FB-001');
-    assert.equal(a.status, 'verified');
+    assert.equal(a.status, 'open');
+    assert.ok(a.suspect, 'still marked *');
     assert.equal(a.raised, 1);
-    assert.equal((await cli(['verify', '--ci'], { cwd: dir })).code, 1, 'FB-002 (the split-off item) is open and unchecked');
+    assert.equal((await cli(['verify', '--ci'], { cwd: dir })).code, 1, 'FB-001 is marked and FB-002 (the split-off item) is open and unchecked');
+    assert.equal((await cli(['check', 'FB-001', '--confirm'], { cwd: dir })).code, 0);
+    assert.equal((await cli(['claim', 'FB-001'], { cwd: dir })).code, 0);
+    assert.equal((await cli(['verify', '--build', 'b3'], { cwd: dir })).code, 0);
+    assert.equal((await items(dir)).find((i) => i.id === 'FB-001').status, 'verified');
   });
   test('every command that changes an item writes a full before-snapshot in its event', () => {
     const doc = ledgerWith(['Search is slow', 'Login button does nothing', 'Logo looks blurry on retina', 'Map pins overlap on iPad', 'Reminder emails go to spam', 'Dark mode is missing']);

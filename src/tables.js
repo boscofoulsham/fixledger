@@ -8,15 +8,39 @@
 // ("C:\\Users\\cara@example.com" masks cara, not the path).
 const HOST = String.raw`[\p{L}\p{N}-]+`;
 const EMAIL_ANYWHERE = new RegExp(
-  String.raw`("[^"\r\n]{1,64}"|[^\s@＠﹫,;<>"()\\/:[\]&?=|#]{1,64})([@＠﹫])((?:${HOST}(?:\.${HOST})*\.[\p{L}\p{N}-]{2,})|\[(?:IPv6:)?[0-9A-Fa-f:.]{2,45}\]|[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?)`,
+  String.raw`("[^"\r\n]{1,64}"|(?:[^\s@＠﹫,;<>"()\\[\]]|\([^()@\s]{0,30}\)){1,64})([@＠﹫])((?:${HOST}(?:\.${HOST})*\.[\p{L}\p{N}-]{2,})|\[(?:IPv6:)?[0-9A-Fa-f:.]{2,45}\]|[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?)`,
   'gu',
 );
+
+/** Cut what is not part of the address off the front of a matched local part: a mailto: prefix, a "?cc=" style query key, and the
+ * separator that joins this address to the one just before it. Everything else (& = # / | ? : and (comments)) belongs to the local
+ * part and is masked with it. @param {string} local @param {boolean} joined */
+function splitLocal(local, joined) {
+  let head = '';
+  let rest = local;
+  if (joined) {
+    head = rest.slice(0, 1);
+    rest = rest.slice(1);
+  }
+  const lead = (joined ? /^(?:mailto:|[?&]?[\w-]+=)/i : /^(?:mailto:|[?&][\w-]+=)/i).exec(rest);
+  if (lead) {
+    head += lead[0];
+    rest = rest.slice(lead[0].length);
+  }
+  return { head, rest };
+}
 
 /** An email address with its local part masked: ana.brook@example.com becomes a***@example.com. @param {string} s */
 export function maskEmails(s) {
   const t = String(s);
   if (!/[@\uff20\ufe6b]/.test(t)) return t;
-  return t.replace(EMAIL_ANYWHERE, (_m, local, at, domain) => `${local[0] === '"' ? `"${local[1]}` : local[0]}***${local[0] === '"' ? '"' : ''}${at}${domain}`);
+  return t.replace(EMAIL_ANYWHERE, (m, local, at, domain, offset) => {
+    const prev = t.slice(0, offset);
+    const joined = local[0] !== '"' && /[\p{L}\p{N}-]$/u.test(prev) && /[@＠﹫][^\s@]*$/u.test(prev) && /^[/|&?#=:]/.test(local);
+    const { head, rest } = splitLocal(local, joined);
+    if (rest[0] === '"') return `${head}"${rest[1]}***"${at}${domain}`;
+    return `${head}${rest[0]}***${at}${domain}`;
+  });
 }
 
 /** Mask every string inside a value (objects and arrays are walked, a copy is returned). @param {any} v @param {(path: string[]) => boolean} [skip] */
