@@ -130,7 +130,9 @@ export function applyReraise(item, m) {
   if (reported) item.reported = true;
   else if (wasStatus === 'verified' || (wasStatus === 'claimed' && item.check)) item.suspect = true;
   // the check as it was when the user said it was broken: only a different check that passes later can answer that
-  if (item.reported || item.suspect) item.suspectCheck = JSON.stringify(checkKeys(item.check));
+  // every check that stood at any report is remembered (the union only grows until the marker clears), so a check the user
+  // has already rejected never clears it, however the item was edited in between
+  if (item.reported || item.suspect) item.suspectCheck = JSON.stringify([...new Set([...(storedKeys(item.suspectCheck) ?? []), ...checkKeys(item.check)])].sort());
   const added = { raised: by, aliases: item.aliases.filter((a) => !aliasesBefore.includes(a)), dropped: aliasesBefore.filter((a) => !item.aliases.includes(a)), detail: item.detail.filter((d) => !detailBefore.includes(d)) };
   log(item, { at: m.at, event: 're-raised', no: nextNo(item), source: m.source, note: `${reported ? 'reported broken, ' : ''}raised ${ordinal(item.raised)} time${m.via ? ` (${m.via})` : ''}: ${m.text}`.slice(0, 300), ...(m.tags?.length ? { tags: m.tags } : {}), ...(m.raw ? { raw: m.raw.slice(0, RAW_MAX) } : {}), before, added, ...(m.linked ? { linked: m.linked } : {}), ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
   item.status = next;
@@ -183,7 +185,7 @@ export const IN_PASTE_COMMON = new Set(
 );
 /** The rule for an earlier line of the same paste, as a sentence: the README prints this text. */
 export function inPasteRule() {
-  return `A near repeat inside the same list is offered as a triage candidate, with the note "earlier in this list", only when the two lines share a word of four or more letters that at most those two different lines of the paste use (words are counted over this paste only, never over the ledger, and an identical line counts once), and either their score is at least ${IN_PASTE_SCORE} or the later line points back ("+1", "same", "me too", "ditto", "agree", "likewise", with or without an @name first). These common words never count as shared: ${[...IN_PASTE_COMMON].join(', ')}. Two lines that name different quoted text are never paired. Lines that follow one template ("Make the logo bigger on the X page") therefore do not flag each other.`;
+  return `A near repeat inside the same list is offered as a triage candidate, with the note "earlier in this list", only when the two lines share a word of four or more letters that at most those two different lines of the paste use (words are counted over this paste only, never over the ledger, and an identical line counts once), and either their score is at least ${IN_PASTE_SCORE} or the later line points back ("+1", "same", "me too", "ditto", "agree", "likewise", with or without an @name first). These common words never count as shared: ${[...IN_PASTE_COMMON].join(', ')}. Two lines that name different quoted text are never paired. Three or more lines that follow one template ("Make the logo bigger on the X page") do not flag each other, because their template words are used by more than two lines; with only two such lines the template words are rare and the pair is offered.`;
 }
 /** The lowest score at which one shared rare word is enough for an earlier line of the same paste to be offered. */
 export const IN_PASTE_SCORE = 0.43;
@@ -839,7 +841,7 @@ export async function verify(doc, opts) {
         }
       } else if (from === 'claimed' && storedKeys(item.suspectCheck) && checkKeys(item.check).some((k) => !storedKeys(item.suspectCheck).includes(k))) {
         delete item.suspect;
-        delete item.suspectCheck;
+        // suspectCheck stays: it is the union of every check recorded at any report, and the next report adds to it
         res.detail = `${res.detail} (a new check passes after the report)`;
       } else {
         to = 'open';

@@ -164,7 +164,8 @@ Exit code is 0; the list is empty when nothing is pending.
 FB-new is the same request as FB-existing. FB-new can be waiting for triage or any plain open item
 without a check (a duplicate you spot later). --force merges an item that has a check or a claim. FB-new is removed and FB-existing
 is recorded as raised again, with the new wording kept as an alias. If FB-existing was verified or
-claimed with a check it is marked "*" (the check may be too weak).
+claimed with a check it is marked: a verified item becomes "regressed (reported)" until verify runs its
+check, and stays "open*" when the check passes (the check may be too weak).
 `,
   split: `Usage: fixledger split FB-007 --event 3
        fixledger split FB-007 "the wording"
@@ -635,7 +636,7 @@ async function cmdAdd(args, ctx) {
   if (parsed.warning) ctx.out(ctx.paint('yellow', `Warning: ${parsed.warning}.`));
   for (const k of parsed.skipped.filter((x) => !x.confirmed)) ctx.out(ctx.paint('grey', `  skipped line ${k.line} (${k.reason}): ${truncate(k.text, 70)}`));
   if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage --format compact" and decide each "?" item before working on any of them.'));
-  if (nothing) throw new UserError(`no feedback items found in ${where}: all ${plural(parsed.lineCount, 'line')} were skipped; they are listed above${dry ? '' : ' and written, as typed, to the import record (LEDGER.md, "Lines that did not become items")'}. If one of them is a request, add it again as its own line.`);
+  if (nothing) throw new UserError(`no feedback items found in ${where}: ${parsed.lineCount === 1 ? 'the 1 line was' : `all ${parsed.lineCount} lines were`} skipped; they are listed above${dry ? '' : ' and written, as typed, to the import record (LEDGER.md, "Lines that did not become items")'}. If one of them is a request, add it again as its own line.`);
   return 0;
 }
 
@@ -926,7 +927,7 @@ async function cmdShow(args, ctx) {
   if (item.wontfixReason) ctx.out(`wontfix reason: ${item.wontfixReason}`);
   ctx.out(`check: ${item.check ? describeCheck(item.check) : 'none'}${item.check?.timeout ? ` (timeout ${item.check.timeout}s)` : ''}`);
   if (item.lastCheck) ctx.out(`last run: build ${item.lastCheck.build}: ${item.lastCheck.outcome}: ${item.lastCheck.detail}`);
-  if (item.verifiedBuild) ctx.out(`last verified on build: ${item.verifiedBuild}`);
+  if (item.verifiedBuild) ctx.out(item.suspect || item.reported ? `last check passed on build: ${item.verifiedBuild} (not counted as verified: the item was reported broken after it)` : `last verified on build: ${item.verifiedBuild}`);
   ctx.out('history:');
   for (const h of item.history) {
     const move = h.from ? ` (${h.from} -> ${h.to})` : '';

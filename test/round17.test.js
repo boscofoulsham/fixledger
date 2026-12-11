@@ -111,7 +111,7 @@ describe('H3 and M1: the in-paste rule counts words in the paste only', () => {
 });
 
 describe('H4: the status-cell forms', () => {
-  const closed = ['Done 2pm', 'Done Tue 8 Dec', 'Fixed in 1.4 (57)', "Done 8 Dec '26", 'Done 2026-12-08T10:42Z', 'Done 2026-12-08T10:42:11+01:00', 'Done — 8 Dec', 'Done – 8 Dec', 'Done - 8 Dec', 'Done 8. Dec', 'Done, Tue, 8 Dec 2026', 'Fixed in v2', 'Done 8 Dec 2026 10:42', "Won't-fix", 'Wont_fix'];
+  const closed = ['Done 2pm', 'Done Tue 8 Dec', 'Fixed in 1.4 (57)', "Done 8 Dec '26", 'Done 2026-12-08T10:42Z', 'Done 2026-12-08T10:42:11+01:00', 'Done — 8 Dec', 'Done – 8 Dec', 'Done - 8 Dec', 'Done 8. Dec', 'Done, Tue, 8 Dec 2026', 'Fixed in v2', 'Fixed in 1.4 (57)', 'Fixed since 2.1', 'Done 8 Dec 2026 10:42', "Won't-fix", 'Wont_fix'];
   test('each listed and extra form closes the row', () => {
     for (const c of closed) assert.equal(wholeClosedWord(c), true, c);
     for (const f of DATE_FORMS) assert.equal(wholeClosedWord(`Done ${f}`), true, f);

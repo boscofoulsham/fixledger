@@ -16,7 +16,7 @@ import { UserError } from './util.js';
 
 // a whole escape sequence (colour, cursor, title) goes first, so no "[31m" is left behind
 // eslint-disable-next-line no-control-regex
-const ESCAPES = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u009b[0-9;?]*[ -/]*[@-~]/g;
+const ESCAPES = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b\r\n]*(?:\u0007|\u001b\\)|\u009b[0-9;?]*[ -/]*[@-~]/g;
 // the other control characters go too (tab and line breaks stay)
 // eslint-disable-next-line no-control-regex
 export const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
@@ -62,6 +62,9 @@ export const PASTED_PATTERNS = [
   ['a name, a dot and a date or age (Intercom, Figma, forums): Wren Abara · 9 Dec 10:02, Bea Lund · 2d', /^.{1,60}\s·\s(?:\d{1,2} [A-Z][a-z]{2}\b.*|\d+\s?(?:s|m|h|d|w|mo|y)\b.*|(?:today|yesterday)\b.*)$/i],
   ['a comment footer or vote count: Reply · Resolve, ▲ 14 ▼', /^(?:Reply\s·\s.*|[▲△]\s?\d+\s?[▼▽])$/],
   ['a speaker label for you: You:', /^You:\s/],
+  ['a Zoom chat line: 10:02:15 From Name to Everyone:', /^\d{1,2}:\d{2}:\d{2}\s+From\s+.+\s+to\s+.+:?$/i],
+  ['a Telegram line: Name, [9 Dec 2026 at 21:14]:', /^.{1,60},\s\[\d{1,2} [A-Z][a-z]{2} \d{4} at \d{1,2}:\d{2}\]:?$/],
+  ['a Mastodon footer: 2h · Reply · Boost, 45m · 2 boosts', /^\d+\s?(?:s|m|h|d|w)\s·\s.*(?:Reply|Boost|boosts?|favourites?)\b.*$/],
   ['an e-mail reply line: On ... wrote:', /^On .{6,120}\bwrote:?$/],
   ['a forwarded or original message banner', /^-{2,}\s*(?:original|forwarded) message\s*-{2,}$/i],
   ['a > quote', /^>/],
@@ -95,7 +98,8 @@ function maskAll(o) {
  * @returns {{items: ParsedItem[], skipped: SkippedLine[], headings: {line: number, text: string, items: number}[], lineCount: number, warning?: string}}
  */
 export function parseList(input) {
-  const lines = String(input).replace(/^﻿/, '').replace(ESCAPES, '').replace(CONTROL, '').split(/\r\n|\r|\n/);
+  // eslint-disable-next-line no-control-regex
+  const lines = String(input).replace(/^﻿/, '').replace(/[\u000b\u000c\u0085\u2028\u2029]/g, '\n').replace(ESCAPES, '').replace(CONTROL, '').split(/\r\n|\r|\n/);
   /** @type {ParsedItem[]} */
   const items = [];
   /** @type {SkippedLine[]} */
@@ -173,7 +177,7 @@ export function parseTable(input, opts) {
     return at;
   };
   if (opts.columns.length === 0) throw new UserError(`a table needs --column "<header>" for each column that holds requests, and only when each cell is one request: a form whose answers can hold several requests is converted to a plain list first, one request per line (the agent instructions that "fixledger init --agent" writes say how). The columns are: ${headers.map((c) => `"${maskEmails(c)}"`).join(', ')}`);
-  const cols = opts.columns.flatMap((c) => need(c, '--column'));
+  const cols = [...new Set(opts.columns.flatMap((c) => need(c, '--column')))];
   const statusAt = opts.statusColumn ? need(opts.statusColumn, '--status-column')[0] : -1;
   const lineSkip = (rec, reason, extra = {}) => skipped.push({ line: rec.line, text: rec.raw.split('\n')[0], raw: rec.raw, reason, ...extra });
   lineSkip(head, 'table header row (not a request)');

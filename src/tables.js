@@ -6,12 +6,12 @@
 // local@domain in any shape: a plain or quoted local part (any letters, plus tags), a dotted domain whose last label may be
 // non-ASCII or punycode, or an IP literal; the full-width at sign counts. The local part starts after a backslash, slash or colon
 // ("C:\\Users\\cara@example.com" masks cara, not the path).
-const EMAIL_ANYWHERE = /("[^"\r\n]{1,64}"|[^\s@\uff20,;<>"()\\/:[\]]{1,64})([@\uff20])((?:[^\s@\uff20,;<>"()[\]]{1,255}\.[\p{L}\p{N}-]{2,})|\[(?:IPv6:)?[0-9A-Fa-f:.]{2,45}\])/gu;
+const EMAIL_ANYWHERE = /("[^"\r\n]{1,64}"|[^\s@\uff20\ufe6b,;<>"()\\/:[\]]{1,64})([@\uff20\ufe6b])((?:[^\s@\uff20\ufe6b,;<>"()[\]]{1,255}\.[\p{L}\p{N}-]{2,})|\[(?:IPv6:)?[0-9A-Fa-f:.]{2,45}\]|[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?)/gu;
 
 /** An email address with its local part masked: ana.brook@example.com becomes a***@example.com. @param {string} s */
 export function maskEmails(s) {
   const t = String(s);
-  if (!/[@\uff20]/.test(t)) return t;
+  if (!/[@\uff20\ufe6b]/.test(t)) return t;
   return t.replace(EMAIL_ANYWHERE, (_m, local, at, domain) => `${local[0] === '"' ? `"${local[1]}` : local[0]}***${local[0] === '"' ? '"' : ''}${at}${domain}`);
 }
 
@@ -95,13 +95,16 @@ const START_WORD = /^(?:closed|done|resolved|fixed|complete|completed|duplicate|
 /** The rule for a status column, as one sentence fragment: README, the agent instructions and `add --help` all print this text. */
 export function closedRule() {
   const words = `${CLOSED_WORDS.slice(0, -1).join(', ')} or ${CLOSED_WORDS.at(-1)}`;
-  return `${words}, as the whole cell (capitals, quote marks and apostrophes of any kind, the marks . ! : ; , and brackets of any kind, emoji with their skin tones and flags, check marks (a cross, a thumbs-down or a sad face keeps the row an item), and up to three trailing dates, times or versions, each in exactly one of these forms, with or without "in", "on", "at", "by" or "since" before it, and a hyphen, en dash, em dash, comma or colon before it: ${DATE_FORMS.join(', ')}, do not matter; any other date or time ("14h00", "Fixed in build 57") keeps the row an item; a question mark or any other word keeps the row an item, flagged with that text)`;
+  return `${words}, as the whole cell (capitals, quote marks and apostrophes of any kind, the marks . ! : ; , and brackets of any kind, only these marks beside the word: ${POSITIVE_MARKS.join(' ')} (with skin tones), so any other emoji or symbol, a question mark or a cross included, keeps the row an item, and up to three trailing dates, times or versions, each in exactly one of these forms, with or without "in", "on", "at", "by" or "since" before it, and a hyphen, en dash, em dash, comma or colon before it: ${DATE_FORMS.join(', ')}, do not matter; a two-part version such as 1.4 (57) only after "in" or "since"; any other date or time ("14h00", "Fixed in build 57") keeps the row an item; a question mark or any other word keeps the row an item, flagged with that text)`;
 }
 
 /** Curly, corner, full-width and other apostrophes and quotes become the plain ones, so "Won’t fix" is "Won't fix". @param {string} s */
 const fold = (s) => String(s).replace(/[’‘ʼ´`′‛＇]/g, "'").replace(/[“”„‟＂]/g, '"');
-// emoji, skin-tone modifiers, flags (regional indicators), joiners, variation selectors and the check marks that are not emoji
-const MARKS = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200d|\ufe0f|[\u2713\u2714\u2705\u2611]/gu;
+/** The only marks that may stand beside a closed word: each says "done" (with skin tones and the variation selector). Any other emoji or symbol keeps the row an item. */
+export const POSITIVE_MARKS = ['\u2705', '\u2714', '\u2611', '\u2713', '\u{1f44d}', '\u{1f389}', '\u{1f64c}'];
+const MARKS = new RegExp(`[${POSITIVE_MARKS.join('')}]|\\p{Emoji_Modifier}|\\u200d|\\ufe0f`, 'gu');
+// whatever symbol or emoji is left after the positive marks are taken out
+const OTHER_SYMBOL = /\p{Extended_Pictographic}|\p{So}|\p{Regional_Indicator}|\p{Emoji_Presentation}|[\u2049\u203c\u2753\u2754]/u;
 // every opening, closing, initial and final quotation mark and bracket of any script: « » ‹ › ‚ „ 「 」 『 』 ( ) [ ] { } 〈 〉 and so on
 const BRACKETS = /[\p{Ps}\p{Pe}\p{Pi}\p{Pf}]/gu;
 /** The cell without emoji, brackets and quote marks of any script, and without straight quotes around it. @param {string} cell */
@@ -112,22 +115,24 @@ export const startsClosed = (cell) => START_WORD.test(tidy(cell));
 const MON = '(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\\.?';
 const DAY = '\\d{1,2}(?:st|nd|rd|th)?';
 const WEEKDAY = '(?:(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)[a-z]*\\.?,?\\s+)?';
-const YEAR = "(?:\\d{4}|\\d{2}|'\\d{2})";
+const YEAR = "(?:\\d{4}|'\\d{2})";
 // the only trailing forms that are ignored (DATE_FORMS lists one of each; anything else keeps the row flagged)
 const TRAILING_FORMS = [
   `${WEEKDAY}${MON}\\s+${DAY}(?:,?\\s+${YEAR})?`, // Dec 8, 2026   Tue Dec 8
   `${WEEKDAY}${DAY}\\.?[\\s-]+${MON}(?:[\\s,-]+${YEAR})?`, // 8 Dec   8th Dec   8. Dec   8-Dec-2026   Tue 8 Dec   8 Dec '26
   '\\d{4}-\\d{2}-\\d{2}[T ]\\d{1,2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:\\s?(?:z|utc|[+-]\\d{2}:?\\d{2}))?', // 2026-12-08T10:42Z
-  '\\d{1,4}[/.-]\\d{1,2}(?:[/.-]\\d{1,4})?\\.?', // 8/12   12/8/26   08.12.   2026-12-08
+  '\\d{1,2}/(?:1[0-2])(?:/\\d{2,4})?|\\d{1,2}/\\d{1,2}/\\d{2,4}|\\d{1,2}\\.\\d{1,2}\\.(?:\\d{2,4})?|\\d{4}-\\d{2}-\\d{2}', // 8/12   12/8/26   08.12.   2026-12-08 (not 1/2: a fraction)
   '\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[ap]m)?|\\d{1,2}\\s?[ap]m', // 10:42 AM   2pm
-  'v\\d+(?:\\.\\d+)*(?:-[a-z0-9.]+)?(?:\\s+\\d+)?|\\d+(?:\\.\\d+)+(?:-[a-z0-9.]+)?(?:\\s+\\d+)?', // v2   1.3.0   2.0.1-beta   1.4 (57)
+  'v\\d+(?:\\.\\d+)*(?:-[a-z0-9.]+)?(?:\\s+\\d+)?|\\d+(?:\\.\\d+){2,}(?:-[a-z0-9.]+)?(?:\\s+\\d+)?', // v2   1.3.0   2.0.1-beta   1.4.1 (57); a bare 50.5 is a number
 ];
-const TRAILING = new RegExp(`(?:\\s*[-–—,:]\\s*|\\s+)(?:(?:in|on|at|by|since|as of)\\s+)?(?:${TRAILING_FORMS.join('|')})\\s*$`, 'i');
+const TRAILING = new RegExp(`(?:\\s*[-–—,:]\\s*|\\s+)(?:(?:in|on|at|by|since)\\s+)?(?:${TRAILING_FORMS.join('|')})\\s*$`, 'i');
+// a two-part version (1.4, optionally with a build number) only after "in" or "since"; alone it could be a number
+const TRAILING_VERSION = /(?:\s*[-–—,:]\s*|\s+)(?:in|since)\s+v?\d+\.\d+(?:\s+\d+)?\s*$/i;
 /** One example of each trailing form that is ignored, for the tests and the rule text. */
-export const DATE_FORMS = ['Dec 8, 2026', '8 Dec', '8th Dec', '8. Dec', '8-Dec-2026', "8 Dec '26", 'Tue 8 Dec', '8/12', '12/8/26', '08.12.', '2026-12-08', '2026-12-08T10:42Z', '10:42 AM', '2pm', 'v2', '1.3.0', '2.0.1-beta', '1.4 (57)'];
+export const DATE_FORMS = ['Dec 8, 2026', '8 Dec', '8th Dec', '8. Dec', '8-Dec-2026', "8 Dec '26", 'Tue 8 Dec', '8/12', '12/8/26', '08.12.', '2026-12-08', '2026-12-08T10:42Z', '10:42 AM', '2pm', 'v2', '1.3.0', '2.0.1-beta', '1.4.1 (57)'];
 
 /** Marks that say the opposite of done, so a cell holding one never closes a row. */
-const NOT_DONE = /\u274c|\u2716|\u2717|\u2718|\u26d4|\u{1f6ab}|\u{1f44e}|\u{1f61e}|\u{1f622}|\u2639|\u{1f641}|:\(/u;
+const NOT_DONE = /:\(/u;
 
 /**
  * Does the WHOLE status cell say closed? See closedRule() for what is ignored. Anything else counts: another word ("Done - not
@@ -137,7 +142,8 @@ const NOT_DONE = /\u274c|\u2716|\u2717|\u2718|\u26d4|\u{1f6ab}|\u{1f44e}|\u{1f61
 export function wholeClosedWord(cell) {
   if (NOT_DONE.test(String(cell))) return false;
   let t = tidy(cell);
-  for (let n = 0; n < 3; n++) t = t.replace(TRAILING, '').trim();
+  if (OTHER_SYMBOL.test(t)) return false;
+  for (let n = 0; n < 3; n++) t = t.replace(TRAILING, '').replace(TRAILING_VERSION, '').trim();
   t = t.replace(/[.!:;,"]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^'+|'+$/g, '');
   return CLOSED_WORD.test(t);
 }

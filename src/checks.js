@@ -70,8 +70,32 @@ export function checkKeys(check) {
 
 /** A string as typed, with the spaces that do not matter taken out. @param {any} v */
 const tidy = (v) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : v);
-/** A path or glob: trimmed, forward slashes, no leading "./", no doubled slashes. @param {any} v */
-const tidyPath = (v) => (typeof v === 'string' ? tidy(v).replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/^(?:\.\/)+/, '') : v);
+/** A path or glob: trimmed, forward slashes, "." and doubled separators and a trailing slash removed. @param {any} v */
+const tidyPath = (v) => {
+  if (typeof v !== 'string') return v;
+  const t = tidy(v).replace(/\\/g, '/');
+  if (!t) return t;
+  const n = path.posix.normalize(t);
+  return n.length > 1 ? n.replace(/\/+$/, '') : n;
+};
+/** A route: trimmed, no trailing slash except the root. @param {any} v */
+const tidyRoute = (v) => (typeof v === 'string' ? tidy(v).replace(/(.)\/+$/, '$1') : v);
+/** A URL as the request it makes: lower-case scheme and host, default port dropped, no fragment, percent-encoding normalised, no trailing slash. @param {any} v */
+const tidyUrl = (v) => {
+  if (typeof v !== 'string') return v;
+  try {
+    const u = new URL(tidy(v));
+    u.hash = '';
+    u.pathname = u.pathname.replace(/%[0-9a-f]{2}/gi, (m) => {
+      const c = String.fromCharCode(parseInt(m.slice(1), 16));
+      return /[A-Za-z0-9\-._~]/.test(c) ? c : m.toUpperCase();
+    });
+    const out = u.href;
+    return out.replace(/\/(?=$|\?)/, '');
+  } catch {
+    return tidy(v);
+  }
+};
 /** A list of strings in no particular order, each tidied, duplicates dropped. @param {any} v */
 const tidyList = (v) => (Array.isArray(v) ? [...new Set(v.map(tidy))].sort() : v);
 
@@ -98,7 +122,7 @@ export function canonical(c) {
     case 'http':
       return {
         type: 'http',
-        url: tidy(c.url),
+        url: tidyUrl(c.url),
         expectStatus: String(c.expectStatus ?? 200).trim().toLowerCase(),
         bodyContains: tidyList(c.bodyContains) ?? [],
         bodyNotContains: tidyList(c.bodyNotContains) ?? [],
@@ -106,7 +130,7 @@ export function canonical(c) {
     case 'screensweep':
       return {
         type: 'screensweep',
-        route: tidy(c.route),
+        route: tidyRoute(c.route),
         state: tidy(c.state) ?? null,
         noIssue: tidy(c.noIssue) ?? null,
         textVisible: tidy(c.textVisible) ?? null,

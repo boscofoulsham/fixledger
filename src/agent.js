@@ -22,7 +22,7 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
 
 1. When the user gives you feedback, you convert it into a plain list FIRST, then add the list. \`fixledger add\` reads
    exactly two forms of input and understands nothing else: it does not read chats, emails, quotes, headers or confirmations.
-   a. A plain list: ONE REQUEST PER LINE. A leading marker (\`-\`, \`*\`, \`•\`, \`1.\`) is taken off, blank lines are ignored, and
+   a. A plain list: ONE REQUEST PER LINE. A leading marker (\`-\`, \`*\`, \`+\`, \`•\`, \`1.\`, \`1)\`) is taken off, blank lines are ignored, and
       \`## Section\` headings (two to six \`#\`, then a space) set the place (a tag) of the lines below them. Every other line
       becomes an item, including one that starts with a single \`# \` ("# of sets resets to 3" is a request, not a heading).
    b. A table, ONLY when each cell of the request column(s) is already one request (a tracker export with one title per row, say).
@@ -69,6 +69,12 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
      the same line as the first. Never write "happens on my Android too" alone as an item.
    - A comment that a designer or developer marked "Resolved" is still the tester's feedback: keep the line (as with a ticked
      box) and let a check decide. Vote counts ("▲ 14 ▼"), "Reply · Resolve" and similar footers are not requests: drop them.
+   - An observer's note of a struggle with no quote from the participant ("Pat could not find the timer"): it is a request
+     only if the user says so; ask when unsure, and write the observed problem in the observer's words.
+   - A cut-off message ("Show more", "Read more", "..."): drop the label, keep what is shown, and ask the user for the rest only
+     when the visible words are not a request on their own.
+   - "same here, and it also wipes the day's notes": the words after the agreement name something the earlier message
+     carries ("it"). Write the line with the thing named ("The timer also wipes the day's notes"), not the bare pronoun.
    - A forwarded message is feedback: keep its requests (the forwarder's header lines are metadata, the forwarded words are the
      tester's). A tester who agrees to a change the founder proposed ("an undo would be fine") makes that change part of their
      line ("Add an undo for deleting an entry"); the founder's proposal alone is not a request.

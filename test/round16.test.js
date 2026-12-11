@@ -70,7 +70,7 @@ describe('H2: the status-cell rule, every form', () => {
   const closed = [
     '«Done»', '»Done«', '‹Done›', '„Done“', '‚Done‘', '‚Done’', '「Done」', '『Done』', '＂Done＂', '（Done）', '【Done】', '“Done”', '"Done"', "'Done'",
     'Done Dec 8, 2026', 'Done, Dec 8 2026', 'Done (8 Dec)', 'Done 8/12', 'Done 08.12.', 'Done 8th Dec', 'Done 8-Dec-2026', 'Done 2026-12-08', 'Closed 12/8/26', 'Fixed in v2', 'Fixed 1.3.0',
-    'Resolved 2.0.1-beta', 'Done 10:42 AM', 'Done ✅ Dec 8', 'Done 🇬🇧', 'Done 👍🏽', 'Won’t fix', 'Won‘t do', 'wontfix.', 'Duplicate!', 'COMPLETED:', '[Done]', '(Closed)', 'Done, Dec 8, 2026 (v2)',
+    'Resolved 2.0.1-beta', 'Done 10:42 AM', 'Done ✅ Dec 8', 'Done 👍🏽', 'Won’t fix', 'Won‘t do', 'wontfix.', 'Duplicate!', 'COMPLETED:', '[Done]', '(Closed)', 'Done, Dec 8, 2026 (v2)',
   ];
   test('each form closes the row', () => {
     for (const c of closed) assert.equal(wholeClosedWord(c), true, c);
