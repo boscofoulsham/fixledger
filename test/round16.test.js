@@ -55,14 +55,14 @@ describe('H1: a check with the same identity never clears the marker', () => {
     const { it } = await again('x3');
     assert.ok(it.suspect);
   });
-  test('a sub-check that was not there at the report clears it', async () => {
+  test('a sub-check that was not there at the report does not clear it either', async () => {
     const { dir, run, again } = await setup();
     write(dir, { 'a.txt': 'ok' });
     const add = await run('check', 'FB-001', '--grep', 'a.txt', '--contains', 'ok', '--add');
     assert.equal(add.code, 0, add.out + add.err);
     const { it } = await again('x4');
-    assert.ok(!it.suspect);
-    assert.equal(it.status, 'verified');
+    assert.ok(it.suspect);
+    assert.equal(it.status, 'open');
   });
 });
 

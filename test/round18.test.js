@@ -36,7 +36,7 @@ describe('H1: only an allow-list of marks may stand beside a closed word', () =>
   });
 });
 
-describe('H2: the union of every check recorded at any report', () => {
+describe('H2 (superseded in round 19: only a person clears the marker)', () => {
   const setup = async () => {
     const dir = await project({ 'a.txt': 'ok' });
     const run = (...a) => cli(a, { cwd: dir });
@@ -71,7 +71,7 @@ describe('H2: the union of every check recorded at any report', () => {
     await report();
     await run('check', 'FB-001', '--cmd', 'true && true', '--force');
     const first = await again('x1');
-    assert.ok(!first.it.suspect);
+    assert.ok(first.it.suspect);
     await report();
     await run('check', 'FB-001', '--cmd', 'true', '--force');
     const { it } = await again('x2');
@@ -88,13 +88,14 @@ describe('H2: the union of every check recorded at any report', () => {
     assert.equal(v.code, 1, v.out);
     assert.ok(it.suspect);
   });
-  test('a check outside the union still clears it', async () => {
+  test('a check outside everything recorded does not clear it; a person does', async () => {
     const { run, report, again } = await setup();
     await report();
     await run('check', 'FB-001', '--grep', 'a.txt', '--contains', 'ok', '--force');
     const { it } = await again('x4');
-    assert.ok(!it.suspect);
-    assert.equal(it.status, 'verified');
+    assert.ok(it.suspect);
+    assert.equal(it.status, 'open');
+    assert.equal((await run('check', 'FB-001', '--confirm')).code, 0);
   });
 });
 

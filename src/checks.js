@@ -90,7 +90,7 @@ const tidyUrl = (v) => {
       const c = String.fromCharCode(parseInt(m.slice(1), 16));
       return /[A-Za-z0-9\-._~]/.test(c) ? c : m.toUpperCase();
     });
-    const out = u.href;
+    const out = u.href.replace(/\?$/, '');
     return out.replace(/\/(?=$|\?)/, '');
   } catch {
     return tidy(v);
@@ -143,17 +143,6 @@ export function canonical(c) {
       delete rest.timeout;
       return rest;
     }
-  }
-}
-
-/** The keys recorded at a report (a JSON array; older ledgers stored the check object itself). @param {string|undefined} stored */
-export function storedKeys(stored) {
-  if (stored === undefined) return null;
-  try {
-    const v = JSON.parse(stored);
-    return Array.isArray(v) ? v : checkKeys(v);
-  } catch {
-    return [];
   }
 }
 

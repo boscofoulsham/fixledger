@@ -94,7 +94,7 @@ Adds feedback to the ledger. It reads exactly two forms of input.
    "closed in tracker (<status>)" on the item it matches.
 
 Each new item is compared with the existing items in two tiers:
-  - the same sentence is recorded as "re-raised": the same characters after trimming the line and a leading list marker,
+  - the same sentence is recorded as "re-raised": the same characters after trimming the line and a leading list marker and folding runs of spaces, tabs, no-break spaces and zero-width characters,
     under the same heading. Case, punctuation, accents, symbols and emoji all count;
   - a plausible repeat, or an exact match under another heading, is added as a new item marked "?" with its top 3
     candidates. Run "fixledger triage", then "fixledger link" or "fixledger new" for each. verify --ci fails while any item
@@ -311,7 +311,8 @@ function parse(cmd, args, options, allowPositionals = true) {
     // stored or printed. The flags of `check` define code (a command, a text to search for): they are stored as written.
     if (cmd !== 'check') {
       for (const [k, v] of Object.entries(r.values)) {
-        if (k === 'dir') continue;
+        // a file name or a header name is used as typed (anything printed is masked on the way out)
+        if (k === 'dir' || k === 'decide' || k === 'column' || k === 'status-column') continue;
         if (typeof v === 'string') r.values[k] = maskEmails(v);
         else if (Array.isArray(v)) r.values[k] = v.map((x) => (typeof x === 'string' ? maskEmails(x) : x));
       }
@@ -636,7 +637,7 @@ async function cmdAdd(args, ctx) {
   if (parsed.warning) ctx.out(ctx.paint('yellow', `Warning: ${parsed.warning}.`));
   for (const k of parsed.skipped.filter((x) => !x.confirmed)) ctx.out(ctx.paint('grey', `  skipped line ${k.line} (${k.reason}): ${truncate(k.text, 70)}`));
   if (counts['needs-triage'] && !dry) ctx.out(ctx.paint('yellow', 'Next: run "fixledger triage --format compact" and decide each "?" item before working on any of them.'));
-  if (nothing) throw new UserError(`no feedback items found in ${where}: ${parsed.lineCount === 1 ? 'the 1 line was' : `all ${parsed.lineCount} lines were`} skipped; they are listed above${dry ? '' : ' and written, as typed, to the import record (LEDGER.md, "Lines that did not become items")'}. If one of them is a request, add it again as its own line.`);
+  if (nothing) throw new UserError(`no feedback items found in ${where}: ${parsed.lineCount === 1 ? 'the 1 line was' : `all ${parsed.lineCount} lines were`} skipped; ${parsed.lineCount === 1 ? 'it is' : 'they are'} listed above${dry ? '' : ' and written, as typed, to the import record (LEDGER.md, "Lines that did not become items")'}. If one of them is a request, add it again as its own line.`);
   return 0;
 }
 
@@ -784,6 +785,10 @@ async function triageDecide(values, ctx) {
     }
     return res;
   });
+  if (values.json) {
+    ctx.json({ decisions: results, applied: results.length });
+    return 0;
+  }
   for (const r of results) ctx.out(r);
   ctx.out(`${plural(results.length, 'decision')} applied.`);
   return 0;
@@ -922,8 +927,8 @@ async function cmdShow(args, ctx) {
   if (item.triage?.unsure) ctx.out(`needs triage: check this one (${item.triage.unsure}). Original cell: ${JSON.stringify(item.triage.original ?? item.text)}. "fixledger new ${item.id}" keeps it as an open request.`);
   else if (item.triage) ctx.out(`needs triage: possibly a re-raise of ${item.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}. See "fixledger triage".`);
   if (item.aliases?.length) ctx.out(`also phrased as: ${item.aliases.map((a) => JSON.stringify(a)).join('; ')}`);
-  if (item.reported) ctx.out(`note: reported broken by the user after it was verified. Run "fixledger verify": a failing check confirms the regression; a passing one means the check may be testing the wrong thing, and the item stays open, marked *, until a different check passes after a new claim or a person runs "check ${item.id} --confirm".`);
-  if (item.suspect) ctx.out(`note: raised again by a human while its check passed or was only claimed; the check may be testing the wrong thing. Strengthen it (check ${item.id} ... --force), or a human runs "fixledger check ${item.id} --confirm" if it is right.`);
+  if (item.reported) ctx.out(`note: reported broken by the user after it was verified. Run "fixledger verify": a failing check confirms the regression; a passing one means the check may be testing the wrong thing, and the item stays open, marked *, until a person runs "check ${item.id} --confirm" (a passing check, new or not, does not clear it).`);
+  if (item.suspect) ctx.out(`note: raised again by a human while its check passed or was only claimed; the check may be testing the wrong thing. Strengthen it (check ${item.id} ... --force), or a human runs "fixledger check ${item.id} --confirm" if it is right (only a person can clear the mark).`);
   if (item.wontfixReason) ctx.out(`wontfix reason: ${item.wontfixReason}`);
   ctx.out(`check: ${item.check ? describeCheck(item.check) : 'none'}${item.check?.timeout ? ` (timeout ${item.check.timeout}s)` : ''}`);
   if (item.lastCheck) ctx.out(`last run: build ${item.lastCheck.build}: ${item.lastCheck.outcome}: ${item.lastCheck.detail}`);
@@ -1018,7 +1023,8 @@ async function cmdCheck(args, ctx) {
 
   if (values.remove) {
     const item = await mutate(root, ctx, (doc) => removeCheck(doc, idArg, at));
-    ctx.out(`${item.id}: check removed (status now ${item.status}).`);
+    if (values.json) ctx.json({ id: item.id, removed: true, status: item.status });
+    else ctx.out(`${item.id}: check removed (status now ${item.status}).`);
     return 0;
   }
   if (values.confirm) {
@@ -1028,11 +1034,11 @@ async function cmdCheck(args, ctx) {
       if (!it.suspect) throw new UserError(`${it.id} is not marked as re-raised after verification`);
       const before = snap(it);
       delete it.suspect;
-      delete it.suspectCheck;
       it.history.push({ at, event: 'check-confirmed', before, note: 'human reviewed the check after a re-raise' });
       return it;
     });
-    ctx.out(`${item.id}: marked as reviewed.`);
+    if (values.json) ctx.json({ id: item.id, confirmed: true, status: item.status });
+    else ctx.out(`${item.id}: marked as reviewed. Claim it and run verify again.`);
     return 0;
   }
   const check = checkFromFlags(values);

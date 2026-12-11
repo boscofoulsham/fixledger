@@ -147,7 +147,7 @@ describe('H4: the guide workflow (verify, add, implement, claim, verify) cannot 
     assert.ok(!it.reported, 'reported is cleared once verify has run');
     assert.doesNotMatch((await run('list')).out, /verified \(reported\)/);
   });
-  test('a second claim and verify with the same check does not clear it either; a different check does', async () => {
+  test('neither the same check nor a different one clears it; only a person does', async () => {
     const { dir, run } = await setup();
     await cli(['add', '-', '--source', 'b2'], { cwd: dir, input: '- Save button does nothing\n- Other\n' });
     await run('claim', 'FB-001');
@@ -158,10 +158,13 @@ describe('H4: the guide workflow (verify, add, implement, claim, verify) cannot 
     await run('check', 'FB-001', '--cmd', 'test 1 = 1', '--force');
     await run('claim', 'FB-001');
     const v = await run('verify', '--build', 'b4', '--ci', '--allow-unchecked');
-    assert.equal(v.code, 0, v.out);
+    assert.equal(v.code, 1, v.out);
+    assert.match(v.out, /re-raised/);
     const it = await item(dir);
-    assert.equal(it.status, 'verified');
-    assert.ok(!it.suspect);
+    assert.equal(it.status, 'open');
+    assert.ok(it.suspect);
+    assert.equal((await run('check', 'FB-001', '--confirm')).code, 0);
+    assert.ok(!(await item(dir)).suspect);
   });
   test('a failing check confirms the report and the marker stays', async () => {
     const { dir, run } = await setup();
@@ -174,7 +177,7 @@ describe('H4: the guide workflow (verify, add, implement, claim, verify) cannot 
     assert.ok(it.suspect && !it.reported);
   });
   test('the guide says what to do', () => {
-    assert.match(RULES, /Do not claim it\s+and verify with the same check/);
-    assert.match(RULES, /A different check that passes after the new claim clears the marker/);
+    assert.match(RULES, /does not clear the report/);
+    assert.match(RULES, /Only a person clears the marker/);
   });
 });

@@ -52,9 +52,20 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    - A reply that points at another message ("+1 to 2", "same here") is a line of its own: write what it points at in plain
      words ("The share sheet should remember the last app", from the message it refers to), keeping the second tester's +1 as a
      separate line so the count of people who asked is not lost: an identical line in one paste is one item raised once per line. Drop "(edited)", "2 replies", reactions and similar labels.
-   - "Same here, <their own words>" or "+1, the pins also overlap on mine": the words after the agreement are the request; write
-     them as a line, and if the first part points at an earlier message, add that request as a line too (a second tester's +1
-     is a second line). A bare "+1" or "same here" with nothing to point at is a question for the user, not a line.
+   - "Same here, <their own words>", "same!! <their own words>" or "+1, the pins also overlap on mine": one rule. The words after
+     the agreement are the request. If they add something the earlier message did not say, write them as a line, and also add the
+     earlier request as a line if it is not yet in the list (a second tester's +1 is a second line). If they only restate the
+     earlier message ("same!! checkout button is invisible when typing the address", after "The checkout button is invisible when
+     I type the address"), write ONE line: the same line as the first, in the tester's words. If the words are only a platform or
+     a place ("happens on my Android too"), they are context, not a line. A bare "+1" or "same here" with nothing to point at is a
+     question for the user, not a line.
+     Worked examples: "+1, and it also wipes the day's notes" gives the earlier request (if missing) plus "The timer also wipes the
+     day's notes"; "same!! checkout button is invisible when typing the address" gives one line, identical to the first tester's.
+   - A checklist, subtasks or a card title that restate the description of the SAME person are that request: write it once. Only a
+     box or subtask that adds something new is a new line. (A card "Customers ordering for Saturday get Friday's cutoff time. Also
+     the preorder confirmation never mentions the pickup address" with the boxes "[x] Saturday cutoff", "[ ] Pickup address in
+     confirmation" and "[ ] Let customers edit a preorder" gives three lines: the two from the description, written once, and the
+     edit request.)
    - Reactions are not requests: "👍 2", "+1 (3)", Messages tapbacks ("Liked", "Emphasised "..."" , "Loved") and "(edited)" are dropped.
      A reaction count on a line is a count of people, not words: write the line once per person only when the user asks for
      the count to be kept; otherwise once.
@@ -123,10 +134,11 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    "make the font bigger" (it is not a repeat of it; the label is on the new line only), and "list item" is not "list". "shares only: word" means weak evidence. If the right
    item is not listed, run \`fixledger triage --more\` and \`fixledger list\` before choosing "new". Do not
    start work while \`fixledger triage\` lists items. A duplicate you spot later can still be merged with
-   \`fixledger link\`. Only the same sentence is merged automatically: byte-identical after trimming the line and a
-   leading list marker (- * • 1.), and under the same section context (the same \`##\` place headings; generic headings such as
+   \`fixledger link\`. Only the same sentence is merged automatically: identical after trimming the line and a
+   leading list marker (- * + • 1. 1) and a [ ] or [x] box), folding runs of spaces, tabs, no-break spaces and zero-width characters
+   into one space, and under the same section context (the same \`##\` place headings; generic headings such as
    "Still broken" do not count). Nothing
-   is folded: case, punctuation, accents, spacing, symbols, emoji and digits all count, so "the ? icon" and "the ! icon",
+   else is folded: case, punctuation, accents, symbols, emoji and digits all count, so "the ? icon" and "the ! icon",
    "To Buy" and "To buy", "+" and "-", and "10%" and "£10" are different requests. The same line under a different
    heading ("iPhone" and "Android"), or under none, is a candidate that says "same text, different section". Every
    other plausible repeat is added with a "?" and candidates for you to decide, so expect a lot of triage: that is by design.
@@ -156,18 +168,16 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
 8. Only then run \`fixledger claim FB-007 --note "what you changed"\`.
 9. Run \`fixledger verify\` before telling the user you are finished. Report its summary as it is:
    items that fail, regressed, or are claimed without a check are NOT done. An item the user raised
-   again after it was verified is "regressed (reported)": the user's word is the evidence. Do not claim it
-   and verify with the same check: it passed before the user reported the item, so it proves nothing, and
-   \`verify\` leaves the item open and marked \`*\` (and \`verify --ci\` fails). If the check now fails it is a
-   real regression to fix. If it still passes, the check is the problem: replace it with one that fails on
-   the user's report (\`fixledger check FB-007 ... --force\`, try it with \`--try\`), fix the code, claim,
-   then run \`fixledger verify\`. A different check that passes after the new claim clears the marker.
-10. An item marked \`*\` was raised again while its check passed (or the claim had not been verified),
-   so the check may be testing the wrong thing. Strengthen it with \`fixledger check FB-007 ... --force\`
-   (or \`--add\`), claim, and verify: the marker clears only when a check different from the one that
-   passed before the report passes. The same check passing again never clears it, and "the same" means the same command: extra spaces, a different
-   \`--timeout\`, \`--add\` of a command the item already has or re-saving it with \`--force\` change nothing. Only the user can
-   clear it otherwise (\`check FB-007 --confirm\`); never run \`--confirm\`.
+   again after it was verified is "regressed (reported)": the user's word is the evidence. If the check now fails
+   it is a real regression to fix. If it still passes, the check is the problem: replace it with one that fails on
+   the user's report (\`fixledger check FB-007 ... --force\`, try it with \`--try\`), fix the code, claim, then run
+   \`fixledger verify\`. However the check was changed, a passing check does not clear the report: \`verify\` says "a
+   person must confirm" and the item stays open and marked \`*\`, and \`verify --ci\` keeps failing, until the user runs
+   \`fixledger check FB-007 --confirm\`. Tell the user which check passes and ask them to confirm it.
+10. An item marked \`*\` was raised again while its check passed (or the claim had not been verified), so the check
+   may be testing the wrong thing. Only a person clears the marker, with \`check FB-007 --confirm\`, after reading the
+   check: never run \`--confirm\` yourself, and do not try to get round it by re-saving, re-adding or re-spelling a check.
+   After the person confirms, claim and verify as usual.
 11. Never edit .fixledger/ledger.json or LEDGER.md by hand. Use the CLI.`;
 
 export const SKILL_MD = `---

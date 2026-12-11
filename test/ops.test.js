@@ -323,8 +323,8 @@ describe('verify', () => {
     const early = await go(d, root, 'b1b');
     assert.equal(d.items[0].status, 'open');
     assert.equal(d.items[0].suspect, true);
-    assert.match(d.items[0].lastCheck.detail, /check passes but you reported it broken/);
-    assert.match(d.items[0].lastCheck.detail, /still open, marked \*/);
+    assert.match(d.items[0].lastCheck.detail, /check passes, but you reported it broken/);
+    assert.match(d.items[0].lastCheck.detail, /the item stays open, marked \*/);
     assert.equal(early.summary.verified, 0);
     claim(d, 'FB-001', { at: T });
     const run = await go(d, root, 'b2');

@@ -125,7 +125,7 @@ describe('M2: a verified item the user reports broken is "regressed (reported)"'
   test('a check that still passes while the user says it is broken is called out exactly', async () => {
     const dir = await run('<input step="0.5">\n');
     const v = await cli(['verify', '--build', 'b2', '-v'], { cwd: dir });
-    assert.match(v.out, /check passes but you reported it broken: the check may be testing the wrong thing/);
+    assert.match(v.out, /check passes, but you reported it broken: a person must confirm it with/);
     assert.equal((await items(dir))[0].suspect, true);
     assert.equal((await items(dir))[0].status, 'open');
   });

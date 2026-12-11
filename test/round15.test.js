@@ -48,16 +48,16 @@ describe('H1: the marker of a reported item clears only for a different check th
     assert.equal((await item()).status, 'open');
     assert.ok((await item()).suspect);
   });
-  test('a different check that passes after a new claim does clear it, and a person can confirm', async () => {
+  test('a different check that passes does not clear it; a person can confirm', async () => {
     const { run, item } = await setup();
     await run('check', 'FB-001', '--cmd', 'false', '--force');
     await run('verify', '--build', 'y1');
     await run('check', 'FB-001', '--cmd', 'test 1 = 1', '--force');
     await run('claim', 'FB-001');
-    assert.equal((await run('verify', '--build', 'y2', '--ci', '--allow-unchecked')).code, 0);
+    assert.equal((await run('verify', '--build', 'y2', '--ci', '--allow-unchecked')).code, 1);
     const it = await item();
-    assert.equal(it.status, 'verified');
-    assert.ok(!it.suspect);
+    assert.equal(it.status, 'open');
+    assert.ok(it.suspect);
     const two = await setup();
     await two.run('verify', '--build', 'z1');
     assert.equal((await two.run('check', 'FB-001', '--confirm')).code, 0);
