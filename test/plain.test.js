@@ -62,10 +62,10 @@ describe('plain list: one request per line', () => {
 });
 
 describe('table: the request column is named, nothing is guessed', () => {
-  const csv = 'Date,Name,Problem,Status\n2026-12-01,Dana,Booking slots show in the wrong time zone,Open\n2026-12-02,Lee,The waitlist toggle does nothing,Done\n2026-12-03,Sam,,Open\n';
+  const csv = 'Date,Name,Problem,Status\n2026-12-01,Dana,Booking slots show in the wrong time zone,Open\n2026-12-02,Lee,The waitlist toggle is greyed out,Done\n2026-12-03,Sam,,Open\n';
   test('only the named column is read; other columns are not items', () => {
     const p = parseTable(csv, { columns: ['problem'] });
-    assert.deepEqual(texts(p), ['Booking slots show in the wrong time zone', 'The waitlist toggle does nothing']);
+    assert.deepEqual(texts(p), ['Booking slots show in the wrong time zone', 'The waitlist toggle is greyed out']);
     assert.ok(p.skipped.some((s) => /table header/.test(s.reason)));
     assert.ok(p.skipped.some((s) => /empty cell in column "Problem"/.test(s.reason)), JSON.stringify(p.skipped));
   });

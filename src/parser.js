@@ -14,6 +14,12 @@
 import { maskEmails, readRecords, wholeClosedWord, startsClosed } from './tables.js';
 import { UserError } from './util.js';
 
+// a whole escape sequence (colour, cursor, title) goes first, so no "[31m" is left behind
+// eslint-disable-next-line no-control-regex
+const ESCAPES = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u009b[0-9;?]*[ -/]*[@-~]/g;
+// the other control characters go too (tab and line breaks stay)
+// eslint-disable-next-line no-control-regex
+export const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
 const ZERO_WIDTH = /[​-‏⁠﻿]/g;
 const ODD_SPACES = /[  -   　]/g;
 
@@ -39,21 +45,27 @@ const CHECKBOX = /^\[[ xX]\]\s+/;
 // only "## " and deeper are headings: a line that starts with a single "# " ("# of sets resets to 3") is a request
 const HEADING = /^(#{2,6})\s+(.*?)\s*#*\s*$/;
 
-// What a pasted chat or email looks like, to warn (never to skip): "[07.12.26 19:04]", "Name, [..]", "Name  9:58 AM", "On ... wrote:", "> quoted"
-const PASTED = [
-  /^\[?\d{1,2}[./]\d{1,2}[./]\d{2,4},?\s+\d{1,2}:\d{2}/,
-  /^\[\d{1,2}:\d{2}/,
-  /^\S.{0,40}\s\[\d{1,2}[./]\d{1,2}[./]\d{2,4}[ ,]+\d{1,2}:\d{2}/,
-  /^[\p{L}][\p{L} .'-]{0,30}(?:\s{2,}|,\s)\d{1,2}:\d{2}(?:\s?[AaPp][Mm])?$/u,
-  /^On .{6,120}\bwrote:?$/,
-  /^-{2,}\s*(?:original|forwarded) message\s*-{2,}$/i,
-  /^>/,
-  /^(?:Feedback|Comment|Screenshot|Screenshots)$/,
-  /^[A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2}\s?[AP]M$/,
-  /^(?:iOS|iPadOS|Android) \d+(?:\.\d+)*$/,
-  /^(?:Battery \d+%|Connection Type\b.*)$/,
-  /^(?:From|Sent|To|Subject):\s/,
+// What a pasted chat, e-mail or ticket looks like, to warn (never to skip). The README prints this list.
+const DAY = '(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*';
+const CLOCK = '\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[AaPp][Mm])?';
+export const PASTED_PATTERNS = [
+  ['a bracketed or leading date and time: [07.12.26 19:04], 12/07/2026, 19:04', /^\[?\d{1,2}[./]\d{1,2}[./]\d{2,4},?\s+\d{1,2}:\d{2}/],
+  ['a bracketed clock time: [19:04]', /^\[\d{1,2}:\d{2}/],
+  ['a name before a bracketed date and time', /^\S.{0,40}\s\[\d{1,2}[./]\d{1,2}[./]\d{2,4}[ ,]+\d{1,2}:\d{2}/],
+  ['a name followed by a time on its own line (Slack, Teams, transcripts): Hollis Varga 10:42 AM', new RegExp(`^\\p{Lu}[\\p{L}.'-]*(?: \\p{Lu}[\\p{L}.'-]*){0,3},?\\s+${CLOCK}$`, 'u')],
+  ['a day name or Today/Yesterday with a time (Messages): Today 18:03, Tue 6:03 PM', new RegExp(`^(?:Today|Yesterday|${DAY})(?:,?\\s+(?:at\\s+)?)${CLOCK}$`, 'i')],
+  ['a delivery receipt: Delivered, Read 18:31', /^(?:Delivered|Read(?:\s+\d{1,2}:\d{2}.*)?)$/],
+  ['a name and a date with a time (help desks): Noor Halvey - Dec 9, 2026 08:14', /^.{1,60}\s[—–-]\s*[A-Z][a-z]{2} \d{1,2},? \d{4}(?: at)?,? \d{1,2}:\d{2}/],
+  ['a ticket header: Ticket #, Status:, Priority:, Requester:, Assignee:, Reporter:', /^(?:Ticket\s*#|(?:Status|Priority|Requester|Assignee|Reporter|Created|Updated):)/i],
+  ['a GitHub issue copy: "opened this issue", "<name> commented", Labels, Assignees', /\bopened this (?:issue|pull request)\b|^\S+ commented\b|^(?:Labels|Assignees)$/],
+  ['an e-mail reply line: On ... wrote:', /^On .{6,120}\bwrote:?$/],
+  ['a forwarded or original message banner', /^-{2,}\s*(?:original|forwarded) message\s*-{2,}$/i],
+  ['a > quote', /^>/],
+  ['an e-mail header: From:, Sent:, To:, Cc:, Subject:, Date:, Reply-To:', /^(?:From|Sent|To|Cc|Subject|Date|Reply-To):\s/],
+  ['a mobile signature: Sent from my iPhone', /^Sent from my \w+/i],
+  ['a TestFlight or App Store Connect copy: Feedback, Comment, Screenshot, Dec 9, 2026 at 7:41 PM, iOS 18.2, Battery 64%, Connection Type', /^(?:Feedback|Comment|Screenshots?)$|^[A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2}\s?[AP]M$|^(?:iOS|iPadOS|Android) \d+(?:\.\d+)*$|^(?:Battery \d+%|Connection Type\b.*)$/],
 ];
+const PASTED = PASTED_PATTERNS.map(([, re]) => re);
 
 /** @param {string} t */
 const looksPasted = (t) => PASTED.some((r) => r.test(t));
@@ -79,7 +91,7 @@ function maskAll(o) {
  * @returns {{items: ParsedItem[], skipped: SkippedLine[], headings: {line: number, text: string, items: number}[], lineCount: number, warning?: string}}
  */
 export function parseList(input) {
-  const lines = String(input).replace(/^﻿/, '').split(/\r\n|\r|\n/);
+  const lines = String(input).replace(/^﻿/, '').replace(ESCAPES, '').replace(CONTROL, '').split(/\r\n|\r|\n/);
   /** @type {ParsedItem[]} */
   const items = [];
   /** @type {SkippedLine[]} */
@@ -133,7 +145,7 @@ export function parseList(input) {
  * @returns {{items: ParsedItem[], skipped: SkippedLine[], headings: [], lineCount: number, headers: string[], warning?: string}}
  */
 export function parseTable(input, opts) {
-  const text = String(input).replace(/^﻿/, '');
+  const text = String(input).replace(/^﻿/, '').replace(ESCAPES, '').replace(CONTROL, '');
   const first = text.split(/\r\n|\r|\n/).find((l) => l.trim()) ?? '';
   const count = (ch) => first.split(ch).length - 1;
   const semicolons = !opts.sep && count(';') > count(',') && count(';') > count('\t');

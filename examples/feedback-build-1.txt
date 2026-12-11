@@ -13,4 +13,4 @@
 ## Settings
 - Dark mode toggle is missing
 - Footer year is 2024, should be current
-- The /health page should return ok
+- The /health endpoint should return ok

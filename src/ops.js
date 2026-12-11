@@ -1,6 +1,6 @@
 // Core operations on a ledger document. No I/O except running checks in verify().
 
-import { runCheck, checkProblem, describeCheck, redact } from './checks.js';
+import { runCheck, checkProblem, describeCheck, redact, checkKeys, storedKeys } from './checks.js';
 import { createHash } from 'node:crypto';
 import { AUTO_THRESHOLD, CandidateIndex, MAX_CANDIDATES, TRIAGE_THRESHOLD, buildWeights, identityKey, normalise, rankCandidates } from './match.js';
 import { formatId, normaliseId } from './ledger.js';
@@ -106,8 +106,6 @@ const MAX_ALIASES = 6;
 const NEAR_LIMIT = 80;
 /** A triage candidate this close, with nothing but a negation against it, is reported as a likely repeat at add time. */
 const LIKELY_SCORE = 0.8;
-/** An earlier item of the same list is a triage candidate from this score up (or through a rare shared word). */
-const BATCH_CANDIDATE_SCORE = 0.65;
 
 /**
  * Record that the human raised an existing item again.
@@ -132,9 +130,9 @@ export function applyReraise(item, m) {
   if (reported) item.reported = true;
   else if (wasStatus === 'verified' || (wasStatus === 'claimed' && item.check)) item.suspect = true;
   // the check as it was when the user said it was broken: only a different check that passes later can answer that
-  if (item.reported || item.suspect) item.suspectCheck = JSON.stringify(item.check ?? null);
+  if (item.reported || item.suspect) item.suspectCheck = JSON.stringify(checkKeys(item.check));
   const added = { raised: by, aliases: item.aliases.filter((a) => !aliasesBefore.includes(a)), dropped: aliasesBefore.filter((a) => !item.aliases.includes(a)), detail: item.detail.filter((d) => !detailBefore.includes(d)) };
-  log(item, { at: m.at, event: 're-raised', no: nextNo(item), source: m.source, note: `${reported ? 'reported broken, ' : ''}raised ${ordinal(item.raised - by + 1)} time${m.via ? ` (${m.via})` : ''}: ${m.text}`.slice(0, 300), ...(m.tags?.length ? { tags: m.tags } : {}), ...(m.raw ? { raw: m.raw.slice(0, RAW_MAX) } : {}), before, added, ...(m.linked ? { linked: m.linked } : {}), ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
+  log(item, { at: m.at, event: 're-raised', no: nextNo(item), source: m.source, note: `${reported ? 'reported broken, ' : ''}raised ${ordinal(item.raised)} time${m.via ? ` (${m.via})` : ''}: ${m.text}`.slice(0, 300), ...(m.tags?.length ? { tags: m.tags } : {}), ...(m.raw ? { raw: m.raw.slice(0, RAW_MAX) } : {}), before, added, ...(m.linked ? { linked: m.linked } : {}), ...(next !== wasStatus ? { from: wasStatus, to: next } : {}) });
   item.status = next;
   return wasStatus;
 }
@@ -243,8 +241,6 @@ export function addItems(doc, parsed, opts) {
     }
     // Earlier items of this same list are candidates too ("+1 to the HEIC thing" eight lines below the item).
     // An earlier item of this list needs real evidence: a rare shared word, or a clearly higher score than the ledger needs.
-    // a short pointer ("+1 to the HEIC thing") needs only one rare shared word; a full sentence needs a high score
-    const pointer = normalise(p.text).set.size <= 3 && /\+1|\b(?:thing|one|same|issue|that|this|also|too)\b/i.test(p.text);
     const ranked = rankCandidates(p.text, near, { weights, tags, minScore: opts.triageThreshold ?? TRIAGE_THRESHOLD, index, strictIds: batchIds, strictDf: (t) => pasteDf.get(t) ?? 0 }).filter(
       (c) => {
         if (!batchIds.has(c.item.id)) return true;
@@ -252,7 +248,8 @@ export function addItems(doc, parsed, opts) {
         // words every line uses: an earlier line needs a word that, in this paste, only the pair uses.
         const theirs = normalise(c.item.text).set;
         const rare = [...normalise(p.text).set].some((t) => theirs.has(t) && t.length >= 4 && !/^\d/.test(t) && (pasteDf.get(t) ?? 0) <= 2);
-        return rare && (c.score >= BATCH_CANDIDATE_SCORE || pointer);
+        // two lines that each name something in quotes, and name different things, are two requests
+        return rare && !(c.blockers ?? []).includes('different quoted text');
       },
     );
     // An exact match under a different heading, or one a person split off earlier, is a candidate and never an automatic merge.
@@ -582,6 +579,9 @@ export function removeItems(doc, ids, opts) {
     const shown = withDetail.map((i) => `${i.id} "${i.text}" has ${i.detail.length} detail line${i.detail.length === 1 ? '' : 's'}, which would be deleted with it:\n${i.detail.map((d) => `      ${d.trim()}`).join('\n')}`);
     throw new UserError(`${shown.join('\n    ')}\n    If they are not requests, run it again with --force. If they are, keep the item (or add each line as its own item).`);
   }
+  // an item that carries a check, a claim, a verification or a re-report marker is more than a mistaken line
+  const worked = items.filter((i) => i.check || i.suspect || i.reported || i.verifiedBuild || i.history?.some((h) => h.event === 'claimed' || h.event === 're-raised'));
+  if (worked.length && !opts.force) throw new UserError(`${worked.map((i) => i.id).join(', ')} ${worked.length === 1 ? 'has' : 'have'} a check, a claim, a verification or a re-raise on record, which would be deleted with ${worked.length === 1 ? 'it' : 'them'} (kept in "removed"). If it really is not a request, run it again with --force.`);
   if (opts.dryRun) return items;
   const gone = new Set(items.map((i) => i.id));
   doc.items = doc.items.filter((i) => !gone.has(i.id));
@@ -603,6 +603,7 @@ export function setCheck(doc, idInput, check, at, opts = {}) {
   let replaced = Boolean(item.check);
   if (replaced && opts.add) {
     // keep the old check and require the new one as well
+    if (checkKeys(check).every((k) => checkKeys(item.check).includes(k))) throw new UserError(`${item.id} already has this check (${describeCheck(item.check)}); adding it again would change nothing`);
     check = { type: 'all', checks: [...(item.check.type === 'all' ? item.check.checks : [item.check]), check] };
     const p = checkProblem(check);
     if (p) throw new UserError(p);
@@ -822,7 +823,7 @@ export async function verify(doc, opts) {
           reportedFail = true;
           res.detail = `${res.detail} (confirmed: reported broken and the check fails)`;
         }
-      } else if (from === 'claimed' && item.suspectCheck !== undefined && item.suspectCheck !== JSON.stringify(item.check)) {
+      } else if (from === 'claimed' && storedKeys(item.suspectCheck) && checkKeys(item.check).some((k) => !storedKeys(item.suspectCheck).includes(k))) {
         delete item.suspect;
         delete item.suspectCheck;
         res.detail = `${res.detail} (a new check passes after the report)`;

@@ -89,7 +89,7 @@ describe('H3: split --event puts back exactly what the event changed', () => {
     assert.deepEqual(fresh.aliases, ['login button is dead']);
   });
   test('link after link: splitting the first leaves the second exactly as it was', () => {
-    const doc = ledgerWith(['Search is slow', 'Login button does nothing', 'Save button missing on iPad'], (d) => {
+    const doc = ledgerWith(['Search is slow', 'Login button does nothing', 'Logo looks blurry on retina'], (d) => {
       d.items[2].raised = 3;
       d.items[2].aliases = ['no save on ipad', 'save is gone on ipad'];
     });
@@ -101,13 +101,13 @@ describe('H3: split --event puts back exactly what the event changed', () => {
     assert.equal(a.raised, 1 + 1 + 3);
     splitItem(doc, 'FB-001', undefined, T, { event: first.eventNo });
     assert.equal(a.raised, 1 + 3, 'only the first link was taken back');
-    assert.ok(a.aliases.includes('Save button missing on iPad') && !a.aliases.includes('Login button does nothing'));
+    assert.ok(a.aliases.includes('Logo looks blurry on retina') && !a.aliases.includes('Login button does nothing'));
     splitItem(doc, 'FB-001', undefined, T, { event: second.eventNo });
     assert.deepEqual(state(a), base);
     assert.notDeepEqual(afterFirst, base);
   });
   test('link chain: B linked into A, A linked into C; splitting A out of C brings back A with B\'s repeat', () => {
-    const doc = ledgerWith(['Search is slow', 'Login button does nothing', 'Save button missing on iPad']);
+    const doc = ledgerWith(['Search is slow', 'Login button does nothing', 'Logo looks blurry on retina']);
     linkItems(doc, 'FB-002', 'FB-001', T);
     const c = doc.items.find((i) => i.id === 'FB-003');
     const cBefore = state(c);
@@ -146,7 +146,7 @@ describe('H3: split --event puts back exactly what the event changed', () => {
     assert.equal((await cli(['verify', '--ci'], { cwd: dir })).code, 1, 'FB-002 (the split-off item) is open and unchecked');
   });
   test('every command that changes an item writes a full before-snapshot in its event', () => {
-    const doc = ledgerWith(['Search is slow', 'Login button does nothing', 'Save button missing on iPad', 'Map pins overlap on iPad', 'Reminder emails go to spam', 'Dark mode is missing']);
+    const doc = ledgerWith(['Search is slow', 'Login button does nothing', 'Logo looks blurry on retina', 'Map pins overlap on iPad', 'Reminder emails go to spam', 'Dark mode is missing']);
     doc.items[5].triage = { at: T, candidates: [], unsure: 'x' };
     confirmNew(doc, 'FB-006', T);
     claim(doc, 'FB-001', { at: T });

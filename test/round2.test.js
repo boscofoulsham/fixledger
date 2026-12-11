@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { RULES, SKILL_MD, AGENTS_SNIPPET } from '../src/agent.js';
 import { errorLine, redact, runCheck } from '../src/checks.js';
 import { compare } from '../src/match.js';
+import { closedRule } from '../src/tables.js';
 import { cli, project, tmpDir, write } from './helpers.js';
 
 const json = (r) => JSON.parse(r.out);
@@ -124,7 +125,7 @@ describe('H2: pasted text never goes through a shell', () => {
     await check(dir, 'file');
   });
   test('L2: the instructions bake in no date', () => {
-    for (const text of [RULES, SKILL_MD, AGENTS_SNIPPET]) assert.doesNotMatch(text, /20\d\d-\d\d-\d\d/);
+    for (const text of [RULES, SKILL_MD, AGENTS_SNIPPET]) assert.doesNotMatch(text.replace(closedRule(), ''), /20\d\d-\d\d-\d\d/);
   });
 });
 

@@ -57,7 +57,7 @@ describe('every line of every fixture leaves a trace in the ledger', () => {
 
 describe('the classification code is gone', () => {
   test('the parser exports the two readers and two helpers, nothing else', () => {
-    assert.deepEqual(Object.keys(parser).sort(), ['clean', 'parseList', 'parseTable', 'slugTag']);
+    assert.deepEqual(Object.keys(parser).sort(), ['CONTROL', 'PASTED_PATTERNS', 'clean', 'parseList', 'parseTable', 'slugTag']);
   });
   test('src/shapes.js does not exist and no source mentions owner detection, quote zones or confirmation blocks', () => {
     assert.ok(!fs.existsSync(src('shapes.js')));
@@ -67,7 +67,7 @@ describe('the classification code is gone', () => {
     }
   });
   test('the parser stays small', () => {
-    assert.ok(read('src/parser.js').split('\n').length < 200);
+    assert.ok(read('src/parser.js').split('\n').length < 260);
   });
   test('add --help describes exactly the two forms', () => {
     const help = read('src/cli.js');

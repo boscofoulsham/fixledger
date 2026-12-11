@@ -347,7 +347,7 @@ export async function withLock(root, fn, warn = () => {}, opts = {}) {
         let who = '';
         try {
           const info = JSON.parse(fs.readFileSync(lock, 'utf8'));
-          who = ` (pid ${info.pid} on ${info.host}, since ${info.at})`;
+          who = info?.pid === undefined ? ' (the lock file is unreadable)' : ` (pid ${info.pid} on ${info.host}, since ${info.at})`;
         } catch {
           /* unreadable lock */
         }

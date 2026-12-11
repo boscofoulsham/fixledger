@@ -56,6 +56,33 @@ function killTree(child) {
 }
 
 /** One-line human description of a check. */
+/**
+ * What a check actually runs, as a list of keys (one per leaf): an `all` is flattened and duplicates dropped, a command is trimmed
+ * and its whitespace collapsed, and options that do not change what runs (the timeout) are left out. Two checks with the same keys
+ * are the same check, however they were typed or combined.
+ * @param {any} check @returns {string[]}
+ */
+export function checkKeys(check) {
+  if (!check) return [];
+  if (check.type === 'all') return [...new Set((check.checks ?? []).flatMap(checkKeys))].sort();
+  const rest = { ...check };
+  delete rest.timeout;
+  if (typeof rest.cmd === 'string') rest.cmd = rest.cmd.trim().replace(/\s+/g, ' ');
+  const sorted = Object.fromEntries(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return [JSON.stringify(sorted)];
+}
+
+/** The keys recorded at a report (a JSON array; older ledgers stored the check object itself). @param {string|undefined} stored */
+export function storedKeys(stored) {
+  if (stored === undefined) return null;
+  try {
+    const v = JSON.parse(stored);
+    return Array.isArray(v) ? v : checkKeys(v);
+  } catch {
+    return [];
+  }
+}
+
 export function describeCheck(check) {
   if (!check) return 'none';
   switch (check.type) {

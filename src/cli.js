@@ -52,7 +52,8 @@ Commands:
   demo                      run a scripted demo on a bundled sample project in a temp directory
 
 Global options:
-  -C, --dir <path>   use the ledger found at/above this directory (default: current directory)
+  -C, --dir <path>   use the ledger found at/above this directory (default: current directory). Only the ledger follows -C:
+                     a file you name (add feedback.txt, triage --decide file) is read from the current directory
   -h, --help         help (also: fixledger <command> --help)
   -V, --version      print the version
 
@@ -79,7 +80,7 @@ Safe to re-run: an existing ledger is never touched.
 
 Adds feedback to the ledger. It reads exactly two forms of input.
 
-1. A plain list: one request per line. A leading marker (- * \u2022 1. 1)) and a checkbox are taken off, blank lines are
+1. A plain list: one request per line. A leading marker (- * + \u2022 1. 1)) and a checkbox are taken off, blank lines are
    ignored, and "## Section" headings set the place (a tag) of the lines below them. Every other line is an item. There is
    no chat, email, quote or confirmation parsing: turn messy feedback (chats, emails, TestFlight, forms) into this list
    first, one request per line, in the tester's own words. The instructions from "fixledger init --agent" tell your coding
@@ -187,12 +188,13 @@ FB-031 (waiting for triage) is a different request from its candidates. Clears t
 Delete items that should never have been items (for example a heading or greeting the parser
 took for a fix). The id, text and reason are kept in the ledger's "removed" list. Ids are not reused.
 
-An item with detail lines (sub-items) is refused unless you pass --force: the detail lines can be
-requests, and they are deleted with it. The refusal shows them. With --force they are kept in "removed".
+An item that has anything recorded on it (a check, a claim, a verification, a repeat or a
+re-raise marker, or text kept under it) is refused unless you pass --force: removing it deletes that
+record too. The refusal says what would go. With --force it is kept in "removed".
 
   --reason <text>   why (default "removed by hand")
   --dry-run         show what would be removed (or refused), change nothing
-  --force           remove an item that has detail lines
+  --force           remove an item that has a check, a claim, a verification or a marker
 `,
   list: `Usage: fixledger list [--status open,failing] [--tag tag] [--json]
 
@@ -340,7 +342,7 @@ function readInputFile(file, cwd) {
   try {
     st = fs.statSync(p);
   } catch (e) {
-    throw new UserError(`cannot read ${file}: ${/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT' ? 'no such file' : /** @type {Error} */ (e).message}`);
+    throw new UserError(`cannot read ${file}: ${/** @type {NodeJS.ErrnoException} */ (e).code === 'ENOENT' ? `no such file (looked for ${p}; a file name is relative to the current directory, not to -C)` : /** @type {Error} */ (e).message}`);
   }
   if (!st.isFile()) throw new UserError(`${file} is not a file`);
   if (st.size > MAX_INPUT_BYTES) throw new UserError(`${file} is larger than ${MAX_INPUT_BYTES / 1024 / 1024} MiB`);
@@ -352,6 +354,7 @@ function readInputFile(file, cwd) {
  * @param {Buffer} buf @param {string} name
  */
 export function decodeInput(buf, name) {
+  if (buf.length >= 4 && ((buf[0] === 0xff && buf[1] === 0xfe && buf[2] === 0 && buf[3] === 0) || (buf[0] === 0 && buf[1] === 0 && buf[2] === 0xfe && buf[3] === 0xff))) throw new UserError(`${name} is UTF-32, which fixledger does not read: save it as UTF-8 and add it again`);
   if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2).toString('utf16le');
   if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) return Buffer.from(buf.subarray(2)).swap16().toString('utf16le');
   const sample = buf.subarray(0, 4096);
@@ -406,6 +409,7 @@ export async function main(argv, ioIn = {}) {
     let args = argv;
     const lead = [];
     while (args.length && /^(?:-C|--dir)(?:=.*)?$|^-C.+/.test(args[0])) {
+      if (args.length === 1 && !/^-C.+/.test(args[0]) && !args[0].includes('=')) throw new UserError(`${args[0]} needs a directory`);
       if (/^-C.+/.test(args[0]) || args[0].includes('=')) { lead.push(args[0]); args = args.slice(1); } else { lead.push(args[0], ...(args[1] === undefined ? [] : [args[1]])); args = args.slice(2); }
     }
     const [first, ...restArgs] = args;
@@ -550,7 +554,7 @@ async function cmdAdd(args, ctx) {
   let defaultSource;
   const at = nowIso(ctx.io.env);
   if (file && file !== '-') {
-    text = readInputFile(file, startDir(values, ctx));
+    text = readInputFile(file, ctx.io.cwd);
     defaultSource = path.basename(file);
   } else {
     if (!file && ctx.io.stdin.isTTY) throw new UserError('nothing to read: give a file, pipe text in, or use "-" with stdin');
@@ -702,7 +706,7 @@ async function cmdTriage(args, ctx) {
   }
   if (values.format === 'compact') {
     ctx.out(ctx.paint('bold', `${plural(pending.length, 'item')} to triage. Write one decision per line to a file, then: fixledger triage --decide <file>`));
-    ctx.out(ctx.paint('grey', '  FB-xxx link FB-yyy | FB-xxx new | FB-xxx remove | FB-xxx supersedes FB-yyy | FB-xxx withdraws FB-yyy (one decision per item; lines starting # are ignored; "remove force" for an item with detail lines)'));
+    ctx.out(ctx.paint('grey', '  FB-xxx link FB-yyy | FB-xxx new | FB-xxx remove | FB-xxx supersedes FB-yyy | FB-xxx withdraws FB-yyy (one decision per item; lines starting # are ignored; "remove force" for an item that has a check, a claim or a marker)'));
     for (const { item, candidates } of pending) {
       const cands = candidates.map((c) => `${c.id} ${c.score} ${c.status ?? c.target.status}${c.why ? ` [${c.why}]` : ''}`).join('; ');
       const flags = [];
@@ -732,7 +736,7 @@ const DECISION = /^(FB-?\d+|\d+)\s+(link|new|remove|supersedes?|withdraws?)(?:\s
 /** `triage --decide <file>`: apply one decision per line, all or nothing. */
 async function triageDecide(values, ctx) {
   const { root } = locate(values, ctx, { write: true });
-  const text = readInputFile(values.decide, startDir(values, ctx));
+  const text = readInputFile(values.decide, ctx.io.cwd);
   const at = nowIso(ctx.io.env);
   const steps = [];
   text.split(/\r\n|\r|\n/).forEach((raw, i) => {
@@ -743,7 +747,7 @@ async function triageDecide(values, ctx) {
     const verb = m[2].toLowerCase().replace(/s$/, '');
     if (['link', 'supersede', 'withdraw'].includes(verb) && !m[3]) throw new UserError(`${values.decide}:${i + 1}: "${verb}" needs a second id`);
     if (verb === 'new' && m[3]) throw new UserError(`${values.decide}:${i + 1}: "new" takes no second id`);
-    if (verb === 'remove' && m[3] && m[3].toLowerCase() !== 'force') throw new UserError(`${values.decide}:${i + 1}: "remove" takes no second id (only "remove force", for an item with detail lines)`);
+    if (verb === 'remove' && m[3] && m[3].toLowerCase() !== 'force') throw new UserError(`${values.decide}:${i + 1}: "remove" takes no second id (only "remove force", for an item that has a check, a claim or a marker)`);
     if (verb !== 'remove' && m[3]?.toLowerCase() === 'force') throw new UserError(`${values.decide}:${i + 1}: "force" only goes with "remove"`);
     const id = normaliseId(m[1]);
     const dup = steps.find((x) => x.id === id);
@@ -1017,6 +1021,7 @@ async function cmdCheck(args, ctx) {
   if (values.confirm) {
     const item = await mutate(root, ctx, (doc) => {
       const it = getItem(doc, idArg);
+      if (!it.suspect && it.reported) throw new UserError(`${it.id} was reported broken and verify has not run since: run "fixledger verify" first, then "check ${it.id} --confirm" if its check is right`);
       if (!it.suspect) throw new UserError(`${it.id} is not marked as re-raised after verification`);
       const before = snap(it);
       delete it.suspect;

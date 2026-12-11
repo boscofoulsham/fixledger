@@ -52,6 +52,18 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    - A reply that points at another message ("+1 to 2", "same here") is a line of its own: write what it points at in plain
      words ("The share sheet should remember the last app", from the message it refers to), keeping the second tester's +1 as a
      separate line so the count of people who asked is not lost: an identical line in one paste is one item raised once per line. Drop "(edited)", "2 replies", reactions and similar labels.
+   - "Same here, <their own words>" or "+1, the pins also overlap on mine": the words after the agreement are the request; write
+     them as a line, and if the first part points at an earlier message, add that request as a line too (a second tester's +1
+     is a second line). A bare "+1" or "same here" with nothing to point at is a question for the user, not a line.
+   - Reactions are not requests: "👍 2", "+1 (3)", Messages tapbacks ("Liked", "Emphasised "..."" , "Loved") and "(edited)" are dropped.
+     A reaction count on a line is a count of people, not words: write the line once per person only when the user asks for
+     the count to be kept; otherwise once.
+   - A bug report with a "steps to reproduce" list (1. open the map, 2. zoom in, 3. the pin jumps): the steps are context, not
+     requests. Write ONE line for what went wrong ("The pin jumps when I zoom in on the map"), not one line per step. Task-list
+     boxes ("- [ ] Export", "- [x] Dark mode") are requests only when each box is a thing to do; ticked boxes are not "done" for you:
+     keep them as lines and let a check decide.
+   - A Markdown table in a paste is a table of requests only when each row is one request; write each row's request as a line.
+     Rows that hold a status or a person as well as a request keep only the request. The header row and the \`---|---\` row are dropped.
    - A forwarded message is feedback: keep its requests (the forwarder's header lines are metadata, the forwarded words are the
      tester's). A tester who agrees to a change the founder proposed ("an undo would be fine") makes that change part of their
      line ("Add an undo for deleting an entry"); the founder's proposal alone is not a request.
@@ -86,7 +98,7 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    add it. Email addresses are masked (a***@example.com) before anything is stored or shown, whether they are in the list or in a
    flag such as \`--source\`, \`--note\`, \`--reason\` or \`--quote\`; the flags of \`check\` define code and are stored as written. \`remove\`
    deletes items that should not exist (for example a line that was not a request); \`remove\` refuses an item that has
-   detail lines unless you pass \`--force\`.
+   a check, a claim, a verification or a marker unless you pass \`--force\`.
 3. Triage BEFORE you work on anything. Run \`fixledger triage --format compact\`: one line per pending
    item with its candidates, their status and what is doubtful about them. Write one decision per line
    to a file and apply them together with \`fixledger triage --decide <file>\`:
@@ -142,7 +154,8 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
 10. An item marked \`*\` was raised again while its check passed (or the claim had not been verified),
    so the check may be testing the wrong thing. Strengthen it with \`fixledger check FB-007 ... --force\`
    (or \`--add\`), claim, and verify: the marker clears only when a check different from the one that
-   passed before the report passes. The same check passing again never clears it. Only the user can
+   passed before the report passes. The same check passing again never clears it, and "the same" means the same command: extra spaces, a different
+   \`--timeout\`, \`--add\` of a command the item already has or re-saving it with \`--force\` change nothing. Only the user can
    clear it otherwise (\`check FB-007 --confirm\`); never run \`--confirm\`.
 11. Never edit .fixledger/ledger.json or LEDGER.md by hand. Use the CLI.`;
 

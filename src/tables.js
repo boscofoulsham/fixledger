@@ -92,17 +92,26 @@ const START_WORD = /^(?:closed|done|resolved|fixed|complete|completed|duplicate|
 /** The rule for a status column, as one sentence fragment: README, the agent instructions and `add --help` all print this text. */
 export function closedRule() {
   const words = `${CLOSED_WORDS.slice(0, -1).join(', ')} or ${CLOSED_WORDS.at(-1)}`;
-  return `${words}, as the whole cell (capitals, quote marks and apostrophes of any kind, the marks . ! : ; , ( ) [ ], emoji with their skin tones, check marks and a trailing date or version do not matter; a question mark or any other word keeps the row an item, flagged with that text)`;
+  return `${words}, as the whole cell (capitals, quote marks and apostrophes of any kind, the marks . ! : ; , and brackets of any kind, emoji with their skin tones and flags, check marks, and a trailing date, time or version, with or without "in", "on", "at", "by" or "since" before it, such as ${DATE_FORMS.join(', ')} do not matter; a question mark or any other word keeps the row an item, flagged with that text)`;
 }
 
-/** Curly and other apostrophes and quotes become the plain ones, so "Won’t fix" is "Won't fix". @param {string} s */
-const fold = (s) => String(s).replace(/[’‘ʼ´`′]/g, "'").replace(/[“”„]/g, '"');
-// emoji, skin-tone modifiers, joiners, variation selectors and the check marks that are not emoji
-const MARKS = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200d|\ufe0f|[\u2713\u2714\u2705\u2611]/gu;
-/** The cell without emoji and without quote marks around it. @param {string} cell */
-const tidy = (cell) => fold(cell).replace(MARKS, ' ').replace(/\s+/g, ' ').trim().replace(/^["'\s]+|["'\s]+$/g, '');
+/** Curly, corner, full-width and other apostrophes and quotes become the plain ones, so "Won’t fix" is "Won't fix". @param {string} s */
+const fold = (s) => String(s).replace(/[’‘ʼ´`′‛＇]/g, "'").replace(/[“”„‟＂]/g, '"');
+// emoji, skin-tone modifiers, flags (regional indicators), joiners, variation selectors and the check marks that are not emoji
+const MARKS = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|\u200d|\ufe0f|[\u2713\u2714\u2705\u2611]/gu;
+// every opening, closing, initial and final quotation mark and bracket of any script: « » ‹ › ‚ „ 「 」 『 』 ( ) [ ] { } 〈 〉 and so on
+const BRACKETS = /[\p{Ps}\p{Pe}\p{Pi}\p{Pf}]/gu;
+/** The cell without emoji, brackets and quote marks of any script, and without straight quotes around it. @param {string} cell */
+const tidy = (cell) => fold(cell).replace(MARKS, ' ').replace(BRACKETS, ' ').replace(/\s+/g, ' ').trim().replace(/^["'\s]+|["'\s]+$/g, '');
 /** The status cell starts with a closed word but says more, or is unsure of it ("Done - not for me", "Resolved?"). @param {string} cell */
 export const startsClosed = (cell) => START_WORD.test(tidy(cell));
+
+const MON = '(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\\.?';
+const DAY = '\\d{1,2}(?:st|nd|rd|th)?';
+// a date, a time or a version at the end of the cell: "Dec 8, 2026", "8 Dec", "8th Dec", "8-Dec-2026", "8/12", "08.12.", "2026-12-08", "10:42 AM", "v2", "1.3.0", "2.0.1-beta"
+const TRAILING = new RegExp(`(?:\\s*[-–,:]\\s*|\\s+)(?:(?:in|on|at|by|since|as of)\\s+)?(?:${MON}\\s+${DAY}(?:,?\\s+\\d{2,4})?|${DAY}[\\s-]+${MON}(?:[\\s,-]+\\d{2,4})?|\\d{1,4}[/.-]\\d{1,2}(?:[/.-]\\d{1,4})?\\.?|\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[ap]m)?|v\\d+(?:\\.\\d+)*(?:-[a-z0-9.]+)?|\\d+(?:\\.\\d+)+(?:-[a-z0-9.]+)?)\\s*$`, 'i');
+/** The forms the rule text lists, for the tests and the README. */
+export const DATE_FORMS = ['Dec 8, 2026', '8 Dec', '8th Dec', '8-Dec-2026', '8/12', '12/8/26', '08.12.', '2026-12-08', '10:42 AM', 'v2', '1.3.0', '2.0.1-beta'];
 
 /**
  * Does the WHOLE status cell say closed? See closedRule() for what is ignored. Anything else counts: another word ("Done - not
@@ -110,7 +119,8 @@ export const startsClosed = (cell) => START_WORD.test(tidy(cell));
  * row. @param {string} cell
  */
 export function wholeClosedWord(cell) {
-  let t = tidy(cell).replace(/\s*[-–,(]?\s*\(?(?:v?\d+(?:\.\d+)+|\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}|\d{1,2}\s+[A-Za-z]{3,9}\.?(?:\s+\d{2,4})?)\)?\s*$/, '');
-  t = t.replace(/[.!:;,()[\]"]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^'+|'+$/g, '');
+  let t = tidy(cell);
+  for (let n = 0; n < 3; n++) t = t.replace(TRAILING, '').trim();
+  t = t.replace(/[.!:;,"]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^'+|'+$/g, '');
   return CLOSED_WORD.test(t);
 }

@@ -129,9 +129,9 @@ const REVERSAL = new RegExp(
 );
 
 // "back to", "revert", "restore", "bring back": undoing an earlier change. One side only: the pair is probably opposite.
-const RESTORE = /\b(?:back to|change(?:d|s)? back|revert(?:s|ed|ing)?|bring(?:s|ing)? back|brought back|put(?:s|ting)? back|roll(?:s|ed|ing)? back|rollback|restor(?:e|es|ed|ing)|undo(?:es|ing)?|undone)\b/;
+const RESTORE = /\b(?:back to|change back|changing back|revert(?:ing)?|bring(?:s|ing)? back|brought back|put(?:s|ting)? back|roll(?:s|ed|ing)? back|rollback|restor(?:e|es|ed|ing)|undo(?:es|ing)?|undone)\b/;
 // "too big", "too much", "overly bright": the complaint that something went too far.
-const TOO = /\b(?:too|overly|excessively)\s+([a-z]+)/;
+const TOO = /\b(?:too|overly|excessively)\s+(?!(?:when|to|and|or|the|a|an|as|for|on|in|at|of|it|me|my|with|but|so|if|then|also|is|are|was|were)\b)([a-z]+)/;
 // "bigger than it needs to be", "louder than it should be now", "got bigger than I wanted": the same complaint in a comparative.
 const THAN = /\b((?:[a-z]+er|more [a-z]+|less [a-z]+))\s+than\s+(?:(?:it|they|this|that|these|those|i|we|you|[a-z]+)\s+){0,2}?(?:should(?:ve)?|shouldnt|needs? to|need to|ought to|has to|have to|supposed to|wanted|needed|asked|meant|expected|intended|necessary|required|desired|ideal)\b/;
 // "is now huge", "bigger than the screen": an extreme that can only be a complaint about an earlier change.
@@ -598,7 +598,7 @@ export function compare(textA, textB, opts = {}) {
   if ((onlyA0 === 0 || onlyB0 === 0) && A.norm !== B.norm) {
     const [smallP, bigP] = onlyA0 === 0 ? [A, B] : [B, A];
     const extras = bigP.tokens.filter((t) => !smallP.set.has(t) && !smallP.raw.some((r) => tokenMatch(t, r) > 0) && !allowedExtra(t));
-    if (extras.length) blockers.push(`possible narrower or broader request (extra: "${extras.slice(0, 3).join(' ')}")`);
+    if (extras.length) blockers.push(`possible narrower or broader request (extra: "${[...new Set(extras)].slice(0, 3).join(' ')}")`);
   }
 
   // Same words once case, accents and punctuation are folded, but not the same sentence: a person decides.
@@ -696,7 +696,7 @@ export class CandidateIndex {
 }
 
 /** Scope words are labelled elsewhere; sharing one is no evidence that two requests are the same. */
-const NOT_EVIDENCE = new Set(['only', 'also', 'again', 'still', 'just']);
+const NOT_EVIDENCE = new Set(['only', 'also', 'again', 'still', 'just', 'each', 'every', 'both', 'same', 'other']);
 
 /**
  * Rank existing items as candidates for `text`.

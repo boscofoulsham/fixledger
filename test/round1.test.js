@@ -237,7 +237,7 @@ describe('M5: only a human clears the re-raise marker', () => {
 describe('M7: verify --ci fails when nothing is proven', () => {
   test('an open item without a check fails CI; --allow-unchecked lets it through', async () => {
     const dir = await project({ 'a.txt': 'ok' });
-    await cli(['add', '-'], { cwd: dir, input: '- a request nobody has checked\n- The second request is still open\n' });
+    await cli(['add', '-'], { cwd: dir, input: '- Search is slow\n- Footer year looks old\n' });
     await cli(['check', 'FB-001', '--grep', 'a.txt', '--contains', 'ok'], { cwd: dir });
     const r = await cli(['verify', '--ci'], { cwd: dir });
     assert.equal(r.code, 1);
