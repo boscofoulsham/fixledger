@@ -54,7 +54,7 @@ export function renderLedgerMd(doc) {
     for (const it of items) {
       const box = status === 'verified' ? '[x]' : '[ ]';
       const raised = (it.raised ?? 1) > 1 ? ` — raised ${it.raised} times` : '';
-      lines.push(`- ${box} **${it.id}** ${oneLine(it.text)}${it.suspect ? ' *' : ''}${it.triage ? ' ?' : ''}${raised}`);
+      lines.push(`- ${box} **${it.id}** ${oneLine(it.text)}${it.suspect || it.reported ? ' *' : ''}${it.reported ? ' (reported)' : ''}${it.triage ? ' ?' : ''}${raised}`);
       if (it.triage?.unsure) lines.push(`  - needs triage: check this one (${it.triage.unsure}). Original cell: "${oneLine(it.triage.original ?? it.text)}"`);
       else if (it.triage) lines.push(`  - needs triage: possibly a re-raise of ${it.triage.candidates.map((c) => `${c.id} (${c.score})`).join(', ')}`);
       if (it.reported) lines.push('  - reported broken by the user after it was verified; run "fixledger verify" to see whether its check fails too');

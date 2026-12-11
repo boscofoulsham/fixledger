@@ -86,9 +86,10 @@ describe('table: the request column is named, nothing is guessed', () => {
   test('status column: a whole-cell closed word closes the row; anything longer keeps it, flagged', () => {
     const t = 'Title,Status\nA is broken,Open\nB is broken,Done\nC is broken,Closed 2026-12-01\nD is broken,Done - not for me\nE is broken,Won\'t fix\n';
     const p = parseTable(t, { columns: ['Title'], statusColumn: 'Status' });
-    assert.deepEqual(texts(p), ['A is broken', 'D is broken']);
-    assert.ok(p.items[1].unsure, 'the half-closed status is flagged');
-    assert.equal(p.skipped.filter((s) => s.closed).length, 3);
+    // the whole cell must be a closed word: a date after it keeps the row an item, flagged
+    assert.deepEqual(texts(p), ['A is broken', 'C is broken', 'D is broken']);
+    assert.ok(p.items[1].unsure && p.items[2].unsure, 'the half-closed statuses are flagged');
+    assert.equal(p.skipped.filter((s) => s.closed).length, 2);
   });
   test('REVIEW-13 H5: prose with commas is read line by line, with no hint and no lost first line', async () => {
     const dir = await project();

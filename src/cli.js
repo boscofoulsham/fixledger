@@ -166,7 +166,7 @@ Exit code is 0; the list is empty when nothing is pending.
 FB-new is the same request as FB-existing. FB-new can be waiting for triage or any plain open item
 without a check (a duplicate you spot later). --force merges an item that has a check or is not open (claimed, failing, verified, regressed, wontfix). FB-new is removed and FB-existing
 is recorded as raised again, with the new wording kept as an alias. If FB-existing was verified or
-claimed with a check it is marked. A marked item that is linked into another leaves that one marked too; when either item is marked and FB-existing is not open or verified (claimed, failing, regressed, wontfix), a PERSON must pass --confirm (agents never do; decide lines never carry it, so they refuse). A verified item becomes "regressed (reported)" until verify runs its
+claimed with a check it is marked. A marked item that is linked into another leaves that one marked too; when either item is marked and FB-existing is not open, verified or regressed (claimed, failing, wontfix), a PERSON must pass --confirm (agents never do; decide lines never carry it, so they refuse). A verified item becomes "regressed (reported)" until verify runs its
 check, and stays "open*" when the check passes (the check may be too weak).
 `,
   split: `Usage: fixledger split FB-007 --event 3
@@ -263,6 +263,8 @@ and prints: verified, newly regressed, still failing, claimed without a check, o
   --timeout <s>       default timeout for cmd checks (default 120, or timeoutSeconds in config.json)
   -v, --verbose       print each command / URL before running it
   --dry-run           list the checks that would run, execute nothing, write nothing
+                      with --ci the verdict and the exit code are the same as for a real run on what is recorded: it fails (exit 1)
+                      for a marked, regressed, failing or waiting item; no check runs, so a real run can only fail more
   --allow-outside     run a ledger found outside the current git repository (refused by default)
   --json              machine-readable output
 
@@ -1262,7 +1264,7 @@ async function cmdVerify(args, ctx) {
     ['wontfix', s.wontfix, ids((i) => i.status === 'wontfix')],
   ];
   const failures = ciFailures(s, run, { allowSkips: values['allow-skips'], allowUnchecked: values['allow-unchecked'] });
-  const exit = values.ci && failures.length > 0 && !dry ? 1 : 0;
+  const exit = values.ci && failures.length > 0 ? 1 : 0;
   if (json) {
     ctx.json({ build, dryRun: dry, results: run.results, summary: s, newlyRegressed: run.newlyRegressed, skipped: run.skipped, ciFailures: values.ci ? failures : undefined, exitCode: exit }, 2);
     return exit;
@@ -1276,7 +1278,7 @@ async function cmdVerify(args, ctx) {
   }
   if (s.unchecked) ctx.out(ctx.paint('yellow', '  Items claimed without a check are NOT counted as done. Add one: fixledger check FB-xxx --cmd ...'));
   if (s.openNoCheck) ctx.out(ctx.paint('yellow', `  ${plural(s.openNoCheck, 'open item')} ha${s.openNoCheck === 1 ? 's' : 've'} no check yet, so nothing can prove ${s.openNoCheck === 1 ? 'it' : 'them'} fixed.${values.ci && !values['allow-unchecked'] ? ' (--allow-unchecked to ignore in CI)' : ''}`));
-  if (values.ci) ctx.out(failures.length && !dry ? ctx.paint('red', `CI: failing (${failures.join('; ')}). Exit 1.`) : 'CI: clean.');
+  if (values.ci) ctx.out(failures.length ? ctx.paint('red', `CI: failing (${failures.join('; ')}). Exit 1.${dry ? ' (dry run: the checks did not run, so this is the verdict on what is recorded; a real run can only add to it)' : ''}`) : `CI: clean.${dry ? ' (dry run: the checks did not run)' : ''}`);
   return exit;
 }
 

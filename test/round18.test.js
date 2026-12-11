@@ -30,9 +30,9 @@ describe('H1: only an allow-list of marks may stand beside a closed word', () =>
     const r = json(await cli(['add', 't.csv', '--column', 'Title', '--status-column', 'Status', '--json'], { cwd: dir }));
     assert.equal(r.outcomes.length, 3);
   });
-  test('fail closed for unlisted forms: as of, 8 Dec 26, 1/2, a bare 50.5', () => {
+  test('fail closed: no date, time or version after the word closes a row', () => {
     for (const c of ['Done as of 8 Dec', 'Done 8 Dec 26', 'Done 1/2', 'Done 2/3', 'Done 50.5', 'Done Dec. 8 26']) assert.equal(wholeClosedWord(c), false, c);
-    for (const c of ['Done 8/12', 'Done 12/8/26', 'Fixed in 1.4 (57)', 'Done 1.3.0']) assert.equal(wholeClosedWord(c), true, c);
+    for (const c of ['Done 8/12', 'Done 12/8/26', 'Fixed in 1.4 (57)', 'Done 1.3.0']) assert.equal(wholeClosedWord(c), false, c);
   });
 });
 

@@ -73,6 +73,10 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
      same", "Let me pick any player colour"); the label alone is not a line.
    - A generated summary (an AI meeting recap, "Quick recap" and "Summary" sections) that states the same person's request twice
      is that request once: write it once, in the words of its first statement.
+   - A take-back with no "works now" ("ignore the sideways thing, it was my camera setting") is a \`withdraw\` of that item, not a
+     \`confirm\`. An annotation with no words of its own (a highlight or a strikethrough on some text) is context or a question for
+     the user, not a line. A reply or child line that only adds a place or platform ("also happens on the tablet") is context for the
+     request it sits under, in whatever layout (a Logseq child block, an indented comment reply, a chat line).
    - Reactions are not requests: "👍 2", "+1 (3)", Messages tapbacks ("Liked", "Emphasised "..."" , "Loved") and "(edited)" are dropped.
      A reaction count on a line is a count of people, not words: write the line once per person only when the user asks for
      the count to be kept; otherwise once.
@@ -185,7 +189,7 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
    may be testing the wrong thing. Only a person clears the marker, with \`check FB-007 --confirm\`, after reading the
    check: never run \`--confirm\` yourself, and do not try to get round it by re-saving, re-adding or re-spelling a check.
    After the person confirms, claim and verify as usual. The marker also survives \`link\` (it moves to the target) and \`split\` (both
-   items keep it), and \`supersede\`, \`withdraw\`, \`wontfix\` and \`remove\` refuse a marked item unless a person passes \`--confirm\` (so does \`link\` when either item is marked and the target is not open or verified): never
+   items keep it), and \`supersede\`, \`withdraw\`, \`wontfix\` and \`remove\` refuse a marked item unless a person passes \`--confirm\` (so does \`link\` when either item is marked and the target is not open, verified or regressed): never
    pass it. \`verify --ci\` fails while any item is marked, whatever its status. Do not \`split\` a marked item unless the two wordings really are different requests, and tell the user when you do.
 11. Never edit .fixledger/ledger.json or LEDGER.md by hand. Use the CLI.`;
 

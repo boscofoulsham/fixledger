@@ -47,8 +47,8 @@ describe('H2: only "## " and deeper are headings', () => {
 });
 
 describe('H3: the status cell rule, and it fails closed', () => {
-  const closed = ['Done', 'done.', 'DONE!', 'Closed (2026-12-01)', 'Won\'t fix', 'Won’t fix', 'Won‘t fix', 'Won´t fix', 'wontfix', 'Wont fix', '“Fixed”', 'Resolved ✅', 'Completed 1.4.2', 'Duplicate', ' fixed '];
-  const open = ['Resolved?', 'Done?', 'Fixed??', 'Done - not for me', 'Closed (still broken on iPad)', 'Not fixed', 'Open', '', 'Fixed?!', 'Duplicate of 12'];
+  const closed = ['Done', 'done.', 'DONE!', 'Won\'t fix', 'Won’t fix', 'Won‘t fix', 'Won´t fix', 'wontfix', 'Wont fix', '“Fixed”', 'Resolved ✅', 'Duplicate', ' fixed '];
+  const open = ['Resolved?', 'Done?', 'Fixed??', 'Done - not for me', 'Closed (still broken on iPad)', 'Not fixed', 'Open', '', 'Fixed?!', 'Duplicate of 12', 'Closed (2026-12-01)', 'Completed 1.4.2'];
   for (const c of closed) test(`closed: ${JSON.stringify(c)}`, () => assert.equal(wholeClosedWord(c), true));
   for (const c of open) test(`never closes a row: ${JSON.stringify(c)}`, () => assert.equal(wholeClosedWord(c), false));
   test('an uncertain status is an item flagged "closed, or still a request?"', () => {

@@ -6,7 +6,7 @@ import { test, describe } from 'node:test';
 import { RULES, SKILL_MD } from '../src/agent.js';
 import { checkKeys } from '../src/checks.js';
 import { parseList, PASTED_PATTERNS } from '../src/parser.js';
-import { DATE_FORMS, closedRule, wholeClosedWord } from '../src/tables.js';
+import { closedRule, wholeClosedWord } from '../src/tables.js';
 import { cli, project, tmpDir, write } from './helpers.js';
 
 const json = (r) => JSON.parse(r.out);
@@ -69,19 +69,16 @@ describe('H1: a check with the same identity never clears the marker', () => {
 describe('H2: the status-cell rule, every form', () => {
   const closed = [
     '«Done»', '»Done«', '‹Done›', '„Done“', '‚Done‘', '‚Done’', '「Done」', '『Done』', '＂Done＂', '（Done）', '【Done】', '“Done”', '"Done"', "'Done'",
-    'Done Dec 8, 2026', 'Done, Dec 8 2026', 'Done (8 Dec)', 'Done 8/12', 'Done 08.12.', 'Done 8th Dec', 'Done 8-Dec-2026', 'Done 2026-12-08', 'Closed 12/8/26', 'Fixed in v2', 'Fixed 1.3.0',
-    'Resolved 2.0.1-beta', 'Done 10:42 AM', 'Done ✅ Dec 8', 'Done 👍🏽', 'Won’t fix', 'Won‘t do', 'wontfix.', 'Duplicate!', 'COMPLETED:', '[Done]', '(Closed)', 'Done, Dec 8, 2026 (v2)',
+    'Done 👍🏽', 'Won’t fix', 'Won‘t do', 'wontfix.', 'Duplicate!', 'COMPLETED:', '[Done]', '(Closed)',
   ];
   test('each form closes the row', () => {
     for (const c of closed) assert.equal(wholeClosedWord(c), true, c);
   });
   test('a question, another word or a bare number does not', () => {
-    for (const c of ['Done?', 'Done 12', 'Not done', 'Not done 8/12', 'Done - partly', 'In progress 2.0', 'Open', 'v2', 'Dec 8, 2026', '']) assert.equal(wholeClosedWord(c), false, c);
+    for (const c of ['Done?', 'Done 12', 'Not done', 'Not done 8/12', 'Done - partly', 'In progress 2.0', 'Open', 'v2', 'Dec 8, 2026', '', 'Done Dec 8, 2026', 'Done, Dec 8 2026', 'Done (8 Dec)', 'Done 8/12', 'Done 08.12.', 'Done 8th Dec', 'Done 2026-12-08', 'Fixed in v2', 'Fixed 1.3.0', 'Resolved 2.0.1-beta', 'Done 10:42 AM', 'Done ✅ Dec 8']) assert.equal(wholeClosedWord(c), false, c);
   });
-  test('every listed example form closes the row, and the rule is the one text in README, SKILL.md and help', async () => {
-    for (const f of DATE_FORMS) assert.equal(wholeClosedWord(`Done ${f}`), true, f);
+  test('the rule is the one text in README, SKILL.md and help', async () => {
     const rule = closedRule();
-    for (const f of DATE_FORMS) assert.ok(rule.includes(f), f);
     assert.ok(readme.includes(rule));
     assert.ok(SKILL_MD.replace(/\s+/g, ' ').includes(rule));
     assert.ok(RULES.replace(/\s+/g, ' ').includes(rule));

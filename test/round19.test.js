@@ -155,7 +155,7 @@ describe('LOW fixes', () => {
     for (const e of HAPPY_EMOTICONS) assert.equal(wholeClosedWord(`Done ${e}`), true, e);
     for (const e of [":'(", '):', ':[', ';(', ':(', ':-(', '[ ]', '( )', ':P']) assert.equal(wholeClosedWord(`Done ${e}`), false, e);
     assert.equal(wholeClosedWord('Done ✔︎'), true);
-    assert.equal(wholeClosedWord('Done, "v3.0.1"'), true);
+    assert.equal(wholeClosedWord('Done, "v3.0.1"'), false, 'a version after the word keeps the row an item');
   });
   test('an empty ? on an http check is the same URL (no marker route left, but the identity is tidy)', async () => {
     const { checkKeys } = await import('../src/checks.js');

@@ -6,7 +6,7 @@ import { RULES } from '../src/agent.js';
 import { checkKeys } from '../src/checks.js';
 import { IN_PASTE_COMMON, IN_PASTE_SCORE, inPasteRule } from '../src/ops.js';
 import { parseList } from '../src/parser.js';
-import { DATE_FORMS, closedRule, maskEmails, wholeClosedWord } from '../src/tables.js';
+import { closedRule, maskEmails, wholeClosedWord } from '../src/tables.js';
 import { cli, project, write } from './helpers.js';
 
 const json = (r) => JSON.parse(r.out);
@@ -111,17 +111,17 @@ describe('H3 and M1: the in-paste rule counts words in the paste only', () => {
 });
 
 describe('H4: the status-cell forms', () => {
-  const closed = ['Done 2pm', 'Done Tue 8 Dec', 'Fixed in 1.4 (57)', "Done 8 Dec '26", 'Done 2026-12-08T10:42Z', 'Done 2026-12-08T10:42:11+01:00', 'Done — 8 Dec', 'Done – 8 Dec', 'Done - 8 Dec', 'Done 8. Dec', 'Done, Tue, 8 Dec 2026', 'Fixed in v2', 'Fixed in 1.4 (57)', 'Fixed since 2.1', 'Done 8 Dec 2026 10:42', "Won't-fix", 'Wont_fix'];
-  test('each listed and extra form closes the row', () => {
+  const items = ['Done 2pm', 'Done Tue 8 Dec', 'Fixed in 1.4 (57)', "Done 8 Dec '26", 'Done 2026-12-08T10:42Z', 'Done — 8 Dec', 'Done - 8 Dec', 'Done 8. Dec', 'Fixed in v2', 'Fixed since 2.1', 'Done 8 Dec 2026 10:42'];
+  const closed = ["Won't-fix", 'Wont_fix'];
+  test('a date, time or version after the word keeps the row an item; the spelling variants close it', () => {
     for (const c of closed) assert.equal(wholeClosedWord(c), true, c);
-    for (const f of DATE_FORMS) assert.equal(wholeClosedWord(`Done ${f}`), true, f);
+    for (const c of items) assert.equal(wholeClosedWord(c), false, c);
   });
   test('anything else keeps it an item: other times, build words, marks that mean not done', () => {
     for (const c of ['Done 14h00', 'Fixed in build 57', 'Fixed in version 1.4', 'Done 12', 'Done Tue', 'Done ❌', 'Done 👎', 'Done :(', 'Done ✗', 'Done?']) assert.equal(wholeClosedWord(c), false, c);
   });
   test('the sentence lists every form and says the rest are flagged, in README and the guide', () => {
     const rule = closedRule();
-    for (const f of DATE_FORMS) assert.ok(rule.includes(f), f);
     assert.match(rule, /keeps the row an item/);
     assert.ok(readme.includes(rule));
     assert.ok(RULES.replace(/\s+/g, ' ').includes(rule));

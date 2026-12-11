@@ -7,7 +7,7 @@ import { RULES } from '../src/agent.js';
 import { emptyLedger } from '../src/ledger.js';
 import * as ops from '../src/ops.js';
 import { parseList, PASTED_PATTERNS } from '../src/parser.js';
-import { DATE_FORMS, closedRule, maskEmails, wholeClosedWord } from '../src/tables.js';
+import { closedRule, maskEmails } from '../src/tables.js';
 import { cli, project } from './helpers.js';
 
 const json = (r) => JSON.parse(r.out);
@@ -154,58 +154,13 @@ describe('H1: a marked item is shown, counted and failed on whatever its status'
   });
 });
 
-describe('H2: the status-cell rule is exactly what the code does', () => {
-  const rule = closedRule();
-  test('every listed form closes the row, with each separator and prefix, up to three of them', () => {
-    for (const f of DATE_FORMS) {
-      for (const sep of [' ', ', ', ' - ', ': ', ' — ']) assert.equal(wholeClosedWord(`Done${sep}${f}`), true, f);
-      for (const pre of ['in', 'on', 'at', 'by', 'since']) assert.equal(wholeClosedWord(`Fixed ${pre} ${f}`), true, `${pre} ${f}`);
-      assert.ok(rule.includes(f), f);
-    }
-    assert.equal(wholeClosedWord(`Done ${DATE_FORMS[0]} ${DATE_FORMS[3]} ${DATE_FORMS[9]}`), true);
-    assert.equal(wholeClosedWord(`Done ${DATE_FORMS.slice(0, 4).join(' ')}`), false, 'four is one too many');
-  });
-  test('the reviewer\'s valid forms are listed forms', () => {
-    for (const c of ['Done 8 Dec 2026', 'Done 8 December 2026', 'Done Dec 8th', 'Done 12.08.2026', 'Done ✅ 2026-12-08T10:42:00+01:00', 'Done 2026-12-08 10:42', 'Done 10:42:15', 'Done v2.1.3-rc.1 4', 'Done Tuesday 8 Dec']) assert.equal(wholeClosedWord(c), true, c);
-  });
-  test('impossible dates and times, and words that only start like a month, keep the row an item', () => {
-    for (const c of ['Done 99:99', 'Done 2026-13-45', 'Done 31.13.', 'Done Dec 99', 'Done Feb 30', 'Done 24:00', 'Done 13pm', 'Done 0pm', 'Done 10:60', 'Done Mark 2', 'Done (Mark 2)', 'Fixed - Juno 3', 'Done Marta 9', 'Done 3 Junior', 'Closed Decision 4', 'Done Marketing 2', 'Done 8 Mayonnaise', 'Done 8 Decoy', 'Done Mon', 'Done in', 'Done on 8', 'Done 2026-02-30']) assert.equal(wholeClosedWord(c), false, c);
-  });
-  test('property: random time and date tokens close exactly when they are real', () => {
-    let seed = 12345;
-    const rnd = (n) => {
-      seed = (seed * 1103515245 + 12345) % 2147483648;
-      return seed % n;
-    };
-    const dim = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    for (let i = 0; i < 400; i++) {
-      const h = rnd(40);
-      const m = rnd(80);
-      assert.equal(wholeClosedWord(`Done ${h}:${String(m).padStart(2, '0')}`), h <= 23 && m <= 59, `${h}:${m}`);
-      const a = 1 + rnd(40);
-      const b = 1 + rnd(14);
-      const real = (a <= 31 && b <= 12 && a <= dim[b - 1]) || (b <= 31 && a <= 12 && b <= dim[a - 1]);
-      assert.equal(wholeClosedWord(`Done ${a}.${b}.`), real, `${a}.${b}.`);
-      const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][rnd(12)];
-      const d = 1 + rnd(40);
-      assert.equal(wholeClosedWord(`Done ${d} ${mon}`), d <= dim[['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].indexOf(mon)], `${d} ${mon}`);
-    }
-    // random words never close a row: only the listed forms are read
-    const letters = 'abcdefghijklmnopqrstuvwxyz';
-    for (let i = 0; i < 300; i++) {
-      let w = '';
-      for (let k = 0, n = 1 + rnd(9); k < n; k++) w += letters[rnd(26)];
-      const closes = wholeClosedWord(`Done ${w}`);
-      const isFormWord = /^(?:in|on|at|by|since)$/.test(w);
-      assert.equal(closes, false, `${w}${isFormWord ? ' (a prefix alone is not a form)' : ''}`);
-    }
-  });
-  test('README, the guide and add --help carry the same rule', async () => {
+describe('H2 (simplified in round 22): the status cell is exactly a closed word', () => {
+  test('the rule text is the one text in README, the guide and add --help', async () => {
+    const rule = closedRule();
     assert.ok(readme.includes(rule));
     assert.ok(RULES.replace(/\s+/g, ' ').includes(rule));
     const dir = await project();
     assert.ok((await cli(['add', '--help'], { cwd: dir })).out.replace(/\s+/g, ' ').includes(rule));
-    assert.match(rule, /real date, time or version/);
   });
 });
 

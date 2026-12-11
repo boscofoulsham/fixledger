@@ -82,6 +82,10 @@ export const PASTED_PATTERNS = [
   ['a notes checklist: \u2610 or \u2611 before each line', /^[\u2610\u2611\u2612]\s/],
   ['an AI meeting summary: Meeting summary for ..., Quick recap, Next steps, Summary, Action items', /^(?:Meeting summary for\s.+|(?:Quick recap|Next steps|Summary|Action items))$/],
   ['a message board line with the month first: Name \u00b7 Dec 10 \u00b7 9:14am', /^.{1,60}\s\u00b7\s[A-Z][a-z]{2}\s\d{1,2}(?:\s\u00b7\s\d{1,2}:\d{2}\s?[ap]m)?$/i],
+  ['an IRC log: 19:00 <nick> text, 19:00 -!- joins, --- Log opened', /^\d{1,2}:\d{2}\s+(?:<[^>]+>\s|-!-\s|\*\s)|^---\s+Log (?:opened|closed)\b/],
+  ['a Word comments export: [MR1] Name, date, Anchored text:', /^\s*\[[A-Z]{2}\d+(?:R\d+)?\]\s|^Anchored text:/],
+  ['a Logseq or Roam outline: collapsed:: true, id:: ..., SCHEDULED:', /^\s*(?:collapsed|id)::\s|^\s*SCHEDULED:\s*</],
+  ['a newline-delimited JSON log: {"ts": ...}', /^\{"(?:ts|time|timestamp|session)"\s*:/],
   ['a TestFlight or App Store Connect copy: Feedback, Comment, Screenshot, Dec 9, 2026 at 7:41 PM, iOS 18.2, Battery 64%, Connection Type', /^(?:Feedback|Comment|Screenshots?)$|^[A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2}\s?[AP]M$|^(?:iOS|iPadOS|Android) \d+(?:\.\d+)*$|^(?:Battery \d+%|Connection Type\b.*)$/],
 ];
 const PASTED = PASTED_PATTERNS.map(([, re]) => re);

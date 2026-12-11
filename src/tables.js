@@ -126,12 +126,13 @@ export function readRecords(text, sep) {
 
 /** The words that close a row when they are the whole status cell. The regexes below accept exactly these. */
 export const CLOSED_WORDS = ['Done', 'Closed', 'Fixed', 'Resolved', 'Complete', 'Completed', "Won't fix", "Won't do", 'Wontfix', 'Duplicate'];
+const CLOSED_WORD = /^(?:closed|done|resolved|fixed|complete|completed)$|^(?:won'?t|wont)[ _-]?(?:fix|do)$|^duplicate$/i;
 const START_WORD = /^(?:closed|done|resolved|fixed|complete|completed|duplicate|won'?t[ _-]?(?:fix|do)|wont[ _-]?(?:fix|do))\b/i;
 
 /** The rule for a status column, as one sentence fragment: README, the agent instructions and `add --help` all print this text. */
 export function closedRule() {
   const words = `${CLOSED_WORDS.slice(0, -1).join(', ')} or ${CLOSED_WORDS.at(-1)}`;
-  return `${words}, as the whole cell (capitals, quote marks and apostrophes of any kind, the marks . ! : ; , and brackets of any kind, only these marks beside the word: ${POSITIVE_MARKS.join(' ')} (with skin tones), so any other emoji or symbol, a question mark, a cross, an empty box or a sad or unlisted emoticon included, keeps the row an item; the happy emoticons are ${HAPPY_EMOTICONS.join(' ')}, and up to three trailing dates, times or versions, each read as a whole token that must be a real date, time or version (month and weekday names are whole words, the day exists in that month, hours and minutes are valid) in exactly one of these forms, with or without "in", "on", "at", "by" or "since" before it, and a hyphen, en dash, em dash, comma or colon before it: ${DATE_FORMS.join(', ')}, do not matter; a two-part version such as 1.4 (57) (the last entry of the list) only after "in" or "since"; any other date or time ("14h00", "Fixed in build 57") keeps the row an item; a question mark or any other word keeps the row an item, flagged with that text)`;
+  return `${words}, and nothing else: the whole cell, ignoring capitals, spaces, quote marks and apostrophes of any kind, brackets of any kind, the marks . ! : ; , and the positive marks ${POSITIVE_MARKS.join(' ')} (with skin tones) or a happy emoticon (${HAPPY_EMOTICONS.join(' ')}) beside the word. Any other word, number, date, time or version, any other emoji or symbol, or a question mark in the cell keeps the row an item, flagged with that text`;
 }
 
 /** Curly, corner, full-width and other apostrophes and quotes become the plain ones, so "Won’t fix" is "Won't fix". @param {string} s */
@@ -145,63 +146,6 @@ const BRACKETS = /[\p{Ps}\p{Pe}\p{Pi}\p{Pf}]/gu;
 const tidy = (cell) => fold(cell).replace(MARKS, ' ').replace(BRACKETS, ' ').replace(/"/g, ' ').replace(/\s+/g, ' ').trim().replace(/^["'\s]+|["'\s]+$/g, '');
 /** The status cell starts with a closed word but says more, or is unsure of it ("Done - not for me", "Resolved?"). @param {string} cell */
 export const startsClosed = (cell) => START_WORD.test(tidy(cell));
-
-// Trailing dates, times and versions. Each form is a complete token (or run of tokens) with its own check that the numbers are real:
-// months and weekdays are whole words, a day exists in its month, a time is a time. wholeClosedWord() reads them from the front, one
-// at a time, and the row closes only if every one of them is a complete, valid match. The rule text lists one example of each form.
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const DAYS_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-const MON = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?(?![a-z])';
-const WEEKDAY = '(?:(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:s|nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\\.?,?\\s+)?';
-const monthNo = (name) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
-const dayOk = (d, m) => m >= 1 && m <= 12 && d >= 1 && d <= DAYS_IN[m - 1];
-// two numbers that may be day and month in either order
-const pairOk = (a, b) => dayOk(a, b) || dayOk(b, a);
-const yearOk = (y) => y >= 1900 && y <= 2100;
-const timeOk = (h, mi, sec, ampm) => (ampm ? h >= 1 && h <= 12 : h <= 23) && mi <= 59 && (sec === undefined || sec <= 59);
-const num = (x) => (x === undefined ? undefined : Number(x));
-/** @type {{example: string, unlisted?: boolean, re: RegExp, ok: (m: RegExpExecArray) => boolean, prefix?: RegExp}[]} */
-const TRAILING_FORMS = [
-  { example: 'Dec 8, 2026', re: new RegExp(`^${WEEKDAY}${MON}\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(?:(\\d{4})|'(\\d{2})))?`, 'i'), ok: (m) => dayOk(Number(m[2]), monthNo(m[1])) && (m[3] === undefined || yearOk(Number(m[3]))) },
-  { example: 'Dec 8th', re: new RegExp(`^${WEEKDAY}${MON}\\s+(\\d{1,2})(?:st|nd|rd|th)(?![a-z0-9])`, 'i'), ok: (m) => dayOk(Number(m[2]), monthNo(m[1])) },
-  { example: '8 Dec', re: new RegExp(`^${WEEKDAY}(\\d{1,2})(?:st|nd|rd|th)?\\.?[\\s-]+${MON}(?:[\\s,-]+(?:(\\d{4})|'(\\d{2})))?`, 'i'), ok: (m) => dayOk(Number(m[1]), monthNo(m[2])) && (m[3] === undefined || yearOk(Number(m[3]))) },
-  { example: '8 December 2026', re: new RegExp(`^${WEEKDAY}(\\d{1,2})(?:st|nd|rd|th)?\\s+${MON}\\s+(\\d{4})`, 'i'), ok: (m) => dayOk(Number(m[1]), monthNo(m[2])) && yearOk(Number(m[3])) },
-  { example: '2026-12-08T10:42Z', re: /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s?(?:z|utc|[+-]\d{2}:?\d{2}))?/i, ok: (m) => yearOk(Number(m[1])) && dayOk(Number(m[3]), Number(m[2])) && timeOk(Number(m[4]), Number(m[5]), num(m[6]), false) },
-  { example: '2026-12-08', re: /^(\d{4})-(\d{2})-(\d{2})(?![\d:])/, ok: (m) => yearOk(Number(m[1])) && dayOk(Number(m[3]), Number(m[2])) },
-  { example: '8/12', re: /^(\d{1,2})\/(1[0-2])(?![\d/])/, ok: (m) => dayOk(Number(m[1]), Number(m[2])) },
-  { example: '12/8/26', re: /^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})(?!\d)/, ok: (m) => pairOk(Number(m[1]), Number(m[2])) && (m[3].length === 2 || yearOk(Number(m[3]))) },
-  { example: '08.12.', re: /^(\d{1,2})\.(\d{1,2})\.(?:(\d{4}|\d{2})(?![\d.]))?/, ok: (m) => pairOk(Number(m[1]), Number(m[2])) && (m[3] === undefined || m[3].length === 2 || yearOk(Number(m[3]))) },
-  { example: '10:42 AM', re: /^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s?([ap]m))?(?![a-z\d])/i, ok: (m) => timeOk(Number(m[1]), Number(m[2]), num(m[3]), Boolean(m[4])) },
-  { example: '2pm', re: /^(\d{1,2})\s?([ap]m)(?![a-z\d])/i, ok: (m) => timeOk(Number(m[1]), 0, undefined, true) },
-  { example: 'v2', re: /^v\d+(?:\.\d+)*(?:-[a-z0-9.]+)?(?:\s+\d+)?(?![a-z\d.])/i, ok: () => true },
-  { example: '1.4.1 (57)', re: /^\d+(?:\.\d+){2,}(?:-[a-z0-9.]+)?(?:\s+\d+)?(?![a-z\d.])/i, ok: () => true },
-  { example: '1.4 (57)', unlisted: true, re: /^v?\d+\.\d+(?:\s+\d+)?(?![a-z\d.])/i, ok: () => true, prefix: /^(?:in|since)$/i },
-];
-const PREFIXES = /^(in|on|at|by|since)\s+/i;
-/** Read up to three trailing forms, each a complete valid match. @param {string} rest */
-function trailingOk(rest) {
-  let r = rest;
-  for (let n = 0; n < 3; n++) {
-    r = r.replace(/^[\s.!:;,"'–—-]+/, '');
-    if (r === '') return true;
-    const pre = PREFIXES.exec(r);
-    const word = pre?.[1];
-    if (pre) r = r.slice(pre[0].length);
-    let hit = null;
-    for (const f of TRAILING_FORMS) {
-      if (f.prefix && !(word && f.prefix.test(word))) continue;
-      const m = f.re.exec(r);
-      if (m && f.ok(m) && (!hit || m[0].length > hit.length)) hit = m[0];
-    }
-    if (!hit) return false;
-    r = r.slice(hit.length);
-    if (r !== '' && !/^[\s.!:;,"'–—-]/.test(r)) return false;
-  }
-  return r.replace(/^[\s.!:;,"'–—-]+/, '') === '';
-}
-/** One example of each trailing form that is ignored, for the tests and the rule text. */
-export const DATE_FORMS = TRAILING_FORMS.filter((f) => !f.unlisted).map((f) => f.example);
-const CLOSED_START = /^(?:closed|done|resolved|fixed|completed|complete|duplicate|won'?t[ _-]?(?:fix|do)|wont[ _-]?(?:fix|do))(?![\p{L}\p{N}])/iu;
 
 /** Happy emoticons that may stand beside a closed word (anything else made of : ; = and a bracket keeps the row an item). */
 export const HAPPY_EMOTICONS = [':)', ':-)', ';)', ';-)', '=)', ':D', '(:'];
@@ -218,7 +162,6 @@ const EMPTY_BOX = /[[(]\s*[\])]/;
 export function wholeClosedWord(cell) {
   const raw = String(cell).replace(HAPPY, ' ');
   if (EMOTICON.test(raw) || EMPTY_BOX.test(raw)) return false;
-  const t = tidy(raw);
-  const head = CLOSED_START.exec(t);
-  return head !== null && trailingOk(t.slice(head[0].length));
+  const t = tidy(raw).replace(/[.!:;,"]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^'+|'+$/g, '');
+  return CLOSED_WORD.test(t);
 }

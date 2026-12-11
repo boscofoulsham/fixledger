@@ -450,9 +450,9 @@ export function linkItems(doc, newIdInput, targetIdInput, at, opts = {}) {
   if (!opts.force && (item.check || (item.status !== 'open' && !item.triage) || item.status === 'wontfix')) {
     throw new UserError(`${item.id} is ${item.status}${item.check ? ' and has a check' : ''}; merging it into ${target.id} would drop that. Remove the check or reopen it first, or pass --force if you are sure.`);
   }
-  // a marked item, or a marked target, must end up somewhere the mark is shown and counted: only an open or verified target will do
-  if ((isMarked(item) || isMarked(target)) && !['open', 'verified'].includes(target.status) && !opts.confirm) {
-    throw new UserError(`${isMarked(item) ? item.id : target.id} is marked * (the user reported it broken again) and ${target.id} is ${target.status}, not open or verified, so the mark could be lost from view: only a person may link them, with the link command and --confirm${opts.decide ? ' (a decisions file never does)' : ''}. Agents never pass --confirm.`);
+  // a marked item, or a marked target, must end up somewhere the mark is shown and counted: only an open, verified or regressed target will do
+  if ((isMarked(item) || isMarked(target)) && !['open', 'verified', 'regressed'].includes(target.status) && !opts.confirm) {
+    throw new UserError(`${isMarked(item) ? item.id : target.id} is marked * (the user reported it broken again) and ${target.id} is ${target.status}, not open, verified or regressed, so the mark could be lost from view: only a person may link them, with the link command and --confirm${opts.decide ? ' (a decisions file never does)' : ''}. Agents never pass --confirm.`);
   }
   const extra = Math.max(0, (item.raised ?? 1) - 1);
   const willRegress = target.status === 'verified' && Boolean(target.check);

@@ -95,9 +95,9 @@ describe('H2: add prints every line it read, headings included', () => {
 });
 
 describe('H3: the status-cell rule', () => {
-  const closed = ["'Done'", '‘Done’', '"Done"', '“Done”', "'Won't fix'", '‘Fixed’', 'Done 👍🏽', 'Done ✓', 'Done ✔️', '✅ Done', 'Complete', "Won't do", 'Won’t do', 'WONTFIX', ' Closed 3 Dec ', 'Resolved (v1.2)'];
+  const closed = ["'Done'", '‘Done’', '"Done"', '“Done”', "'Won't fix'", '‘Fixed’', 'Done 👍🏽', 'Done ✓', 'Done ✔️', '✅ Done', 'Complete', "Won't do", 'Won’t do', 'WONTFIX'];
   for (const c of closed) test(`closed: ${JSON.stringify(c)}`, () => assert.equal(wholeClosedWord(c), true));
-  for (const c of ['Done?', '‘Done?’', 'Not done', 'In progress', 'Done - partly', 'Open', '👍🏽', '✅']) test(`not closed: ${JSON.stringify(c)}`, () => assert.equal(wholeClosedWord(c), false));
+  for (const c of ['Done?', '‘Done?’', 'Not done', 'In progress', 'Done - partly', 'Open', '👍🏽', '✅', ' Closed 3 Dec ', 'Resolved (v1.2)']) test(`not closed: ${JSON.stringify(c)}`, () => assert.equal(wholeClosedWord(c), false));
   test('a status that starts with a closed word and says more is flagged, quotes or not', () => {
     for (const c of ["'Done - partly'", 'Resolved?', '‘Fixed?’', 'Done (see 12)']) assert.equal(startsClosed(c), true, c);
     for (const c of ['In progress', 'Not done', 'Open']) assert.equal(startsClosed(c), false, c);
