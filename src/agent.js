@@ -56,8 +56,8 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
      request ALWAYS gets a line for this person, even when it is already in the list: that line is the second person's raise, and
      "+1 to 2" works the same way. If the words after the agreement add something the earlier message did not say, that is one more
      line. If they only restate the earlier message ("same!! checkout button is invisible when typing the address", after "The
-     checkout button is invisible when I type the address"), write ONE line: the earlier request again, in the
-     tester's words. If the words are only a platform or a place ("happens on my Android too"), they are context, not a line.
+     checkout button is invisible when I type the address"), write ONE line: the earlier request again, worded as
+     the SECOND tester's restatement (their words, not a copy of the first person's line). If the words are only a platform or a place ("happens on my Android too"), they are context, not a line.
      A bare "+1" or "same here" with nothing to point at is a question for the user, not a line.
      Worked examples: fern wrote "1) let me group plants by room" and pete replies "+1 to 1, and rooms should have their own light
      level": write "Let me group plants by room" again for pete (his raise) and "Rooms should have their own light level" (the new
@@ -73,6 +73,10 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
      same", "Let me pick any player colour"); the label alone is not a line.
    - A generated summary (an AI meeting recap, "Quick recap" and "Summary" sections) that states the same person's request twice
      is that request once: write it once, in the words of its first statement.
+   - Decode XML and HTML entities in what you write ("&amp;" is "&", "&apos;" and "&quot;" are quote marks, "&deg;" is "°"): the
+     line is the tester's own wording, never the markup. A test-script table (Step / Expected / Actual / Result) with a Fail row: write
+     one line that says what was expected and what was seen, in the tester's words ("The map does not load offline: blank grey map");
+     a Pass row is not a line.
    - A take-back with no "works now" ("ignore the sideways thing, it was my camera setting") is a \`withdraw\` of that item, not a
      \`confirm\`. An annotation with no words of its own (a highlight or a strikethrough on some text) is context or a question for
      the user, not a line. A reply or child line that only adds a place or platform ("also happens on the tablet") is context for the

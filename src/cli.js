@@ -263,8 +263,10 @@ and prints: verified, newly regressed, still failing, claimed without a check, o
   --timeout <s>       default timeout for cmd checks (default 120, or timeoutSeconds in config.json)
   -v, --verbose       print each command / URL before running it
   --dry-run           list the checks that would run, execute nothing, write nothing
-                      with --ci the verdict and the exit code are the same as for a real run on what is recorded: it fails (exit 1)
-                      for a marked, regressed, failing or waiting item; no check runs, so a real run can only fail more
+                      with --ci the verdict is on what is recorded, because no check runs (that is the point of a dry run): it
+                      fails (exit 1) for a marked, regressed, failing or waiting item. A marked item or one waiting for triage
+                      fails a real run too; a failing or regressed item may pass when its check runs, and a real run can find
+                      new failures, so the two can differ
   --allow-outside     run a ledger found outside the current git repository (refused by default)
   --json              machine-readable output
 
@@ -1278,7 +1280,7 @@ async function cmdVerify(args, ctx) {
   }
   if (s.unchecked) ctx.out(ctx.paint('yellow', '  Items claimed without a check are NOT counted as done. Add one: fixledger check FB-xxx --cmd ...'));
   if (s.openNoCheck) ctx.out(ctx.paint('yellow', `  ${plural(s.openNoCheck, 'open item')} ha${s.openNoCheck === 1 ? 's' : 've'} no check yet, so nothing can prove ${s.openNoCheck === 1 ? 'it' : 'them'} fixed.${values.ci && !values['allow-unchecked'] ? ' (--allow-unchecked to ignore in CI)' : ''}`));
-  if (values.ci) ctx.out(failures.length ? ctx.paint('red', `CI: failing (${failures.join('; ')}). Exit 1.${dry ? ' (dry run: the checks did not run, so this is the verdict on what is recorded; a real run can only add to it)' : ''}`) : `CI: clean.${dry ? ' (dry run: the checks did not run)' : ''}`);
+  if (values.ci) ctx.out(failures.length ? ctx.paint('red', `CI: failing (${failures.join('; ')}). Exit 1.${dry ? ' (dry run: no check ran, so this is the verdict on what is recorded. A marked item or one waiting for triage fails a real run too; a failing or regressed item may pass when its check runs, and a real run can find new failures)' : ''}`) : `CI: clean.${dry ? ' (dry run: the checks did not run)' : ''}`);
   return exit;
 }
 

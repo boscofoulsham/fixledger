@@ -181,7 +181,7 @@ export const IN_PASTE_COMMON = new Set(
 );
 /** The rule for an earlier line of the same paste, as a sentence: the README prints this text. */
 export function inPasteRule() {
-  return `A near repeat inside the same list is offered as a triage candidate, with the note "earlier in this list", only when the two lines share a word of four or more letters that at most those two different lines of the paste use (words are counted over this paste only, never over the ledger, and an identical line counts once), and either their score is at least ${IN_PASTE_SCORE} or the later line points back ("+1", "same", "me too", "ditto", "agree", "likewise", with or without an @name first). These common words never count as shared: ${[...IN_PASTE_COMMON].join(', ')}. Two lines that name different quoted text are never paired. Three or more lines that follow one template ("Make the logo bigger on the X page") do not flag each other, because their template words are used by more than two lines; with only two such lines the template words are rare and the pair is offered.`;
+  return `A near repeat inside the same list is offered as a triage candidate, with the note "earlier in this list", only when the two lines share a word of four or more letters (after spellings, plurals and the synonyms of the built-in table are folded, so "fails" and "broken" are one word) that at most those two different lines of the paste use (words are counted over this paste only, never over the ledger, and an identical line counts once), and either their score is at least ${IN_PASTE_SCORE} or the later line points back ("+1", "same", "me too", "ditto", "agree", "likewise", with or without an @name first). These common words never count as shared: ${[...IN_PASTE_COMMON].join(', ')}. Two lines that name different quoted text are never paired. Three or more lines that follow one template ("Make the logo bigger on the X page") do not flag each other, because their template words are used by more than two lines; with only two such lines the template words are rare and the pair is offered.`;
 }
 /** The lowest score at which one shared rare word is enough for an earlier line of the same paste to be offered. */
 export const IN_PASTE_SCORE = 0.43;
@@ -215,11 +215,13 @@ export function addItems(doc, parsed, opts) {
   // one that matches nothing is kept in the import record (below), so no line disappears.
   /** @type {{line: number, text: string, reason: string}[]} */
   const unmatchedConfirmations = [];
+  // a closed row (a Duplicate, say) may match a text that an earlier row of the same table has just added: tried after the rows
+  const retry = [];
   confirmed.forEach((c, k) => {
     const item = c.match ? work.items.find((i) => i.id === c.match.id) : null;
     const typed = opts.confirmed?.[k]?.raw ?? c.text;
     if (item && opts.confirmed?.[k]?.closed) noteClosed(item, { at: opts.at, source: opts.source, line: c.line, raw: typed, status: opts.confirmed[k].status });
-    else unmatchedConfirmations.push({ line: c.line, text: typed, reason: 'closed row of a table that matches no item' });
+    else retry.push({ c, k, typed });
   });
   const weights = buildWeights([...work.items.map((i) => i.text), ...parsed.map((p) => p.text)]);
   const index = new CandidateIndex(work.items);
@@ -338,6 +340,14 @@ export function addItems(doc, parsed, opts) {
       });
     } else out.push({ action: 'added', id, text: p.text, status: 'open', message: `${id} added` });
   }
+  for (const { c, k, typed } of retry) {
+    const [again] = matchConfirmations(work, [opts.confirmed[k]]);
+    const item = again.match ? work.items.find((i) => i.id === again.match.id) : null;
+    if (item && opts.confirmed[k].closed) {
+      noteClosed(item, { at: opts.at, source: opts.source, line: c.line, raw: typed, status: opts.confirmed[k].status });
+      c.match = again.match;
+    } else unmatchedConfirmations.push({ line: c.line, text: typed, reason: 'closed row of a table that matches no item' });
+  }
   const t = opts.trace;
   if (!opts.dryRun) {
     work.imports.push({
@@ -452,7 +462,7 @@ export function linkItems(doc, newIdInput, targetIdInput, at, opts = {}) {
   }
   // a marked item, or a marked target, must end up somewhere the mark is shown and counted: only an open, verified or regressed target will do
   if ((isMarked(item) || isMarked(target)) && !['open', 'verified', 'regressed'].includes(target.status) && !opts.confirm) {
-    throw new UserError(`${isMarked(item) ? item.id : target.id} is marked * (the user reported it broken again) and ${target.id} is ${target.status}, not open, verified or regressed, so the mark could be lost from view: only a person may link them, with the link command and --confirm${opts.decide ? ' (a decisions file never does)' : ''}. Agents never pass --confirm.`);
+    throw new UserError(`${isMarked(item) ? item.id : target.id} is marked * (the user reported it broken again) and ${target.id} is ${target.status}, not open, verified or regressed, so a person must decide this link: only a person may link them, with the link command and --confirm${opts.decide ? ' (a decisions file never does)' : ''}. Agents never pass --confirm.`);
   }
   const extra = Math.max(0, (item.raised ?? 1) - 1);
   const willRegress = target.status === 'verified' && Boolean(target.check);

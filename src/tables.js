@@ -126,20 +126,21 @@ export function readRecords(text, sep) {
 
 /** The words that close a row when they are the whole status cell. The regexes below accept exactly these. */
 export const CLOSED_WORDS = ['Done', 'Closed', 'Fixed', 'Resolved', 'Complete', 'Completed', "Won't fix", "Won't do", 'Wontfix', 'Duplicate'];
-const CLOSED_WORD = /^(?:closed|done|resolved|fixed|complete|completed)$|^(?:won'?t|wont)[ _-]?(?:fix|do)$|^duplicate$/i;
+const CLOSED_WORD = /^(?:closed|done|resolved|fixed|complete|completed)$|^(?:won'?t|wont) ?(?:fix|do)$|^duplicate$/i;
 const START_WORD = /^(?:closed|done|resolved|fixed|complete|completed|duplicate|won'?t[ _-]?(?:fix|do)|wont[ _-]?(?:fix|do))\b/i;
 
 /** The rule for a status column, as one sentence fragment: README, the agent instructions and `add --help` all print this text. */
 export function closedRule() {
   const words = `${CLOSED_WORDS.slice(0, -1).join(', ')} or ${CLOSED_WORDS.at(-1)}`;
-  return `${words}, and nothing else: the whole cell, ignoring capitals, spaces, quote marks and apostrophes of any kind, brackets of any kind, the marks . ! : ; , and the positive marks ${POSITIVE_MARKS.join(' ')} (with skin tones) or a happy emoticon (${HAPPY_EMOTICONS.join(' ')}) beside the word. Any other word, number, date, time or version, any other emoji or symbol, or a question mark in the cell keeps the row an item, flagged with that text`;
+  return `${words}, and nothing else: the whole cell, ignoring capitals, spaces, quote marks and apostrophes of any kind, brackets of any kind, the marks . ! : ; , and the positive marks ${POSITIVE_MARKS.join(' ')} (with skin tones) or a happy emoticon (${HAPPY_EMOTICONS.join(' ')}) as a separate word beside the word. A hyphen or underscore inside a word, a lone skin tone or joiner, a sad or other emoticon, and an empty box keep the row an item. Any other word, number, date, time or version, any other emoji or symbol, or a question mark in the cell keeps the row an item, flagged with that text`;
 }
 
 /** Curly, corner, full-width and other apostrophes and quotes become the plain ones, so "Won’t fix" is "Won't fix". @param {string} s */
 const fold = (s) => String(s).replace(/[’‘ʼ´`′‛＇]/g, "'").replace(/[“”„‟＂]/g, '"');
 /** The only marks that may stand beside a closed word: each says "done" (with skin tones and the variation selector). Any other emoji or symbol keeps the row an item. */
 export const POSITIVE_MARKS = ['\u2705', '\u2714', '\u2611', '\u2713', '\u{1f44d}', '\u{1f389}', '\u{1f64c}'];
-const MARKS = new RegExp(`[${POSITIVE_MARKS.join('')}]|\\p{Emoji_Modifier}|\\u200d|\\ufe0f|\\ufe0e`, 'gu');
+// a skin tone or variation selector counts only straight after a positive mark; a lone one, or a joiner, is another symbol
+const MARKS = new RegExp(`[${POSITIVE_MARKS.join('')}][\\p{Emoji_Modifier}\\ufe0f\\ufe0e]*`, 'gu');
 // every opening, closing, initial and final quotation mark and bracket of any script: « » ‹ › ‚ „ 「 」 『 』 ( ) [ ] { } 〈 〉 and so on
 const BRACKETS = /[\p{Ps}\p{Pe}\p{Pi}\p{Pf}]/gu;
 /** The cell without emoji, brackets and quote marks of any script, and without straight quotes around it. @param {string} cell */
@@ -149,7 +150,8 @@ export const startsClosed = (cell) => START_WORD.test(tidy(cell));
 
 /** Happy emoticons that may stand beside a closed word (anything else made of : ; = and a bracket keeps the row an item). */
 export const HAPPY_EMOTICONS = [':)', ':-)', ';)', ';-)', '=)', ':D', '(:'];
-const HAPPY = new RegExp(HAPPY_EMOTICONS.map((e) => e.replace(/[()]/g, '\\$&')).join('|'), 'g');
+// only as a whole word: "Done :)" closes, "Done:)" and ":(:(" do not
+const HAPPY = new RegExp(`(?<=^|\\s)(?:${HAPPY_EMOTICONS.map((e) => e.replace(/[()]/g, '\\$&')).join('|')})(?=$|\\s)`, 'g');
 // any other emoticon, and an empty box ("[ ]", "( )"): not a closed status
 const EMOTICON = /[:;=][-'^o]?[([{\\/|<>sSpPoO@*]|[)\]}/\\|>][-']?[:;=]/;
 const EMPTY_BOX = /[[(]\s*[\])]/;

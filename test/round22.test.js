@@ -105,8 +105,9 @@ describe('M1: verify --ci --dry-run gives the verdict a real run would', () => {
     assert.match(dry.out, /CI: clean/);
   });
   test('README and help say so', async () => {
-    assert.match(readme, /With `--dry-run` nothing runs and nothing is written, but `--ci` gives the verdict and exit code/);
-    assert.match((await cli(['verify', '--help'])).out, /same as for a real run/);
+    assert.match(readme, /With `--dry-run` nothing runs and nothing is written, but `--ci` gives a verdict on what is recorded/);
+    assert.doesNotMatch(readme + (await cli(['verify', '--help'])).out, /can only fail more/);
+    assert.match((await cli(['verify', '--help'])).out, /verdict is on what is recorded/);
   });
 });
 

@@ -86,6 +86,10 @@ export const PASTED_PATTERNS = [
   ['a Word comments export: [MR1] Name, date, Anchored text:', /^\s*\[[A-Z]{2}\d+(?:R\d+)?\]\s|^Anchored text:/],
   ['a Logseq or Roam outline: collapsed:: true, id:: ..., SCHEDULED:', /^\s*(?:collapsed|id)::\s|^\s*SCHEDULED:\s*</],
   ['a newline-delimited JSON log: {"ts": ...}', /^\{"(?:ts|time|timestamp|session)"\s*:/],
+  ['an Android SMS backup (XML): <sms ... body="...">', /^\s*<sms\b/],
+  ['a raw HTML e-mail: <br>, <blockquote>', /<br\s*\/?>|<blockquote\b/i],
+  ['an Org-mode outline: ** TODO, :PROPERTIES:', /^\*+ (?:TODO|DONE|WAITING)\b|^\s*:PROPERTIES:\s*$/],
+  ['a Confluence wiki table: ||Heading||Heading||', /^\|\|.*\|\|\s*$/],
   ['a TestFlight or App Store Connect copy: Feedback, Comment, Screenshot, Dec 9, 2026 at 7:41 PM, iOS 18.2, Battery 64%, Connection Type', /^(?:Feedback|Comment|Screenshots?)$|^[A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2}\s?[AP]M$|^(?:iOS|iPadOS|Android) \d+(?:\.\d+)*$|^(?:Battery \d+%|Connection Type\b.*)$/],
 ];
 const PASTED = PASTED_PATTERNS.map(([, re]) => re);

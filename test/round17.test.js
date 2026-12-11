@@ -112,8 +112,8 @@ describe('H3 and M1: the in-paste rule counts words in the paste only', () => {
 
 describe('H4: the status-cell forms', () => {
   const items = ['Done 2pm', 'Done Tue 8 Dec', 'Fixed in 1.4 (57)', "Done 8 Dec '26", 'Done 2026-12-08T10:42Z', 'Done — 8 Dec', 'Done - 8 Dec', 'Done 8. Dec', 'Fixed in v2', 'Fixed since 2.1', 'Done 8 Dec 2026 10:42'];
-  const closed = ["Won't-fix", 'Wont_fix'];
-  test('a date, time or version after the word keeps the row an item; the spelling variants close it', () => {
+  const closed = ["Won't fix", 'Wont fix', 'Wontfix'];
+  test('a date, time or version after the word keeps the row an item; the spellings of the listed words close it', () => {
     for (const c of closed) assert.equal(wholeClosedWord(c), true, c);
     for (const c of items) assert.equal(wholeClosedWord(c), false, c);
   });
