@@ -176,7 +176,7 @@ If a line matches one of these layouts, it is still added, and `add` prints one 
 - a Logseq or Roam outline: collapsed:: true, id:: ..., SCHEDULED:
 - a newline-delimited JSON log: {"ts": ...}
 - an Android SMS backup (XML): <sms ... body="...">
-- a raw HTML e-mail: <br>, <blockquote>
+- a raw HTML e-mail: <br> twice or at an end of a line, <blockquote>
 - an Org-mode outline: ** TODO, :PROPERTIES:
 - a Confluence wiki table: ||Heading||Heading||
 - a TestFlight or App Store Connect copy: Feedback, Comment, Screenshot, Dec 9, 2026 at 7:41 PM, iOS 18.2, Battery 64%, Connection Type
@@ -192,7 +192,7 @@ fixledger add tracker.csv --column Title --status-column Status
 Each non-empty cell is one item (a cell with line breaks is one item); an empty cell is skipped and listed. `--column` is repeatable and matches the whole header, ignoring capitals. With `--status-column`, a closed row is not added: it is noted as "closed in tracker" on the matching item. The rule, as the code states it:
 
 <!-- generated:closed -->
-A row whose status cell is Done, Closed, Fixed, Resolved, Complete, Completed, Won't fix, Won't do, Wontfix or Duplicate, and nothing else: the whole cell, ignoring capitals, spaces, quote marks and apostrophes of any kind, brackets of any kind, the marks . ! : ; , and the positive marks ✅ ✔ ☑ ✓ 👍 🎉 🙌 (with skin tones) or a happy emoticon (:) :-) ;) ;-) =) :D (:) as a separate word beside the word. A hyphen or underscore inside a word, a lone skin tone or joiner, a sad or other emoticon, and an empty box keep the row an item. Any other word, number, date, time or version, any other emoji or symbol, or a question mark in the cell keeps the row an item, flagged with that text.
+A row whose status cell is Done, Closed, Fixed, Resolved, Complete, Completed, Won't fix, Won't do, Wontfix or Duplicate, and nothing else: the whole cell, ignoring capitals, spaces, quote marks and apostrophes of any kind (round the cell or a word; inside Won't exactly one apostrophe), brackets of any kind, the marks . ! : ; , and the positive marks ✅ ✔ ☑ ✓ 👍 🎉 🙌 (with skin tones) or a happy emoticon (:) :-) ;) ;-) =) :D (:) as a separate word beside the word. A hyphen or underscore inside a word, a lone skin tone or joiner, an emoticon that is not listed (glued to a word, doubled, or another face), and an empty box keep the row an item. Any other word, number, date, time or version, any other emoji or symbol, or a question mark in the cell keeps the row an item, flagged with that text.
 <!-- /generated:closed -->
 
 A status that starts with a closed word but is not plainly closed (`Done - not for me`, `Resolved?`) leaves the row an item, flagged with that text, so an uncertain status never closes a row. Any other status (`In progress`, `Not done`) leaves a plain item. A CSV separated by semicolons (a spreadsheet saved for a European locale) is read that way, and a CR-only file is read; `add` prints one warning for a semicolon file, for a quote that never closes and for rows with more cells than the header, and still adds what it read. Without `--column`, `add` stops and lists the headers.

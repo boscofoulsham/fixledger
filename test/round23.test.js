@@ -37,7 +37,7 @@ describe('H1: the dry-run verdict says what it does not know, and the two can di
     fs.rmSync(`${dir}/ok.txt`);
     const dry = await run('verify', '--ci', '--dry-run');
     assert.equal(dry.code, 0, dry.out);
-    assert.match(dry.out, /dry run: the checks did not run/);
+    assert.match(dry.out, /dry run: no check ran; a real run can still fail/);
     assert.equal((await run('verify', '--ci', '--build', 'b2')).code, 1);
   });
   test('README, help and the output no longer promise "can only fail more"', async () => {
@@ -83,7 +83,7 @@ describe('L1: the closed rule and the code agree at the edges', () => {
   });
   test('the rule says so, in README, the guide and help', async () => {
     const rule = closedRule();
-    assert.match(rule, /A hyphen or underscore inside a word, a lone skin tone or joiner, a sad or other emoticon, and an empty box keep the row an item/);
+    assert.match(rule, /A hyphen or underscore inside a word, a lone skin tone or joiner, an emoticon that is not listed \(glued to a word, doubled, or another face\), and an empty box keep the row an item/);
     assert.match(rule, /as a separate word/);
     assert.ok(readme.includes(rule));
     assert.ok(RULES.replace(/\s+/g, ' ').includes(rule));

@@ -1280,7 +1280,7 @@ async function cmdVerify(args, ctx) {
   }
   if (s.unchecked) ctx.out(ctx.paint('yellow', '  Items claimed without a check are NOT counted as done. Add one: fixledger check FB-xxx --cmd ...'));
   if (s.openNoCheck) ctx.out(ctx.paint('yellow', `  ${plural(s.openNoCheck, 'open item')} ha${s.openNoCheck === 1 ? 's' : 've'} no check yet, so nothing can prove ${s.openNoCheck === 1 ? 'it' : 'them'} fixed.${values.ci && !values['allow-unchecked'] ? ' (--allow-unchecked to ignore in CI)' : ''}`));
-  if (values.ci) ctx.out(failures.length ? ctx.paint('red', `CI: failing (${failures.join('; ')}). Exit 1.${dry ? ' (dry run: no check ran, so this is the verdict on what is recorded. A marked item or one waiting for triage fails a real run too; a failing or regressed item may pass when its check runs, and a real run can find new failures)' : ''}`) : `CI: clean.${dry ? ' (dry run: the checks did not run)' : ''}`);
+  if (values.ci) ctx.out(failures.length ? ctx.paint('red', `CI: failing (${failures.join('; ')}). Exit 1.${dry ? ' (dry run: no check ran, so this is the verdict on what is recorded. A marked item or one waiting for triage fails a real run too; a failing or regressed item may pass when its check runs, and a real run can find new failures)' : ''}`) : `CI: clean.${dry ? ' (dry run: no check ran; a real run can still fail)' : ''}`);
   return exit;
 }
 

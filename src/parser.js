@@ -87,8 +87,8 @@ export const PASTED_PATTERNS = [
   ['a Logseq or Roam outline: collapsed:: true, id:: ..., SCHEDULED:', /^\s*(?:collapsed|id)::\s|^\s*SCHEDULED:\s*</],
   ['a newline-delimited JSON log: {"ts": ...}', /^\{"(?:ts|time|timestamp|session)"\s*:/],
   ['an Android SMS backup (XML): <sms ... body="...">', /^\s*<sms\b/],
-  ['a raw HTML e-mail: <br>, <blockquote>', /<br\s*\/?>|<blockquote\b/i],
-  ['an Org-mode outline: ** TODO, :PROPERTIES:', /^\*+ (?:TODO|DONE|WAITING)\b|^\s*:PROPERTIES:\s*$/],
+  ['a raw HTML e-mail: <br> twice or at an end of a line, <blockquote>', /<br\s*\/?>.*<br\s*\/?>|<br\s*\/?>\s*$|^\s*<br\s*\/?>|^\s*<blockquote\b|<\/blockquote>\s*$/i],
+  ['an Org-mode outline: ** TODO, :PROPERTIES:', /^\*{2,} (?:TODO|DONE|WAITING)\b|^\s*:PROPERTIES:\s*$|^\s*(?:SCHEDULED|CLOSED|DEADLINE):\s*[<[]/],
   ['a Confluence wiki table: ||Heading||Heading||', /^\|\|.*\|\|\s*$/],
   ['a TestFlight or App Store Connect copy: Feedback, Comment, Screenshot, Dec 9, 2026 at 7:41 PM, iOS 18.2, Battery 64%, Connection Type', /^(?:Feedback|Comment|Screenshots?)$|^[A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2}\s?[AP]M$|^(?:iOS|iPadOS|Android) \d+(?:\.\d+)*$|^(?:Battery \d+%|Connection Type\b.*)$/],
 ];

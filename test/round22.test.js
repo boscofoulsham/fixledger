@@ -49,7 +49,7 @@ describe('H1: a status cell closes a row only when it is exactly a closed word',
     for (const w of CLOSED_WORDS) assert.ok(rule.includes(w), w);
     assert.match(rule, /and nothing else/);
     assert.doesNotMatch(rule, /trailing|exactly one of these forms/);
-    assert.ok(rule.length < 700, String(rule.length));
+    assert.ok(rule.length < 1100, String(rule.length));
     assert.ok(readme.includes(rule));
     assert.ok(RULES.replace(/\s+/g, ' ').includes(rule));
     const dir = await project();

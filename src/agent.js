@@ -77,6 +77,8 @@ export const RULES = `Every fix the user asks for is tracked in .fixledger/ledge
      line is the tester's own wording, never the markup. A test-script table (Step / Expected / Actual / Result) with a Fail row: write
      one line that says what was expected and what was seen, in the tester's words ("The map does not load offline: blank grey map");
      a Pass row is not a line.
+   - A ticked box or an Org "DONE" line whose own words say the thing now works ("DONE Plot map is bigger on the tablet now") is a
+     \`confirm\`, not a line; only a ticked or DONE line that still states a request stays a line.
    - A take-back with no "works now" ("ignore the sideways thing, it was my camera setting") is a \`withdraw\` of that item, not a
      \`confirm\`. An annotation with no words of its own (a highlight or a strikethrough on some text) is context or a question for
      the user, not a line. A reply or child line that only adds a place or platform ("also happens on the tablet") is context for the

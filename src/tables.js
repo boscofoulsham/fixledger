@@ -132,7 +132,7 @@ const START_WORD = /^(?:closed|done|resolved|fixed|complete|completed|duplicate|
 /** The rule for a status column, as one sentence fragment: README, the agent instructions and `add --help` all print this text. */
 export function closedRule() {
   const words = `${CLOSED_WORDS.slice(0, -1).join(', ')} or ${CLOSED_WORDS.at(-1)}`;
-  return `${words}, and nothing else: the whole cell, ignoring capitals, spaces, quote marks and apostrophes of any kind, brackets of any kind, the marks . ! : ; , and the positive marks ${POSITIVE_MARKS.join(' ')} (with skin tones) or a happy emoticon (${HAPPY_EMOTICONS.join(' ')}) as a separate word beside the word. A hyphen or underscore inside a word, a lone skin tone or joiner, a sad or other emoticon, and an empty box keep the row an item. Any other word, number, date, time or version, any other emoji or symbol, or a question mark in the cell keeps the row an item, flagged with that text`;
+  return `${words}, and nothing else: the whole cell, ignoring capitals, spaces, quote marks and apostrophes of any kind (round the cell or a word; inside Won't exactly one apostrophe), brackets of any kind, the marks . ! : ; , and the positive marks ${POSITIVE_MARKS.join(' ')} (with skin tones) or a happy emoticon (${HAPPY_EMOTICONS.join(' ')}) as a separate word beside the word. A hyphen or underscore inside a word, a lone skin tone or joiner, an emoticon that is not listed (glued to a word, doubled, or another face), and an empty box keep the row an item. Any other word, number, date, time or version, any other emoji or symbol, or a question mark in the cell keeps the row an item, flagged with that text`;
 }
 
 /** Curly, corner, full-width and other apostrophes and quotes become the plain ones, so "Won’t fix" is "Won't fix". @param {string} s */
@@ -150,10 +150,10 @@ export const startsClosed = (cell) => START_WORD.test(tidy(cell));
 
 /** Happy emoticons that may stand beside a closed word (anything else made of : ; = and a bracket keeps the row an item). */
 export const HAPPY_EMOTICONS = [':)', ':-)', ';)', ';-)', '=)', ':D', '(:'];
-// only as a whole word: "Done :)" closes, "Done:)" and ":(:(" do not
-const HAPPY = new RegExp(`(?<=^|\\s)(?:${HAPPY_EMOTICONS.map((e) => e.replace(/[()]/g, '\\$&')).join('|')})(?=$|\\s)`, 'g');
+// only as a whole word: "Done :)" closes; a face glued to a word ("Done:)"), a doubled one (":):)") or any face that is not listed ("Done :]") is another emoticon and keeps the row an item
+const HAPPY = new RegExp(`(?<=^|\\s)(?:${HAPPY_EMOTICONS.map((e) => e.replace(/[()]/g, '\\$&')).join('|')})(?=$|\\s)`, 'gi');
 // any other emoticon, and an empty box ("[ ]", "( )"): not a closed status
-const EMOTICON = /[:;=][-'^o]?[([{\\/|<>sSpPoO@*]|[)\]}/\\|>][-']?[:;=]/;
+const EMOTICON = /[:;=][-'^o]?[([{)\]}\\/|<>sSpPoO@*]|[)\]}([{/\\|>][-']?[:;=]/;
 const EMPTY_BOX = /[[(]\s*[\])]/;
 
 /**
