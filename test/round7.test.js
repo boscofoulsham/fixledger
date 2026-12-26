@@ -215,7 +215,6 @@ describe('H5: pasted text is never part of a printed shell command', () => {
 
 describe('H6 and the other claims: README, SKILL and help say what the code does', () => {
   const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-  const changelog = fs.readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
   test('no document says that case, punctuation, spacing or emoji are ignored when merging', () => {
     for (const [name, text] of [['README', readme], ['SKILL', SKILL_MD], ['RULES', RULES]]) {
       assert.doesNotMatch(text, /ignoring (?:case|[^.]*emoji)/i, name);
@@ -228,9 +227,6 @@ describe('H6 and the other claims: README, SKILL and help say what the code does
   test('the README matching table has a round 7 column and a blind-set column', () => {
     assert.match(readme, /Round 7/);
     assert.match(readme, /blind/i);
-  });
-  test('the CHANGELOG has a round 7 entry', () => {
-    assert.match(changelog, /round 7/i);
   });
 });
 

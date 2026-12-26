@@ -275,7 +275,7 @@ Run `fixledger <command> --help` for every option. Global: `-C, --dir <path>` (b
 | `--cmd "npm test -- -t star"` | the command exits 0 (default timeout 120 s, run in the ledger's directory) |
 | `--grep "src/**/*.html" --contains "text"` / `--not-contains "text"` | the **literal text** is found in at least one matched file (`--all`: every file) / is absent from every matched file, so `"Price: $0.00"` and `"Save (draft)"` work as written. Add `--regex` to treat them as regular expressions (`--contains '\bml\b' --regex`). `-i` ignores case. A glob that matches no files **fails** (typo safety) unless `--allow-no-files` with `--not-contains`. |
 | `--http URL --expect-status 200 --body-contains "ok"` | GET returns that status (default 200, `2xx` allowed) and the body contains (`--body-contains`, repeatable) or lacks (`--body-not-contains`) the text. Timeout 10 s. |
-| `--screensweep /settings:dark --no-issue overflow` or `--text-visible "Save"` | the screensweep `report.json` has no such issue for that route (and state) / shows the text. `--text-visible` needs the text on **every** matching swept state that records page text (screensweep writes `visibleText` for each screen); `--any-state` accepts one state. It is **skipped**, never a silent pass, when the report is missing, lists no screens, does not cover that route or state, or records no page text for it. `content` is reported once per route, on one state, so for it the requested state is ignored and the result says so. `--text-visible` also needs the text to be readable: when the report lists a `contrast` issue for that route and state whose `text` or `message` quotes the text, the check fails; when the report has no contrast data at all, the pass says "contrast not checked" (pair it with `--no-issue contrast`). A check id that is neither one of screensweep's (listed in the error) nor one the report itself contains (a typo such as `overflw`) is an error at `fixledger check` and a failure in `verify`, listing the valid ids, unless `--allow-unknown-id` is given. A pass says how old the report is, and `verify` warns when the report was written before the item's last claim. |
+| `--screensweep /settings:dark --no-issue overflow` or `--text-visible "Save"` | the screensweep `report.json` has no such issue for that route (and state) / shows the text. `--text-visible` needs the text on **every** matching swept state that records page text (screensweep writes `visibleText` for each screen); `--any-state` accepts one state. It is **skipped**, never a silent pass, when the report is missing, lists no screens, does not cover that route or state, or records no page text for it. It is also skipped when screensweep lists a **note** of that kind there (things like a flicker, which it reports but doesn't judge), so `verify --ci` waits until someone has looked. `content` is reported once per route, on one state, so for it the requested state is ignored and the result says so. `--text-visible` also needs the text to be readable: when the report lists a `contrast` issue for that route and state whose `text` or `message` quotes the text, the check fails; when the report has no contrast data at all, the pass says "contrast not checked" (pair it with `--no-issue contrast`). A check id that is neither one of screensweep's (listed in the error) nor one the report itself contains (a typo such as `overflw`) is an error at `fixledger check` and a failure in `verify`, listing the valid ids, unless `--allow-unknown-id` is given. A pass says how old the report is, and `verify` warns when the report was written before the item's last claim. |
 
 **Statuses**
 
@@ -384,12 +384,13 @@ Read the table with these cautions: the lists are invented, the sets were used t
 
 ### screensweep report.json subset
 
-The fields fixledger reads, as written by screensweep 0.1.0 (confirmed against a real `screensweep demo` run, see above):
+The fields fixledger reads (`notes` is in newer reports only, and is optional):
 
 ```json
 {
   "screens": [{ "screen": "Profile", "path": "/profile", "state": "dark/small/default-text", "visibleText": ["Profile", "Member since 2024"] }],
-  "issues":  [{ "check": "overflow", "path": "/profile", "state": "dark/small/default-text", "message": "..." }]
+  "issues":  [{ "check": "overflow", "path": "/profile", "state": "dark/small/default-text", "message": "..." }],
+  "notes":   [{ "kind": "flicker", "path": "/profile", "state": "dark/small/default-text", "observed": "..." }]
 }
 ```
 

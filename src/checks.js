@@ -10,10 +10,16 @@ export const CHECK_TYPES = ['cmd', 'grep', 'http', 'screensweep'];
 export const DEFAULT_CMD_TIMEOUT_S = 120;
 export const DEFAULT_HTTP_TIMEOUT_S = 10;
 export const DEFAULT_SCREENSWEEP_REPORT = '.screensweep/report.json';
-// Check ids screensweep reports (its src/config.js CHECK_IDS at 0122a47; report.json documents `check` as a
-// string id in https://github.com/boscofoulsham/screensweep#report-format). This list is only a spelling
-// aid: an id that is not in it is still evaluated against the report, with a warning, never skipped.
-export const SCREENSWEEP_CHECK_IDS = ['overflow', 'overlap', 'cutoff', 'tap-target', 'contrast', 'console-error', 'flicker', 'revert', 'dead-loop', 'flow', 'visual-diff', 'content', 'judge'];
+// Ids screensweep uses for issues and notes, current and older names. The list is a spelling aid: an id the
+// report itself contains is also accepted.
+export const SCREENSWEEP_CHECK_IDS = ['overflow', 'overlap', 'cutoff', 'tap-target', 'contrast', 'console-error', 'flicker', 'revert', 'dead-loop', 'flow', 'visual-diff', 'content', 'judge', 'clipped', 'unreachable', 'sticky', 'covered', 'sideways', 'background', 'loop', 'no-change'];
+// Newer reports list anything that needs a judgement under "notes", some of it under a new name.
+const SCREENSWEEP_NOTE_NAMES = { cutoff: ['cutoff', 'unreachable', 'clipped'], overlap: ['overlap', 'covered'], 'dead-loop': ['dead-loop', 'loop'] };
+/** @param {any} report */
+const idsIn = (report) => [
+  ...arr(report?.issues).map((i) => String(pick(i, ['check', 'checkId', 'id', 'type']))),
+  ...arr(report?.notes).map((n) => String(pick(n, ['kind']))),
+];
 // Checks screensweep reports once per route, on one state ("content" compares dark with light across all sizes
 // and is written on a single dark state), so a state in the check cannot be matched against them.
 const SCREENSWEEP_ROUTE_LEVEL = new Set(['content']);
@@ -679,7 +685,7 @@ function reportTimeOf(check, ctx) {
 export function reportCheckIds(root, rel = DEFAULT_SCREENSWEEP_REPORT) {
   try {
     const r = JSON.parse(fs.readFileSync(path.resolve(root, rel), 'utf8'));
-    return arr(r.issues).map((i) => String(pick(i, ['check', 'checkId', 'id', 'type'])));
+    return idsIn(r);
   } catch {
     return [];
   }
@@ -708,7 +714,7 @@ function runScreensweep(check, ctx) {
   if (!report || typeof report !== 'object') return { outcome: 'skip', detail: `${rel} has an unexpected shape` };
   const noScreens = arr(report.screens).length === 0;
   const screens = arr(report.screens).filter((s) => sameRoute(check.route, pick(s, ['route', 'path', 'screen'])) && stateMatches(check.state ?? '', pick(s, ['state', 'stateId'])));
-  const seenIds = arr(report.issues).map((i) => String(pick(i, ['check', 'checkId', 'id', 'type'])));
+  const seenIds = idsIn(report);
   const unknown = check.noIssue !== undefined ? unknownScreensweepId(check.noIssue, seenIds) : null;
   // a misspelt id (--no-issue overflw) would pass for ever, so it fails and lists the valid ids, unless the user said it is intended
   if (unknown && !check.allowUnknownId) return { outcome: 'fail', detail: unknown };
@@ -724,6 +730,13 @@ function runScreensweep(check, ctx) {
       const msg = pick(hits[0], ['message', 'summary']) ?? '';
       const states = [...new Set(hits.map((h) => String(pick(h, ['state', 'stateId']) ?? '(no state)')))];
       return { outcome: 'fail', detail: `${hits.length} "${check.noIssue}" issue(s) on ${check.route} in ${states.length} state(s) (${states.slice(0, 4).join(', ')}${states.length > 4 ? ', ...' : ''})${msg ? `: ${String(msg).slice(0, 120)}` : ''}${note}` };
+    }
+    // A note is something screensweep saw but did not judge, so it is neither a pass nor a fail.
+    const kinds = SCREENSWEEP_NOTE_NAMES[check.noIssue] ?? [check.noIssue];
+    const notes = arr(report.notes).filter((n) => kinds.includes(String(pick(n, ['kind']))) && sameRoute(check.route, pick(n, ['path', 'route', 'screen'])) && (routeLevel || stateMatches(check.state ?? '', pick(n, ['state', 'stateId']))));
+    if (notes.length > 0) {
+      const seenText = String(pick(notes[0], ['observed', 'message']) ?? '').slice(0, 160);
+      return { outcome: 'skip', detail: `${notes.length} "${pick(notes[0], ['kind'])}" note(s) on ${check.route} need a person or agent to judge${seenText ? `: ${seenText}` : ''}${note}` };
     }
     // From here the answer would be "pass", which is only honest if the report covers the screen
     // and the check id is one the report could have produced.

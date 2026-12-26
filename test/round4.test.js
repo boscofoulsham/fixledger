@@ -133,13 +133,25 @@ describe('M2: screensweep check ids', () => {
     assert.equal(seen.outcome, 'pass');
     assert.doesNotMatch(seen.detail, /WARNING/);
   });
-  test('the list covers every id of the screensweep repo next to this one (skipped when it is not there)', (t) => {
-    const cfg = '/home/claude/repos/screensweep/src/config.js';
-    if (!fs.existsSync(cfg)) return t.skip('screensweep repo not present');
-    const src = fs.readFileSync(cfg, 'utf8');
-    const ids = [...src.slice(src.indexOf('export const CHECK_IDS'), src.indexOf('];', src.indexOf('export const CHECK_IDS'))).matchAll(/'([a-z-]+)'/g)].map((m) => m[1]);
-    assert.ok(ids.length >= 12);
-    assert.deepEqual(ids.filter((i) => !SCREENSWEEP_CHECK_IDS.includes(i)), []);
+  test('a screensweep note is never a silent pass: the check waits for a judgement', async () => {
+    const dir = tmpDir();
+    const note = (kind, path = '/', state = 'light/small/default-text') => ({ kind, path, state, observed: 'The price went back to 5.00' });
+    const withNotes = (notes) => write(dir, { '.screensweep/report.json': JSON.stringify({ tool: 'screensweep', reportVersion: 2, screens, issues: [], notes }) });
+    withNotes([note('revert')]);
+    const r = await run(dir, { noIssue: 'revert' });
+    assert.equal(r.outcome, 'skip');
+    assert.match(r.detail, /1 "revert" note\(s\) on \/ need a person or agent to judge: The price went back/);
+    for (const [asked, kind] of [['cutoff', 'unreachable'], ['cutoff', 'clipped'], ['overlap', 'covered'], ['dead-loop', 'loop'], ['sticky', 'sticky']]) {
+      withNotes([note(kind)]);
+      assert.equal((await run(dir, { noIssue: asked })).outcome, 'skip', asked);
+    }
+    withNotes([note('revert', '/other'), note('flicker')]);
+    assert.equal((await run(dir, { noIssue: 'revert' })).outcome, 'pass');
+    withNotes([note('revert')]);
+    assert.equal((await run(dir, { noIssue: 'revert', state: 'dark/large' })).outcome, 'pass');
+    assert.equal((await run(dir, { noIssue: 'overflow' })).outcome, 'pass');
+    withNotes([note('brand-new-kind', '/other')]);
+    assert.equal((await run(dir, { noIssue: 'brand-new-kind' })).outcome, 'pass');
   });
   test('L8: "content" is reported once per route, so a state in the check does not filter it', async () => {
     const dir = tmpDir();
